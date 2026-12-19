@@ -910,6 +910,146 @@
         border-radius: 9px;
         padding: 0 1.45rem 1.4rem;
       }
+      #deck {
+        --key-yellow: #ffdf54;
+        width: min(740px, 98%);
+        padding: 0 clamp(8px, 2vw, 24px) 1rem;
+        max-height: 94dvh;
+      }
+      #deck .cap {
+        min-height: 52px;
+        gap: 0.5rem;
+      }
+      #deckPath {
+        margin: 0.85rem 0;
+        color: var(--key-yellow);
+        font-size: 0.96rem;
+      }
+      #deckKeys {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: clamp(4px, 1vw, 12px);
+        background: #050d15;
+        border-radius: 10px;
+        padding: clamp(5px, 1.3vw, 14px);
+      }
+      #deckKeys > * {
+        height: clamp(76px, min(16vh, 17vw), 113px);
+        border: 1px solid #253949;
+        border-radius: 7px;
+        background: #101e2a;
+      }
+      #deckKeys button {
+        flex-direction: column;
+        gap: 0.32rem;
+        font-weight: 600;
+        line-height: 1.22;
+        color: #c2d3e0;
+        font-size: clamp(12px, 2.6vw, 16px);
+        padding: 2px;
+        box-shadow:
+          inset 0 2px 0 #ffffff0c,
+          inset 0 -3px 0 #0003;
+      }
+      #deckKeys small {
+        font-weight: 400;
+        font-size: 0.8em;
+      }
+      #deckKeys .folder {
+        color: var(--key-yellow);
+        border-color: #75612c;
+        background: #272519;
+      }
+      #deckKeys .folder .icon {
+        width: 1.5em;
+        height: 1.5em;
+      }
+      #deckKeys .linked {
+        color: var(--cyan);
+        border-color: #326482;
+        background: #112d40;
+      }
+      #deckKeys .linked small {
+        color: inherit;
+      }
+      #deckKeys .lit {
+        background: #185273;
+        border-color: var(--cyan);
+        color: var(--ink);
+      }
+      #deckKeys .protected small {
+        color: var(--red);
+      }
+      #deckKeys button:hover {
+        border-color: currentColor;
+      }
+      #deckKeys .blank {
+        background: #0a1520;
+        border-color: #152636;
+      }
+      #deckInfo {
+        font-size: 0.96rem;
+        margin-top: 0.85rem;
+        min-height: 3em;
+        overflow-wrap: anywhere;
+      }
+      #deckInfo code {
+        display: block;
+        font: 0.9em var(--mono);
+        color: var(--muted);
+        margin: 0.25rem 0;
+      }
+      #deckHelp {
+        display: block;
+        padding-top: 0.6rem;
+        border-top: 1px solid var(--edge);
+      }
+      @media (max-width: 400px) {
+        #deck .cap > .icon {
+          display: none;
+        }
+        #deck .cap h2 {
+          font-size: 1rem;
+        }
+        #deckKeys button {
+          font-size: 12px;
+        }
+      }
+      @media (max-height: 500px) and (orientation: landscape) {
+        #deck {
+          padding-bottom: 5px;
+          max-height: 98dvh;
+        }
+        #deck .cap {
+          min-height: 44px;
+        }
+        #deckKeys {
+          gap: 5px;
+          padding: 5px;
+        }
+        #deckKeys > * {
+          height: clamp(46px, calc((98dvh - 166px) / 3), 76px);
+        }
+        #deckKeys button {
+          font-size: 13px;
+          gap: 2px;
+        }
+        #deckPath,
+        #deckInfo {
+          margin: 4px 0;
+        }
+        #deckInfo {
+          min-height: 1.5em;
+        }
+        #deckInfo code {
+          display: inline;
+          margin-left: 0.6em;
+        }
+        #deckHelp {
+          padding-top: 4px;
+          font-size: 12px;
+        }
+      }
       dialog::backdrop {
         background: #010914b8;
         backdrop-filter: blur(4px);
@@ -2165,7 +2305,10 @@
             <div class="cap">
               <svg class="icon"><use href="#adjust" /></svg>
               <h2>快捷操控</h2>
-              <small class="end hint">模拟开关</small>
+              <button class="action end" id="openDeck" aria-haspopup="dialog" aria-controls="deck">
+                <svg class="icon"><use href="#grid" /></svg>
+                MK2 键盘
+              </button>
             </div>
             <div class="toggles" id="toggles"></div>
           </section>
@@ -2186,6 +2329,20 @@
         </span>
       </footer>
     </div>
+    <dialog id="deck" aria-labelledby="deckTitle" aria-describedby="deckHelp">
+      <div class="cap">
+        <svg class="icon"><use href="#grid" /></svg>
+        <h2 id="deckTitle">MK2 模拟键盘</h2>
+        <button class="action end" id="deckHome">回首页</button>
+        <button class="tool" id="deckClose" aria-label="关闭模拟键盘">
+          <svg class="icon"><use href="#close" /></svg>
+        </button>
+      </div>
+      <div id="deckPath" aria-live="polite"></div>
+      <div id="deckKeys" role="group" aria-labelledby="deckPath"></div>
+      <div id="deckInfo" role="status"></div>
+      <small id="deckHelp">黄键进入菜单，蓝键联动模拟开关。灰键只查看定义，不发送游戏指令。</small>
+    </dialog>
     <dialog id="samples" aria-labelledby="sampleTitle">
       <div class="cap">
         <h2 id="sampleTitle">模拟采样明细</h2>
@@ -2209,6 +2366,12 @@
     </dialog>
     <div id="announcement" class="sr" role="alert"></div>
     <div id="feedback" class="sr" role="status"></div>
+    <!-- Generated from packages/action-catalog/catalog.json. Run vega_catalog.py --sync-web. -->
+    <!-- prettier-ignore -->
+    <script id="catalog" type="application/json">{"version":1,"sdkReference":"sc-5.0.4","starDeckReference":"v1.0.1","controls":{"gear":{"toggle":"v_toggle_landing_system","icon":"gear","initial":false,"states":["收起","放下"],"setOn":"v_deploy_landing_system","setOff":"v_retract_landing_system"},"lights":{"toggle":"v_lights","icon":"lights","initial":false,"states":["关闭","开启"],"label":"外部灯光","setOn":"v_lights_on","setOff":"v_lights_off"},"coupled":{"toggle":"v_ifcs_vector_decoupling_toggle","icon":"coupled","initial":true,"states":["关闭","开启"],"label":"耦合模式","setOn":"v_ifcs_vector_decoupling_off","setOff":"v_ifcs_vector_decoupling_on"},"cruise":{"toggle":null,"icon":"gauge","initial":false,"states":["关闭","开启"],"label":"巡航控制"},"gsafe":{"toggle":"v_ifcs_toggle_gforce_safety","icon":"gsafe","initial":true,"states":["关闭","开启"]},"night":{"toggle":"v_light_amplification_toggle","icon":"night","initial":false,"states":["关闭","开启"],"label":"夜视增强","setOn":"v_light_amplification_on","setOff":"v_light_amplification_off"}},"stores":{"decoy":{"label":"诱饵弹","capacity":48,"action":null},"noise":{"label":"噪声场","capacity":5,"action":null}},"feedback":{"gear":{"path":"vehicle.state.flight.state.gear","type":"VehicleComponentDeploymentState"},"vtol":{"path":"vehicle.state.flight.state.vtol","type":"VehicleComponentDeploymentState"},"transformation":{"path":"vehicle.state.flight.state.transformation","type":"VehicleComponentDeploymentState"},"lights":{"path":"vehicle.state.lights_enabled","type":"bool"},"night":{"path":"vehicle.state.flight.settings.flight_light_amplification","type":"bool"},"coupled":{"path":"vehicle.state.flight.settings.ifcs_coupled","type":"Availability"},"gsafe":{"path":"vehicle.state.flight.settings.ifcs_g_safe","type":"Availability"},"cruise":{"path":"vehicle.state.flight.settings.ifcs_cruise_mode","type":"Availability"},"esp":{"path":"vehicle.state.flight.settings.ifcs_esp","type":"Availability"},"proximity":{"path":"vehicle.state.flight.settings.ifcs_proximity_assist","type":"Availability"},"stability":{"path":"vehicle.state.flight.settings.ifcs_stability","type":"Availability"},"gravity":{"path":"vehicle.state.flight.settings.ifcs_gravity_compensation","type":"Availability"},"wind":{"path":"vehicle.state.flight.settings.ifcs_wind_compensation","type":"Availability"},"limiter":{"path":"vehicle.state.flight.settings.ifcs_speed_limiter","type":"Availability"},"ifcs":{"path":"vehicle.state.flight.settings.ifcs_core","type":"Availability"},"command":{"path":"vehicle.state.flight.settings.ifcs_command_behaviour","type":"Availability"},"power_engines":{"path":"vehicle.state.power.engines","type":"bool"},"power_weapons":{"path":"vehicle.state.power.weapons","type":"bool"},"doors":{"path":"vehicle.state.doors.open_state","type":"DoorOpenState"},"locks":{"path":"vehicle.state.doors.lock_state","type":"DoorLockState"},"staggered_fire":{"path":"weapons.settings.staggered_fire","type":"bool"},"use_single_pips":{"path":"weapons.settings.use_single_pips","type":"bool"},"use_fading_pips":{"path":"weapons.settings.use_fading_pips","type":"bool"},"gimbals_locked":{"path":"weapons.settings.gimbals_locked","type":"bool"},"use_lag_pips":{"path":"weapons.settings.use_lag_pips","type":"bool"},"precision_lines":{"path":"weapons.settings.precision_lines","type":"bool"},"magnified_ui":{"path":"weapons.settings.magnified_ui","type":"bool"},"decoy":{"path":"weapons.countermeasures","type":"repeated Countermeasures","filter":"COUNTERMEASURE_TYPE_DECOY","valueField":"amount"},"noise":{"path":"weapons.countermeasures","type":"repeated Countermeasures","filter":"COUNTERMEASURE_TYPE_NOISE","valueField":"amount"}},"actions":{"v_power_toggle":{"label":"总电源","glyph":"power"},"v_power_toggle_thrusters":{"label":"引擎","glyph":"engine","feedback":"power_engines"},"v_power_toggle_shields":{"label":"护盾","glyph":"shield"},"v_power_toggle_weapons":{"label":"武器电源","glyph":"rounds","feedback":"power_weapons"},"v_vtol_toggle":{"label":"垂直起降","glyph":"vtol","feedback":"vtol"},"v_ifcs_vector_decoupling_toggle":{"label":"飞行耦合","glyph":"link","feedback":"coupled"},"v_ifcs_toggle_esp":{"label":"摇杆辅助","glyph":"joystick","feedback":"esp"},"v_toggle_landing_system":{"label":"起落架","glyph":"gear","feedback":"gear"},"v_ifcs_toggle_gforce_safety":{"label":"过载保护","glyph":"gs","feedback":"gsafe"},"v_atc_request":{"label":"呼叫塔台","glyph":"tower"},"v_master_mode_cycle":{"label":"主模式","glyph":"cycle"},"v_set_quantum_mode":{"label":"量子模式","glyph":"jump"},"v_set_flight_mode":{"label":"飞行模式","glyph":"ship"},"v_flightready":{"label":"飞行就绪","glyph":"launch"},"v_lights":{"label":"舰灯","glyph":"light","feedback":"lights"},"v_light_amplification_toggle":{"label":"微光增强","glyph":"eye","feedback":"night"},"v_flight_advanced_hud_toggle":{"label":"增强显示","glyph":"screen"},"v_target_hail":{"label":"呼叫目标","glyph":"hail"},"v_ifcs_throttle_swap_mode":{"label":"油门模式","glyph":"throttle"},"v_ifcs_speed_limiter_down":{"label":"限速减","glyph":"speed-","holdable":true},"v_ifcs_speed_limiter_up":{"label":"限速加","glyph":"speed+","holdable":true},"v_ifcs_speed_limiter_toggle":{"label":"限速开关","glyph":"speed","feedback":"limiter"},"v_open_all_doors":{"label":"全开门","glyph":"open","feedback":"doors"},"v_close_all_doors":{"label":"全关门","glyph":"close","feedback":"doors"},"v_lock_all_doors":{"label":"全锁门","glyph":"lock","feedback":"locks"},"v_unlock_all_doors":{"label":"全解锁","glyph":"unlock","feedback":"locks"},"v_toggle_all_doors":{"label":"开关舱门","glyph":"door","feedback":"doors"},"v_ifcs_gravity_compensation_toggle":{"label":"重力补偿","glyph":"gravity","feedback":"gravity"},"v_ifcs_proximity_assist_toggle":{"label":"近距辅助","glyph":"surface","feedback":"proximity"},"v_ifcs_stability_toggle":{"label":"稳定辅助","glyph":"level","feedback":"stability"},"v_transform_deploy":{"label":"展开船体","glyph":"wings+","feedback":"transformation"},"v_transform_retract":{"label":"收起船体","glyph":"wings-","feedback":"transformation"},"v_transform_cycle":{"label":"船体变形","glyph":"wings","feedback":"transformation"},"v_invoke_ping":{"label":"扫描脉冲","glyph":"ping","holdable":true},"v_atc_loading_area_request":{"label":"申请装卸","glyph":"cargo"},"v_ifcs_wind_compensation_toggle":{"label":"抗风补偿","glyph":"wind","feedback":"wind"},"v_eject":{"label":"长按弹射","glyph":"eject","holdToConfirm":true},"v_self_destruct":{"label":"长按自毁","glyph":"danger","holdToConfirm":true},"v_jettison_volatile_cargo":{"label":"长按抛货","glyph":"dump","holdToConfirm":true},"v_ifcs_core_toggle":{"label":"飞控核心","glyph":"chip","feedback":"ifcs"},"v_ifcs_command_toggle":{"label":"指令模式","glyph":"route","feedback":"command"},"v_ifcs_reset_gmeter_max":{"label":"重置过载","glyph":"cycle"},"v_ifcs_vector_decoupling_off":{"label":"启用耦合","glyph":"link+","feedback":"coupled"},"v_ifcs_vector_decoupling_on":{"label":"解除耦合","glyph":"link-","feedback":"coupled"},"v_ifcs_throttle_set_normal":{"label":"普通油门","glyph":"throttle"},"v_ifcs_throttle_set_sticky":{"label":"保持油门","glyph":"throttle+"},"v_ifcs_speed_limiter_on":{"label":"开限速","glyph":"speed+","feedback":"limiter"},"v_ifcs_speed_limiter_off":{"label":"关限速","glyph":"speed-","feedback":"limiter"},"v_vtol_on":{"label":"开垂升","glyph":"vtol+","feedback":"vtol"},"v_vtol_off":{"label":"关垂升","glyph":"vtol-","feedback":"vtol"},"v_deploy_landing_system":{"label":"放起落架","glyph":"gear+","feedback":"gear"},"v_retract_landing_system":{"label":"收起落架","glyph":"gear-","feedback":"gear"},"v_power_set_weapons_on":{"label":"开武器","glyph":"rounds+","feedback":"power_weapons"},"v_power_set_thrusters_on":{"label":"开引擎","glyph":"engine+","feedback":"power_engines"},"v_power_set_shields_on":{"label":"开护盾","glyph":"shield+"},"v_power_set_weapons_off":{"label":"关武器","glyph":"rounds-","feedback":"power_weapons"},"v_power_set_thrusters_off":{"label":"关引擎","glyph":"engine-","feedback":"power_engines"},"v_power_set_shields_off":{"label":"关护盾","glyph":"shield-"},"v_set_guns_mode":{"label":"机炮模式","glyph":"rounds"},"v_weapon_staggered_fire_toggle":{"label":"交替射击","glyph":"stagger","feedback":"staggered_fire"},"v_weapon_pip_combination_type_toggle":{"label":"准星组合","glyph":"focus","feedback":"use_single_pips"},"v_weapon_pip_prec_line_toggle":{"label":"预测线","glyph":"trace","feedback":"precision_lines"},"v_weapon_ui_scale_toggle":{"label":"界面放大","glyph":"zoom","feedback":"magnified_ui"},"v_weapon_pip_set_lead":{"label":"超前准星","glyph":"lead","feedback":"use_lag_pips"},"v_weapon_pip_set_lag":{"label":"滞后准星","glyph":"lag","feedback":"use_lag_pips"},"v_weapon_pip_toggle_lead_lag":{"label":"切换前后","glyph":"switch","feedback":"use_lag_pips"},"v_weapon_gimbals_state_toggle":{"label":"挂架锁定","glyph":"gimbal","feedback":"gimbals_locked"},"v_weapon_gimbals_state_set_locked":{"label":"锁定挂架","glyph":"gimbal+","feedback":"gimbals_locked"},"v_weapon_gimbals_state_set_unlocked":{"label":"解锁挂架","glyph":"gimbal-","feedback":"gimbals_locked"},"v_weapon_pip_fade_toggle":{"label":"准星淡化","glyph":"reticle","feedback":"use_fading_pips"},"v_flight_advanced_hud_on":{"label":"开启增强","glyph":"screen+"},"v_flight_advanced_hud_off":{"label":"关闭增强","glyph":"screen-"},"v_weapon_ui_scale_on":{"label":"开放大","glyph":"zoom+","feedback":"magnified_ui"},"v_weapon_ui_scale_off":{"label":"关放大","glyph":"zoom-","feedback":"magnified_ui"},"v_weapon_pip_combination_type_set_single":{"label":"单一准星","glyph":"reticle","feedback":"use_single_pips"},"v_weapon_pip_combination_type_set_combined_weapon_group":{"label":"分组准星","glyph":"focus","feedback":"use_single_pips"},"v_weapon_pip_prec_line_on":{"label":"开预测线","glyph":"trace+","feedback":"precision_lines"},"v_weapon_pip_prec_line_off":{"label":"关预测线","glyph":"trace-","feedback":"precision_lines"},"v_weapon_pip_fade_on":{"label":"开淡化","glyph":"reticle+","feedback":"use_fading_pips"},"v_weapon_pip_fade_off":{"label":"关淡化","glyph":"reticle-","feedback":"use_fading_pips"},"v_weapon_staggered_fire_on":{"label":"开交替","glyph":"stagger+","feedback":"staggered_fire"},"v_weapon_staggered_fire_off":{"label":"关交替","glyph":"stagger-","feedback":"staggered_fire"},"v_enter_remote_turret_1":{"label":"一号炮塔","glyph":"turret1"},"v_enter_remote_turret_2":{"label":"二号炮塔","glyph":"turret2"},"v_enter_remote_turret_3":{"label":"三号炮塔","glyph":"turret3"},"v_starmap":{"label":"星图","glyph":"map"},"v_toggle_docking_request":{"label":"申请对接","glyph":"dock"},"v_set_scan_mode":{"label":"扫描模式","glyph":"radar"},"v_scanning_trigger_scan":{"label":"扫描目标","glyph":"scan","holdable":true},"v_dec_scan_focus_level":{"label":"焦距减","glyph":"focus-"},"v_inc_scan_focus_level":{"label":"焦距加","glyph":"focus+"},"v_master_mode_set_nav":{"label":"导航主模","glyph":"route"},"v_master_mode_set_scm":{"label":"标准主模","glyph":"reticle"},"v_toggle_qdrive_engagement":{"label":"量子引擎","glyph":"drive"},"v_operator_mode_cycle_back":{"label":"上个模式","glyph":"prev"},"v_operator_mode_cycle_forward":{"label":"下个模式","glyph":"next"},"v_set_refuel_mode":{"label":"加油模式","glyph":"fuel"},"v_toggle_all_portlocks":{"label":"接口锁","glyph":"lock"},"v_lock_all_ports":{"label":"锁定接口","glyph":"lock+"},"v_unlock_all_ports":{"label":"解锁接口","glyph":"unlock-"},"v_set_mining_mode":{"label":"采矿模式","glyph":"mine"},"v_mining_use_permanent_modifier":{"label":"常驻模块","glyph":"chip"},"v_toggle_mining_laser_type":{"label":"激光类型","glyph":"beam"},"v_mining_use_consumable1":{"label":"模块一","glyph":"box1"},"v_mining_use_consumable2":{"label":"模块二","glyph":"box2"},"v_mining_use_consumable3":{"label":"模块三","glyph":"box3"},"v_set_salvage_mode":{"label":"回收模式","glyph":"scrap"},"v_salvage_cycle_modifiers_structural":{"label":"结构模块","glyph":"layers"},"v_salvage_cycle_modifiers_left":{"label":"左侧模块","glyph":"left"},"v_salvage_cycle_modifiers_focused":{"label":"当前模块","glyph":"box"},"v_salvage_cycle_modifiers_right":{"label":"右侧模块","glyph":"right"},"v_salvage_focus_fracture":{"label":"选破裂","glyph":"crack"},"v_salvage_focus_disintegrate":{"label":"选分解","glyph":"dust"},"v_salvage_focus_left":{"label":"选左头","glyph":"prev"},"v_salvage_focus_right":{"label":"选右头","glyph":"next"},"v_salvage_focus_all_heads":{"label":"选全部","glyph":"beams"},"v_salvage_increase_beam_spacing":{"label":"间距加","glyph":"beams+"},"v_salvage_decrease_beam_spacing":{"label":"间距减","glyph":"beams-"},"v_salvage_toggle_beam_spacing_axis":{"label":"光束轴向","glyph":"axis"},"v_salvage_toggle_gimbal_mode":{"label":"回收云台","glyph":"gimbal"},"v_salvage_reset_gimbal":{"label":"云台复位","glyph":"cycle"},"tractor_beam_vehicle_decrease_distance":{"label":"牵引拉近","glyph":"inward"},"tractor_beam_vehicle_increase_distance":{"label":"牵引推远","glyph":"outward"},"toggle_flashlight":{"label":"手电筒","glyph":"torch"},"toggleEquipHelmet":{"label":"头盔","glyph":"helmet"},"visor_wipe":{"label":"擦面罩","glyph":"wipe"},"pc_pit_inventory":{"label":"物品栏","glyph":"bag"},"mobiglas":{"label":"腕表","glyph":"wrist"},"headtrack_enabled":{"label":"头追开关","glyph":"head"},"headtrack_recenter_device":{"label":"头追回中","glyph":"center"},"foip_viewownplayer":{"label":"自拍视角","glyph":"cam","holdable":true},"foip_pushtotalk_proximity":{"label":"附近语音","glyph":"voice","holdable":true},"foip_pushtotalk":{"label":"频道通话","glyph":"mic","holdable":true},"foip_cyclechannel":{"label":"切换频道","glyph":"channel"},"hmd_toggle":{"label":"头显开关","glyph":"vr"},"hmd_recenter":{"label":"头显回中","glyph":"center"},"hmd_theater_mode_toggle":{"label":"影院模式","glyph":"movie"},"v_lights_on":{"label":"开舰灯","glyph":"light+","feedback":"lights"},"v_lights_off":{"label":"关舰灯","glyph":"light-","feedback":"lights"},"v_light_amplification_on":{"label":"开微光","glyph":"eye+","feedback":"night"},"v_light_amplification_off":{"label":"关微光","glyph":"eye-","feedback":"night"},"emote_agree":{"label":"同意","glyph":"yes"},"emote_angry":{"label":"生气","glyph":"angry"},"emote_atease":{"label":"稍息","glyph":"ease"},"emote_attention":{"label":"立正","glyph":"stand"},"emote_blah":{"label":"唠叨","glyph":"talk"},"emote_bored":{"label":"无聊","glyph":"bored"},"emote_bow":{"label":"鞠躬","glyph":"bow"},"emote_burp":{"label":"打嗝","glyph":"burp"},"emote_cheer":{"label":"欢呼","glyph":"cheer"},"emote_chicken":{"label":"胆小","glyph":"scared"},"emote_clap":{"label":"鼓掌","glyph":"clap"},"emote_come":{"label":"过来","glyph":"inward"},"emote_disagree":{"label":"反对","glyph":"no"},"emote_failure":{"label":"失败","glyph":"sad"},"emote_greet":{"label":"致意","glyph":"greet"},"emote_wave":{"label":"招手","glyph":"wave"},"emote_whistle":{"label":"口哨","glyph":"whistle"},"emote_point":{"label":"指向","glyph":"next"},"emote_flirt":{"label":"调情","glyph":"heart"},"emote_flex":{"label":"秀肌肉","glyph":"flex"},"emote_taunt":{"label":"挑衅","glyph":"tease"},"emote_dance":{"label":"跳舞","glyph":"dance"},"emote_launch":{"label":"发射手势","glyph":"launch"},"emote_laugh":{"label":"大笑","glyph":"laugh"},"emote_gloat":{"label":"得意","glyph":"grin"},"emote_cry":{"label":"哭泣","glyph":"cry"},"emote_sleep":{"label":"睡觉","glyph":"sleep"},"emote_smell":{"label":"闻闻","glyph":"smell"},"emote_salute":{"label":"敬礼","glyph":"salute"},"emote_sit":{"label":"坐下","glyph":"sit"},"emote_wait":{"label":"等等","glyph":"wait"},"emote_threaten":{"label":"威胁","glyph":"threat"},"emote_rude":{"label":"粗鲁","glyph":"rude"},"emote_gasp":{"label":"惊讶","glyph":"gasp"}},"hardware":{"亮度一":{"kind":"keybrightness","actionIdx":5,"glyph":"sun1"},"亮度二":{"kind":"keybrightness","actionIdx":4,"glyph":"sun2"},"亮度三":{"kind":"keybrightness","actionIdx":3,"glyph":"sun3"},"亮度四":{"kind":"keybrightness","actionIdx":2,"glyph":"sun4"},"音量加":{"kind":"multimedia","actionIdx":5,"glyph":"volume+"},"音量减":{"kind":"multimedia","actionIdx":6,"glyph":"volume-"}},"menus":{"首页":{"glyph":"home","rows":[[{"menu":"快捷"},{"menu":"徒步"},{"menu":"通讯"},{"menu":"视角"},{"menu":"设置"}],[{"menu":"飞行"},{"menu":"能源"},{"menu":"武器"},{"menu":"瞄具"},{"menu":"炮塔"}],[{"menu":"采矿"},{"menu":"回收"},{"menu":"扫描"},{"menu":"停靠"},{"menu":"导航"}]]},"徒步":{"glyph":"walk","rows":[[{"parent":true},{"action":"foip_pushtotalk_proximity"},{"action":"foip_pushtotalk"},{"action":"foip_cyclechannel"},{"menu":"表情"}],[{"action":"headtrack_enabled"},{"action":"headtrack_recenter_device"},{"action":"foip_viewownplayer"},{"action":"visor_wipe"},{"action":"toggle_flashlight"}],[{"action":"mobiglas"},{"menu":"通讯"},{"action":"v_starmap"},{"action":"pc_pit_inventory"},{"action":"toggleEquipHelmet"}]]},"通讯":{"glyph":"mic","rows":[[{"parent":true},{"action":"foip_pushtotalk_proximity"},{"action":"foip_pushtotalk"},{"action":"foip_cyclechannel"},{"menu":"表情"}],[{"action":"emote_greet"},{"action":"emote_salute"},{"action":"emote_wave"},{"action":"emote_point"},{"action":"emote_wait"}],[{"action":"emote_agree"},{"action":"emote_disagree"},{"action":"emote_cheer"},{"action":"emote_clap"},{"action":"foip_viewownplayer"}]]},"飞行":{"glyph":"ship","rows":[[{"parent":true},{"action":"v_power_toggle"},{"action":"v_power_toggle_thrusters"},{"action":"v_power_toggle_shields"},{"action":"v_power_toggle_weapons"}],[{"action":"v_vtol_toggle"},{"action":"v_ifcs_vector_decoupling_toggle"},{"action":"v_ifcs_toggle_esp"},{"action":"v_toggle_landing_system"},{"action":"v_ifcs_toggle_gforce_safety"}],[{"action":"v_atc_request"},{"action":"v_master_mode_cycle"},{"action":"v_set_quantum_mode"},{"action":"v_set_flight_mode"},{"menu":"更多飞行"}]]},"能源":{"glyph":"bolt","rows":[[{"parent":true},{"action":"v_flightready"},{"action":"v_power_set_weapons_on"},{"action":"v_power_set_thrusters_on"},{"action":"v_power_set_shields_on"}],[{"action":"v_power_toggle"},{"menu":"飞控"},{"action":"v_power_set_weapons_off"},{"action":"v_power_set_thrusters_off"},{"action":"v_power_set_shields_off"}],[{"action":"v_lights"},{"menu":"导航"},{"action":"v_power_toggle_weapons"},{"action":"v_power_toggle_thrusters"},{"action":"v_power_toggle_shields"}]]},"武器":{"glyph":"rounds","rows":[[{"parent":true},{"action":"v_power_toggle_weapons"},{"menu":"炮塔"},{"action":"v_weapon_gimbals_state_set_locked"},{"action":"v_weapon_gimbals_state_set_unlocked"}],[{"action":"v_set_guns_mode"},{"action":"v_weapon_staggered_fire_toggle"},{"action":"v_weapon_pip_combination_type_toggle"},{"action":"v_weapon_pip_prec_line_toggle"},{"action":"v_weapon_ui_scale_toggle"}],[{"action":"v_weapon_pip_set_lead"},{"action":"v_weapon_pip_set_lag"},{"action":"v_weapon_pip_toggle_lead_lag"},{"action":"v_weapon_gimbals_state_toggle"},{"menu":"瞄具"}]]},"快捷":{"glyph":"flash","rows":[[{"parent":true},{"action":"v_flightready"},{"action":"v_power_toggle"},{"action":"v_power_toggle_thrusters"},{"action":"v_power_toggle_shields"}],[{"action":"v_atc_request"},{"action":"v_toggle_landing_system"},{"action":"v_vtol_toggle"},{"action":"v_toggle_all_doors"},{"action":"v_lights"}],[{"action":"mobiglas"},{"action":"v_starmap"},{"action":"v_invoke_ping"},{"action":"v_master_mode_cycle"},{"menu":"飞行"}]]},"导航":{"glyph":"map","rows":[[{"parent":true},{"action":"v_starmap"},{"action":"v_target_hail"},{"action":"v_atc_request"},{"action":"v_toggle_docking_request"}],[{"action":"v_set_scan_mode"},{"action":"v_scanning_trigger_scan"},{"action":"v_invoke_ping"},{"action":"v_dec_scan_focus_level"},{"action":"v_inc_scan_focus_level"}],[{"action":"v_master_mode_set_nav"},{"action":"v_master_mode_set_scm"},{"action":"v_set_quantum_mode"},{"action":"v_toggle_qdrive_engagement"},{"action":"v_set_flight_mode"}]]},"视角":{"glyph":"eye","rows":[[{"parent":true},{"action":"headtrack_enabled"},{"action":"headtrack_recenter_device"},{"action":"foip_viewownplayer"},{"action":"visor_wipe"}],[{"action":"hmd_toggle"},{"action":"hmd_recenter"},{"action":"hmd_theater_mode_toggle"},{"action":"v_flight_advanced_hud_toggle"},{"action":"v_light_amplification_toggle"}],[{"action":"v_lights"},{"action":"v_lights_on"},{"action":"v_lights_off"},{"action":"v_light_amplification_on"},{"action":"v_light_amplification_off"}]]},"设置":{"glyph":"cog","rows":[[{"parent":true},{"action":"foip_pushtotalk"},{"action":"foip_pushtotalk_proximity"},{"action":"foip_cyclechannel"},{"action":"foip_viewownplayer"}],[{"menu":"飞控"},{"menu":"油门"},{"menu":"视角"},{"menu":"显示"},{"hardware":"音量加"}],[{"hardware":"亮度一"},{"hardware":"亮度二"},{"hardware":"亮度三"},{"hardware":"亮度四"},{"hardware":"音量减"}]]},"更多飞行":{"glyph":"next","rows":[[{"parent":true},{"action":"v_flightready"},{"action":"v_lights"},{"action":"v_light_amplification_toggle"},{"action":"v_flight_advanced_hud_toggle"}],[{"action":"v_target_hail"},{"action":"v_ifcs_throttle_swap_mode"},{"action":"v_ifcs_speed_limiter_down"},{"action":"v_ifcs_speed_limiter_up"},{"action":"v_ifcs_speed_limiter_toggle"}],[{"action":"v_open_all_doors"},{"action":"v_close_all_doors"},{"action":"v_lock_all_doors"},{"action":"v_unlock_all_doors"},{"menu":"船体"}]]},"船体":{"glyph":"next","rows":[[{"parent":true},{"action":"v_ifcs_gravity_compensation_toggle"},{"action":"v_ifcs_proximity_assist_toggle"},{"action":"v_ifcs_stability_toggle"},{"menu":"飞控"}],[{"menu":"停靠"},{"action":"v_transform_deploy"},{"menu":"弹射"},{"menu":"自毁"},{"action":"v_invoke_ping"}],[{"action":"v_atc_loading_area_request"},{"action":"v_transform_cycle"},{"action":"v_transform_retract"},{"action":"v_ifcs_wind_compensation_toggle"},{"menu":"油门"}]]},"飞控":{"glyph":"joystick","rows":[[{"parent":true},{"action":"v_ifcs_core_toggle"},{"action":"v_ifcs_command_toggle"},{"action":"v_ifcs_toggle_esp"},{"action":"v_ifcs_reset_gmeter_max"}],[{"action":"v_ifcs_vector_decoupling_toggle"},{"action":"v_ifcs_vector_decoupling_off"},{"action":"v_ifcs_vector_decoupling_on"},{"action":"v_ifcs_toggle_gforce_safety"},{"action":"v_ifcs_stability_toggle"}],[{"action":"v_ifcs_gravity_compensation_toggle"},{"action":"v_ifcs_proximity_assist_toggle"},{"action":"v_ifcs_wind_compensation_toggle"},{"action":"v_ifcs_speed_limiter_toggle"},{"menu":"油门"}]]},"油门":{"glyph":"speed","rows":[[{"parent":true},{"action":"v_ifcs_throttle_swap_mode"},{"action":"v_ifcs_throttle_set_normal"},{"action":"v_ifcs_throttle_set_sticky"},{"action":"v_ifcs_reset_gmeter_max"}],[{"action":"v_ifcs_speed_limiter_toggle"},{"action":"v_ifcs_speed_limiter_down"},{"action":"v_ifcs_speed_limiter_up"},{"action":"v_ifcs_speed_limiter_on"},{"action":"v_ifcs_speed_limiter_off"}],[{"action":"v_vtol_toggle"},{"action":"v_vtol_on"},{"action":"v_vtol_off"},{"action":"v_deploy_landing_system"},{"action":"v_retract_landing_system"}]]},"瞄具":{"glyph":"reticle","rows":[[{"parent":true},{"menu":"显示"},{"action":"v_flight_advanced_hud_toggle"},{"action":"v_weapon_pip_fade_toggle"},{"action":"v_weapon_ui_scale_toggle"}],[{"action":"v_weapon_pip_toggle_lead_lag"},{"action":"v_weapon_pip_set_lag"},{"action":"v_weapon_pip_set_lead"},{"action":"v_weapon_pip_combination_type_toggle"},{"action":"v_weapon_pip_prec_line_toggle"}],[{"action":"v_weapon_gimbals_state_toggle"},{"action":"v_weapon_gimbals_state_set_locked"},{"action":"v_weapon_gimbals_state_set_unlocked"},{"action":"v_weapon_staggered_fire_toggle"},{"action":"v_set_guns_mode"}]]},"显示":{"glyph":"screen","rows":[[{"parent":true},{"action":"v_flight_advanced_hud_on"},{"action":"v_flight_advanced_hud_off"},{"action":"v_weapon_ui_scale_on"},{"action":"v_weapon_ui_scale_off"}],[{"action":"v_weapon_pip_combination_type_set_single"},{"action":"v_weapon_pip_combination_type_set_combined_weapon_group"},{"action":"v_weapon_pip_prec_line_on"},{"action":"v_weapon_pip_prec_line_off"},{"action":"v_weapon_pip_fade_toggle"}],[{"action":"v_weapon_pip_fade_on"},{"action":"v_weapon_pip_fade_off"},{"action":"v_weapon_staggered_fire_on"},{"action":"v_weapon_staggered_fire_off"},{"action":"v_light_amplification_toggle"}]]},"炮塔":{"glyph":"turret","rows":[[{"parent":true},{"action":"v_set_guns_mode"},{"action":"v_weapon_staggered_fire_toggle"},{"action":"v_weapon_ui_scale_toggle"},{"action":"v_flight_advanced_hud_toggle"}],[{"action":"v_weapon_gimbals_state_toggle"},{"action":"v_weapon_gimbals_state_set_locked"},{"action":"v_weapon_gimbals_state_set_unlocked"},{"action":"v_weapon_pip_toggle_lead_lag"},{"menu":"瞄具"}],[{"action":"v_enter_remote_turret_1"},{"action":"v_enter_remote_turret_2"},{"action":"v_enter_remote_turret_3"},{"action":"v_weapon_pip_prec_line_toggle"},{"action":"v_weapon_pip_combination_type_toggle"}]]},"采矿":{"glyph":"mine","rows":[[{"parent":true},{"action":"v_power_toggle"},{"action":"v_power_toggle_thrusters"},{"action":"v_lights"},{"action":"v_mining_use_permanent_modifier"}],[{"action":"v_set_mining_mode"},{"action":"v_invoke_ping"},{"menu":"扫描"},{"action":"visor_wipe"},{"action":"v_light_amplification_toggle"}],[{"action":"v_toggle_mining_laser_type"},{"action":"v_mining_use_consumable1"},{"action":"v_mining_use_consumable2"},{"action":"v_mining_use_consumable3"},{"menu":"抛货"}]]},"回收":{"glyph":"scrap","rows":[[{"parent":true},{"action":"v_set_salvage_mode"},{"action":"v_salvage_cycle_modifiers_structural"},{"action":"v_salvage_focus_fracture"},{"action":"v_salvage_focus_disintegrate"}],[{"action":"v_salvage_cycle_modifiers_left"},{"action":"v_salvage_cycle_modifiers_focused"},{"action":"v_salvage_cycle_modifiers_right"},{"action":"v_scanning_trigger_scan"},{"action":"v_invoke_ping"}],[{"action":"v_salvage_focus_left"},{"action":"v_salvage_focus_all_heads"},{"action":"v_salvage_focus_right"},{"menu":"光束"},{"menu":"聚焦"}]]},"光束":{"glyph":"beams","rows":[[{"parent":true},{"action":"v_salvage_increase_beam_spacing"},{"action":"v_salvage_decrease_beam_spacing"},{"action":"v_salvage_toggle_beam_spacing_axis"},{"action":"v_set_salvage_mode"}],[{"action":"v_salvage_toggle_gimbal_mode"},{"action":"v_salvage_reset_gimbal"},{"action":"tractor_beam_vehicle_decrease_distance"},{"action":"tractor_beam_vehicle_increase_distance"},{"menu":"聚焦"}],[{"action":"v_salvage_cycle_modifiers_left"},{"action":"v_salvage_cycle_modifiers_focused"},{"action":"v_salvage_cycle_modifiers_right"},{"action":"v_salvage_cycle_modifiers_structural"},{"action":"v_invoke_ping"}]]},"聚焦":{"glyph":"focus","rows":[[{"parent":true},{"action":"v_set_salvage_mode"},{"action":"v_salvage_toggle_beam_spacing_axis"},{"action":"v_salvage_decrease_beam_spacing"},{"action":"v_salvage_increase_beam_spacing"}],[{"action":"v_salvage_cycle_modifiers_left"},{"action":"v_salvage_cycle_modifiers_focused"},{"action":"v_salvage_cycle_modifiers_right"},{"action":"v_salvage_cycle_modifiers_structural"},{"action":"v_salvage_toggle_gimbal_mode"}],[{"action":"v_salvage_focus_left"},{"action":"v_salvage_focus_all_heads"},{"action":"v_salvage_focus_right"},{"action":"v_salvage_focus_disintegrate"},{"action":"v_salvage_focus_fracture"}]]},"扫描":{"glyph":"radar","rows":[[{"parent":true},{"action":"v_light_amplification_toggle"},{"action":"v_target_hail"},{"action":"v_starmap"},{"action":"v_flight_advanced_hud_toggle"}],[{"action":"v_set_scan_mode"},{"action":"v_scanning_trigger_scan"},{"action":"v_dec_scan_focus_level"},{"action":"v_inc_scan_focus_level"},{"action":"v_invoke_ping"}],[{"action":"v_set_flight_mode"},{"action":"v_operator_mode_cycle_back"},{"action":"v_operator_mode_cycle_forward"},{"action":"v_master_mode_set_nav"},{"action":"v_master_mode_set_scm"}]]},"停靠":{"glyph":"dock","rows":[[{"parent":true},{"action":"v_atc_request"},{"action":"v_toggle_docking_request"},{"action":"v_toggle_landing_system"},{"action":"v_vtol_toggle"}],[{"action":"v_atc_loading_area_request"},{"action":"v_set_refuel_mode"},{"action":"v_toggle_all_portlocks"},{"action":"v_lock_all_ports"},{"action":"v_unlock_all_ports"}],[{"action":"v_open_all_doors"},{"action":"v_close_all_doors"},{"action":"v_lock_all_doors"},{"action":"v_unlock_all_doors"},{"action":"v_lights"}]]},"表情":{"glyph":"smile","rows":[[{"parent":true},{"action":"emote_agree"},{"action":"emote_angry"},{"action":"emote_atease"},{"action":"emote_attention"}],[{"action":"emote_blah"},{"action":"emote_bored"},{"action":"emote_bow"},{"action":"emote_burp"},{"action":"emote_cheer"}],[{"action":"emote_chicken"},{"action":"emote_clap"},{"action":"emote_come"},{"action":"emote_disagree"},{"menu":"表情二"}]]},"表情二":{"glyph":"next","rows":[[{"parent":true},{"action":"emote_failure"},{"action":"emote_greet"},{"action":"emote_wave"},{"action":"emote_whistle"}],[{"action":"emote_point"},{"action":"emote_flirt"},{"action":"emote_flex"},{"action":"emote_taunt"},{"action":"emote_dance"}],[{"action":"emote_launch"},{"action":"emote_laugh"},{"action":"emote_gloat"},{"action":"emote_cry"},{"menu":"表情三"}]]},"表情三":{"glyph":"next","rows":[[{"parent":true},{"action":"emote_sleep"},{"action":"emote_smell"},{"action":"emote_agree"},{"action":"emote_disagree"}],[{"action":"emote_salute"},{"action":"emote_sit"},{"action":"emote_wait"},{"action":"emote_wave"},{"action":"emote_threaten"}],[{"action":"emote_rude"},{"action":"emote_gasp"},{"action":"emote_bow"},{"action":"emote_clap"},{"action":"emote_greet"}]]},"弹射":{"glyph":"eject","rows":[[{"parent":true},null,null,null,null],[null,null,{"action":"v_eject"},null,null],[null,null,null,null,null]]},"自毁":{"glyph":"danger","rows":[[{"parent":true},null,null,null,null],[null,null,{"action":"v_self_destruct"},null,null],[null,null,null,null,null]]},"抛货":{"glyph":"dump","rows":[[{"parent":true},null,null,null,null],[null,null,{"action":"v_jettison_volatile_cargo"},null,null],[null,null,null,null,null]]}}}</script>
+    <script>
+      const catalog = JSON.parse(document.getElementById("catalog").textContent);
+    </script>
     <script id="model">
       "use strict";
       // Offline demonstrator only. Reference: cig-oss/starcitizen-sdk sc-5.0.4, sc.game.telemetry.v1.
@@ -2216,14 +2379,24 @@
       // VehicleShields.faces [front, back, left, right], VehicleFlightInstruments,
       // WeaponsFrame.countermeasures. Numbers below are invented, not decoded frames.
       // api.proto: no RPCs used. No external inputs, game bindings, or persistence.
-      const controls = {
-        gear: ["起落架", "收起", "放下", "gear"],
-        lights: ["外部灯光", "关闭", "开启", "lights"],
-        coupled: ["耦合模式", "关闭", "开启", "coupled"],
-        cruise: ["巡航控制", "关闭", "开启", "gauge"],
-        gsafe: ["过载保护", "关闭", "开启", "gsafe"],
-        night: ["夜视增强", "关闭", "开启", "night"],
-      };
+      const { controls, stores } = catalog;
+      const controlLabel = (control) => control.label ?? catalog.actions[control.toggle].label;
+      // Explicit simulator bindings only. A feedback path or plugin entry does not grant write access.
+      const deckBindings = new Map();
+      for (const [key, control] of Object.entries(controls)) {
+        for (const [op, target] of [
+          ["toggle", null],
+          ["setOn", true],
+          ["setOff", false],
+        ]) {
+          const id = control[op];
+          if (!id) continue;
+          const action = catalog.actions[id];
+          if (action?.feedback === key && !action.holdable && !action.holdToConfirm) {
+            deckBindings.set(id, { key, target });
+          }
+        }
+      }
       const scenarios = {
         normal: "正常飞行",
         alert: "导弹告警",
@@ -2231,12 +2404,12 @@
         away: "驾驶员离座",
         lost: "遥测断流",
       };
-      const capacity = { decoy: 48, noise: 5 };
+      const capacity = Object.fromEntries(Object.entries(stores).map(([key, item]) => [key, item.capacity]));
       class Flight {
         constructor() {
           this.scene = "normal";
           this.stock = { ...capacity };
-          this.switches = { gear: false, lights: false, coupled: true, cruise: false, gsafe: true, night: false };
+          this.switches = Object.fromEntries(Object.entries(controls).map(([key, control]) => [key, control.initial]));
           this.log = [];
           this.dropped = 0;
           this.alerts = 0;
@@ -2312,11 +2485,22 @@
           } else if (old === "alert" && scene === "normal") this.record("告警", "演练结束 · 导弹告警恢复正常");
           else this.record("系统", scenarios[scene]);
         }
+        deckState(id) {
+          const binding = deckBindings.get(id);
+          if (!this.seated || !binding) return null;
+          const { key, target } = binding;
+          const active = this.switches[key];
+          return { key, active, enabled: target !== active, status: controls[key].states[Number(active)] };
+        }
+        pressDeck(id) {
+          const state = this.deckState(id);
+          return state?.enabled ? this.toggle(state.key) : false;
+        }
         toggle(key) {
           if (!this.seated || !Object.hasOwn(controls, key)) return false;
           const on = (this.switches[key] = !this.switches[key]);
-          const [label, offText, onText] = controls[key];
-          this.record("操控", `${label}已${on ? onText : offText}`);
+          const control = controls[key];
+          this.record("操控", `${controlLabel(control)}已${control.states[Number(on)]}`);
           return true;
         }
         fire(key, now) {
@@ -2329,7 +2513,7 @@
             return false;
           this.stock[key]--;
           this.readyAt = now + 1000;
-          this.record("操控", `模拟释放${key === "decoy" ? "诱饵弹" : "噪声场"} × 1 · 剩余 ${this.stock[key]}`);
+          this.record("操控", `模拟释放${stores[key].label} × 1 · 剩余 ${this.stock[key]}`);
           return true;
         }
       }
@@ -2366,19 +2550,144 @@
           `<div class="${fuel ? "fuel" : ""}"><div class="meter-head">${icon(symbol)}${label}<span class="num" id="${key}Value"></span><span class="unit">%</span></div><div class="track" aria-hidden="true"><i id="${key}Fill"></i></div></div>`,
         );
       }
-      for (const [key, [name, , , symbol]] of Object.entries(controls)) {
-        $("toggles").insertAdjacentHTML(
-          "beforeend",
-          `<button class="switch" id="switch-${key}">${icon(symbol)}<span>${name}<small></small></span></button>`,
-        );
-        $(`switch-${key}`).onclick = () => {
-          if (f.toggle(key)) {
-            updateSwitches();
-            updateLog();
-            renderInstruments();
-          }
-        };
+      function showControlChange() {
+        updateSwitches();
+        updateLog();
+        renderInstruments();
       }
+      for (const [key, control] of Object.entries(controls)) {
+        const button = document.createElement("button");
+        button.className = "switch";
+        button.id = `switch-${key}`;
+        const label = document.createElement("span");
+        label.append(controlLabel(control), document.createElement("small"));
+        const symbol = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        symbol.classList.add("icon");
+        const use = document.createElementNS(symbol.namespaceURI, "use");
+        use.setAttribute("href", `#${control.icon}`);
+        symbol.append(use);
+        button.append(symbol, label);
+        button.onclick = () => {
+          if (f.toggle(key)) showControlChange();
+        };
+        $("toggles").append(button);
+      }
+      // A template can occur under several parents. Keep the actual route, not one parent per template.
+      const deckPath = ["首页"];
+      const folderArt = {
+        flash: "M14 2 4 14h7l-1 8 10-12h-7z",
+        walk: "M10 4a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM5 14l2-5 5-2 4 5h4M12 7l-2 8 5 2 2 5M10 14l-2 5-4 3",
+        mic: "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1m-7 8v4m-4 0h8",
+        eye: "M2 12Q12-3 22 12 12 27 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0",
+        ship: "M12 2 2 21l10-5 10 5ZM12 10v6",
+        bolt: "M12 2v10M6 5a9 9 0 1 0 12 0",
+        rounds: "M3 20V9l3-6 3 6v11zm12 0V9l3-6 3 6v11zM3 16h6m6 0h6",
+        reticle: "M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0M1 12h7m8 0h7M12 1v7m0 8v7",
+        turret: "M3 20h18M6 17v-5l3-3h6l3 3v5zM10 9V2m4 7V2",
+        mine: "M4 21 16 6M6 3q13 0 15 14L6 3Z",
+        scrap: "M12 2 4 7v9l8 5 8-5V7zM4 7l8 5 8-5m-8 5v9M8 5l8 5",
+        radar: "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0M7 12a5 5 0 1 0 10 0M12 12l8-8",
+        dock: "M3 5v14h5V5ZM16 5v14h5V5ZM8 12h8m-5-3 3 3-3 3",
+        map: "M3 4l6-2 6 3 6-2v17l-6 2-6-3-6 2ZM9 2v17m6-14v17",
+        cog: "M3 7h6m4 0h8M3 17h10m4 0h4M9 5h4v4H9zm4 10h4v4h-4z",
+        back: "M9 5 2 12l7 7M2 12h13a6 6 0 0 1 6 6",
+      };
+      function folderIcon(glyph) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.classList.add("icon");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("d", folderArt[glyph] ?? "M3 6h7l3 3h8v11H3z");
+        svg.append(path);
+        return svg;
+      }
+      function updateDeckKeys() {
+        for (const button of all("#deckKeys [data-action]")) {
+          const id = button.dataset.action;
+          const action = catalog.actions[id];
+          const state = f.deckState(id);
+          button.classList.toggle("linked", !!state);
+          button.classList.toggle("lit", !!state?.active);
+          button.querySelector("small").textContent =
+            state?.status ?? (action.holdToConfirm ? "需确认" : action.holdable ? "按住键" : "仅查看");
+        }
+      }
+      function inspectKey(message, id) {
+        const code = document.createElement("code");
+        code.textContent = id;
+        $("deckInfo").replaceChildren(message, code);
+      }
+      function deckAction(id) {
+        const action = catalog.actions[id];
+        if (f.pressDeck(id)) showControlChange();
+        const state = f.deckState(id);
+        const info = state
+          ? `模拟状态：${state.status}`
+          : !f.seated
+            ? "无驾驶数据 · 操控已锁定"
+            : action.holdToConfirm
+              ? "实体键需独立长按确认 · 模拟键盘不执行"
+              : action.holdable
+                ? "实体按住键 · 仅查看"
+                : "未接入演练 · 仅查看";
+        inspectKey(`${action.label} · ${info}`, id);
+      }
+      function showDeckPage() {
+        const title = deckPath.at(-1);
+        text("deckPath", deckPath.join("  /  "));
+        text("deckInfo", f.seated ? "选择按键查看定义或切换模拟状态。" : "无驾驶数据 · 操控已锁定，仅可浏览。");
+        $("deckHome").disabled = deckPath.length === 1;
+        const grid = $("deckKeys");
+        grid.replaceChildren();
+        for (const slot of catalog.menus[title].rows.flat()) {
+          if (!slot) {
+            const blank = document.createElement("span");
+            blank.className = "blank";
+            grid.append(blank);
+            continue;
+          }
+          const key = document.createElement("button");
+          grid.append(key);
+          if (slot.parent || slot.menu) {
+            key.className = "folder";
+            key.append(
+              folderIcon(slot.parent ? "back" : catalog.menus[slot.menu].glyph),
+              slot.parent ? "返回" : slot.menu,
+            );
+            key.onclick = () => {
+              if (slot.parent) deckPath.pop();
+              else deckPath.push(slot.menu);
+              showDeckPage();
+            };
+          } else {
+            const status = document.createElement("small");
+            if (slot.hardware) {
+              key.append(slot.hardware, status);
+              status.textContent = "设备键";
+              key.onclick = () =>
+                inspectKey(`${slot.hardware} · 仅查看，不更改设备`, catalog.hardware[slot.hardware].kind);
+            } else {
+              const action = catalog.actions[slot.action];
+              key.dataset.action = slot.action;
+              key.classList.toggle("protected", !!action.holdToConfirm);
+              key.append(action.label, status);
+              key.onclick = () => deckAction(slot.action);
+            }
+          }
+        }
+        updateDeckKeys();
+        grid.querySelector("button").focus({ preventScroll: true });
+      }
+      $("openDeck").onclick = () => {
+        $("deck").showModal();
+        showDeckPage();
+      };
+      $("deckHome").onclick = () => {
+        deckPath.length = 1;
+        showDeckPage();
+      };
+      $("deckClose").onclick = () => $("deck").close();
       for (const group of all(".chartTools")) {
         group.innerHTML = `<div class="segment"><button data-metric="speed" aria-pressed="true">速度</button><button data-metric="g" aria-pressed="false">过载</button></div><button class="tool samples" aria-label="采样明细" title="采样明细">${icon("tableIcon")}</button>`;
       }
@@ -2440,20 +2749,22 @@
         }
       }
       function updateSwitches() {
-        for (const [key, [, off, on]] of Object.entries(controls)) {
+        for (const [key, control] of Object.entries(controls)) {
           const btn = $("switch-" + key);
           btn.disabled = !f.seated;
-          btn.querySelector("small").textContent = !f.seated ? "不可用" : f.switches[key] ? on : off;
+          btn.querySelector("small").textContent = f.seated ? control.states[Number(f.switches[key])] : "不可用";
           btn.setAttribute("aria-pressed", String(f.seated && f.switches[key]));
         }
+        if ($("deck").open) updateDeckKeys();
       }
       function updateStores() {
         const s = f.frame,
           remaining = f.readyAt - performance.now();
-        for (const [key, btn, name] of [
-          ["decoy", $("fireDecoy"), "诱饵弹"],
-          ["noise", $("fireNoise"), "噪声场"],
+        for (const [key, btn] of [
+          ["decoy", $("fireDecoy")],
+          ["noise", $("fireNoise")],
         ]) {
+          const name = stores[key].label;
           const n = s?.[key];
           text(key, n);
           btn.disabled = !(n > 0);
@@ -2486,6 +2797,7 @@
         text("announcement", $("condition").textContent + "。" + $("advice").textContent);
         if (alarm) {
           $("samples").close();
+          $("deck").close();
           beep();
         }
       }

@@ -1,45 +1,4 @@
-r"""# StarDeck 星航黄版 MK2 v1.1 · 文件夹版源码
-
-这是 15 键版配置和中文图标的 Python 生成器，不是 CIG 官方插件源码。它只在本地读取
-已安装的 StarDeck 插件公开动作表、属性配置和 MK2 示例模板。不需要启动游戏、登录或
-输入凭据，不会改写已有的 Stream Deck 配置。
-
-## 运行（Windows PowerShell）
-
-先解压整个 ZIP，在包含 `stardeck.py` 的目录打开 PowerShell。已测试 Python 3.13、
-Pillow 13.0.0、Windows 11。需要安装 StarDeck，并具备微软雅黑粗体和 Segoe UI Symbol。
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -I stardeck.py build
-```
-
-每次指定一个不存在的输出目录，例如第二次使用 `build2`。成功后双击目录中的
-`StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile` 手动导入，按键图见
-`StarDeck-MK2-ZH-Guide.png`。另两张 proof 图用于检查缩略效果。脚本会生成新的
-UUID，因此两次构建的 ZIP 字节不同。请勿加 `-O`，以免跳过校验。
-
-- `--plugin-dir`：非默认安装路径时指定 `com.cloudimperiumgames.stardeck.sdPlugin` 目录。
-- `--kvt`：可选，指定 KVT 黄版的原始 `.streamDeckProfile` 文件，额外检查同名动作覆盖情况。
-  不使用此参数时不需要 KVT。若新版插件调整了动作表或模板格式，请先核对接口再修改脚本。
-
-## 修改位置（在 stardeck.py 内搜索）
-
-- `LAYOUT`：每块第一行是菜单名和图形代号，下面三行各五键，按行从左到右。`-` 表示留空。
-  首页只有一页，入口按文件夹 ID 指向子菜单；同名子菜单会独立生成，左上角回到实际父级。
-  不要形成循环。首页顺序和一级菜单变更时，同步检查 `visit()` 的回归断言和 `preview()` 排序。
-- `KEYS`：每行依次是中文键名、图形代号、官方动作名。改名需要同步更新 `LAYOUT`。
-- `symbol_art()`、`icon()` 和 `YELLOW` 等常量：矢量图形绘制、中文文字和配色。
-- `write_page()`：写入配置、图标及 StarDeck 触发器。`check_tree()` 和 `visit()` 解包校验。
-- `preview()`：使用包中真实 PNG 制作按键图。静态图标不代表实际游戏状态。
-
-弹射、自毁、抛弃不稳定货物均设独立确认菜单和长按确认。不要把它们改成单击。
-插件实际可执行的动作取决于游戏版本、开关和当前场景；离线校验不等于实机测试。
-
-`fonts/GeistMono-Bold.ttf` 按 SIL OFL 1.1 随包提供，授权见 `fonts/GeistMono-OFL.txt`。
-Windows 系统字体、KVT 原包和官方 StarDeck 插件均不包含在源码包中。
-"""
+"""Generate a StarDeck MK2 profile using the shared VEGA catalog. See README.md."""
 
 import argparse
 import base64
@@ -47,6 +6,7 @@ import io
 import json
 import math
 import os
+import sys
 import uuid
 import zipfile
 from collections import Counter
@@ -80,353 +40,13 @@ for relative in (
     if not (PLUGIN / relative).is_file():
         parser.error(f"缺少 StarDeck 文件 {relative}，请安装兼容版本或使用 --plugin-dir 指定插件目录。")
 
-# Only 首页 is a native page. Every menu link creates its own folder; no page indices.
-LAYOUT = """
-首页 home
-快捷 徒步 通讯 视角 设置
-飞行 能源 武器 瞄具 炮塔
-采矿 回收 扫描 停靠 导航
+# Python -I omits the script directory. Resolve the repository package, never the working directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages/action-catalog"))
+import vega_catalog
 
-徒步 walk
-首页 附近语音 频道通话 切换频道 表情
-头追开关 头追回中 自拍视角 擦面罩 手电筒
-腕表 通讯 星图 物品栏 头盔
-
-通讯 mic
-首页 附近语音 频道通话 切换频道 表情
-致意 敬礼 招手 指向 等等
-同意 反对 欢呼 鼓掌 自拍视角
-
-飞行 ship
-首页 总电源 引擎 护盾 武器电源
-垂直起降 飞行耦合 摇杆辅助 起落架 过载保护
-呼叫塔台 主模式 量子模式 飞行模式 更多飞行
-
-能源 bolt
-首页 飞行就绪 开武器 开引擎 开护盾
-总电源 飞控 关武器 关引擎 关护盾
-舰灯 导航 武器电源 引擎 护盾
-
-武器 rounds
-首页 武器电源 炮塔 锁定挂架 解锁挂架
-机炮模式 交替射击 准星组合 预测线 界面放大
-超前准星 滞后准星 切换前后 挂架锁定 瞄具
-
-快捷 flash
-首页 飞行就绪 总电源 引擎 护盾
-呼叫塔台 起落架 垂直起降 开关舱门 舰灯
-腕表 星图 扫描脉冲 主模式 飞行
-
-导航 map
-首页 星图 呼叫目标 呼叫塔台 申请对接
-扫描模式 扫描目标 扫描脉冲 焦距减 焦距加
-导航主模 标准主模 量子模式 量子引擎 飞行模式
-
-视角 eye
-首页 头追开关 头追回中 自拍视角 擦面罩
-头显开关 头显回中 影院模式 增强显示 微光增强
-舰灯 开舰灯 关舰灯 开微光 关微光
-
-设置 cog
-首页 频道通话 附近语音 切换频道 自拍视角
-飞控 油门 视角 显示 音量加
-亮度一 亮度二 亮度三 亮度四 音量减
-
-更多飞行 next
-返回 飞行就绪 舰灯 微光增强 增强显示
-呼叫目标 油门模式 限速减 限速加 限速开关
-全开门 全关门 全锁门 全解锁 船体
-
-船体 next
-返回 重力补偿 近距辅助 稳定辅助 飞控
-停靠 展开船体 弹射 自毁 扫描脉冲
-申请装卸 船体变形 收起船体 抗风补偿 油门
-
-飞控 joystick
-返回 飞控核心 指令模式 摇杆辅助 重置过载
-飞行耦合 启用耦合 解除耦合 过载保护 稳定辅助
-重力补偿 近距辅助 抗风补偿 限速开关 油门
-
-油门 speed
-返回 油门模式 普通油门 保持油门 重置过载
-限速开关 限速减 限速加 开限速 关限速
-垂直起降 开垂升 关垂升 放起落架 收起落架
-
-瞄具 reticle
-返回 显示 增强显示 准星淡化 界面放大
-切换前后 滞后准星 超前准星 准星组合 预测线
-挂架锁定 锁定挂架 解锁挂架 交替射击 机炮模式
-
-显示 screen
-返回 开启增强 关闭增强 开放大 关放大
-单一准星 分组准星 开预测线 关预测线 准星淡化
-开淡化 关淡化 开交替 关交替 微光增强
-
-炮塔 turret
-返回 机炮模式 交替射击 界面放大 增强显示
-挂架锁定 锁定挂架 解锁挂架 切换前后 瞄具
-一号炮塔 二号炮塔 三号炮塔 预测线 准星组合
-
-采矿 mine
-返回 总电源 引擎 舰灯 常驻模块
-采矿模式 扫描脉冲 扫描 擦面罩 微光增强
-激光类型 模块一 模块二 模块三 抛货
-
-回收 scrap
-返回 回收模式 结构模块 选破裂 选分解
-左侧模块 当前模块 右侧模块 扫描目标 扫描脉冲
-选左头 选全部 选右头 光束 聚焦
-
-光束 beams
-返回 间距加 间距减 光束轴向 回收模式
-回收云台 云台复位 牵引拉近 牵引推远 聚焦
-左侧模块 当前模块 右侧模块 结构模块 扫描脉冲
-
-聚焦 focus
-返回 回收模式 光束轴向 间距减 间距加
-左侧模块 当前模块 右侧模块 结构模块 回收云台
-选左头 选全部 选右头 选分解 选破裂
-
-扫描 radar
-返回 微光增强 呼叫目标 星图 增强显示
-扫描模式 扫描目标 焦距减 焦距加 扫描脉冲
-飞行模式 上个模式 下个模式 导航主模 标准主模
-
-停靠 dock
-返回 呼叫塔台 申请对接 起落架 垂直起降
-申请装卸 加油模式 接口锁 锁定接口 解锁接口
-全开门 全关门 全锁门 全解锁 舰灯
-
-表情 smile
-返回 同意 生气 稍息 立正
-唠叨 无聊 鞠躬 打嗝 欢呼
-胆小 鼓掌 过来 反对 表情二
-
-表情二 next
-返回 失败 致意 招手 口哨
-指向 调情 秀肌肉 挑衅 跳舞
-发射手势 大笑 得意 哭泣 表情三
-
-表情三 next
-返回 睡觉 闻闻 同意 反对
-敬礼 坐下 等等 招手 威胁
-粗鲁 惊讶 鞠躬 鼓掌 致意
-
-弹射 eject
-返回 - - - -
-- - 长按弹射 - -
-- - - - -
-
-自毁 danger
-返回 - - - -
-- - 长按自毁 - -
-- - - - -
-
-抛货 dump
-返回 - - - -
-- - 长按抛货 - -
-- - - - -
-"""
-# Label / pictogram / official StarDeck action. No simulated keys or macros.
-KEYS = """
-总电源 power v_power_toggle
-引擎 engine v_power_toggle_thrusters
-护盾 shield v_power_toggle_shields
-武器电源 rounds v_power_toggle_weapons
-垂直起降 vtol v_vtol_toggle
-飞行耦合 link v_ifcs_vector_decoupling_toggle
-摇杆辅助 joystick v_ifcs_toggle_esp
-起落架 gear v_toggle_landing_system
-过载保护 gs v_ifcs_toggle_gforce_safety
-呼叫塔台 tower v_atc_request
-主模式 cycle v_master_mode_cycle
-量子模式 jump v_set_quantum_mode
-飞行模式 ship v_set_flight_mode
-飞行就绪 launch v_flightready
-舰灯 light v_lights
-微光增强 eye v_light_amplification_toggle
-增强显示 screen v_flight_advanced_hud_toggle
-呼叫目标 hail v_target_hail
-油门模式 throttle v_ifcs_throttle_swap_mode
-限速减 speed- v_ifcs_speed_limiter_down
-限速加 speed+ v_ifcs_speed_limiter_up
-限速开关 speed v_ifcs_speed_limiter_toggle
-全开门 open v_open_all_doors
-全关门 close v_close_all_doors
-全锁门 lock v_lock_all_doors
-全解锁 unlock v_unlock_all_doors
-开关舱门 door v_toggle_all_doors
-重力补偿 gravity v_ifcs_gravity_compensation_toggle
-近距辅助 surface v_ifcs_proximity_assist_toggle
-稳定辅助 level v_ifcs_stability_toggle
-展开船体 wings+ v_transform_deploy
-收起船体 wings- v_transform_retract
-船体变形 wings v_transform_cycle
-扫描脉冲 ping v_invoke_ping
-申请装卸 cargo v_atc_loading_area_request
-抗风补偿 wind v_ifcs_wind_compensation_toggle
-长按弹射 eject v_eject
-长按自毁 danger v_self_destruct
-长按抛货 dump v_jettison_volatile_cargo
-飞控核心 chip v_ifcs_core_toggle
-指令模式 route v_ifcs_command_toggle
-重置过载 cycle v_ifcs_reset_gmeter_max
-启用耦合 link+ v_ifcs_vector_decoupling_off
-解除耦合 link- v_ifcs_vector_decoupling_on
-普通油门 throttle v_ifcs_throttle_set_normal
-保持油门 throttle+ v_ifcs_throttle_set_sticky
-开限速 speed+ v_ifcs_speed_limiter_on
-关限速 speed- v_ifcs_speed_limiter_off
-开垂升 vtol+ v_vtol_on
-关垂升 vtol- v_vtol_off
-放起落架 gear+ v_deploy_landing_system
-收起落架 gear- v_retract_landing_system
-开武器 rounds+ v_power_set_weapons_on
-开引擎 engine+ v_power_set_thrusters_on
-开护盾 shield+ v_power_set_shields_on
-关武器 rounds- v_power_set_weapons_off
-关引擎 engine- v_power_set_thrusters_off
-关护盾 shield- v_power_set_shields_off
-机炮模式 rounds v_set_guns_mode
-交替射击 stagger v_weapon_staggered_fire_toggle
-准星组合 focus v_weapon_pip_combination_type_toggle
-预测线 trace v_weapon_pip_prec_line_toggle
-界面放大 zoom v_weapon_ui_scale_toggle
-超前准星 lead v_weapon_pip_set_lead
-滞后准星 lag v_weapon_pip_set_lag
-切换前后 switch v_weapon_pip_toggle_lead_lag
-挂架锁定 gimbal v_weapon_gimbals_state_toggle
-锁定挂架 gimbal+ v_weapon_gimbals_state_set_locked
-解锁挂架 gimbal- v_weapon_gimbals_state_set_unlocked
-准星淡化 reticle v_weapon_pip_fade_toggle
-开启增强 screen+ v_flight_advanced_hud_on
-关闭增强 screen- v_flight_advanced_hud_off
-开放大 zoom+ v_weapon_ui_scale_on
-关放大 zoom- v_weapon_ui_scale_off
-单一准星 reticle v_weapon_pip_combination_type_set_single
-分组准星 focus v_weapon_pip_combination_type_set_combined_weapon_group
-开预测线 trace+ v_weapon_pip_prec_line_on
-关预测线 trace- v_weapon_pip_prec_line_off
-开淡化 reticle+ v_weapon_pip_fade_on
-关淡化 reticle- v_weapon_pip_fade_off
-开交替 stagger+ v_weapon_staggered_fire_on
-关交替 stagger- v_weapon_staggered_fire_off
-一号炮塔 turret1 v_enter_remote_turret_1
-二号炮塔 turret2 v_enter_remote_turret_2
-三号炮塔 turret3 v_enter_remote_turret_3
-星图 map v_starmap
-申请对接 dock v_toggle_docking_request
-扫描模式 radar v_set_scan_mode
-扫描目标 scan v_scanning_trigger_scan
-焦距减 focus- v_dec_scan_focus_level
-焦距加 focus+ v_inc_scan_focus_level
-导航主模 route v_master_mode_set_nav
-标准主模 reticle v_master_mode_set_scm
-量子引擎 drive v_toggle_qdrive_engagement
-上个模式 prev v_operator_mode_cycle_back
-下个模式 next v_operator_mode_cycle_forward
-加油模式 fuel v_set_refuel_mode
-接口锁 lock v_toggle_all_portlocks
-锁定接口 lock+ v_lock_all_ports
-解锁接口 unlock- v_unlock_all_ports
-采矿模式 mine v_set_mining_mode
-常驻模块 chip v_mining_use_permanent_modifier
-激光类型 beam v_toggle_mining_laser_type
-模块一 box1 v_mining_use_consumable1
-模块二 box2 v_mining_use_consumable2
-模块三 box3 v_mining_use_consumable3
-回收模式 scrap v_set_salvage_mode
-结构模块 layers v_salvage_cycle_modifiers_structural
-左侧模块 left v_salvage_cycle_modifiers_left
-当前模块 box v_salvage_cycle_modifiers_focused
-右侧模块 right v_salvage_cycle_modifiers_right
-选破裂 crack v_salvage_focus_fracture
-选分解 dust v_salvage_focus_disintegrate
-选左头 prev v_salvage_focus_left
-选右头 next v_salvage_focus_right
-选全部 beams v_salvage_focus_all_heads
-间距加 beams+ v_salvage_increase_beam_spacing
-间距减 beams- v_salvage_decrease_beam_spacing
-光束轴向 axis v_salvage_toggle_beam_spacing_axis
-回收云台 gimbal v_salvage_toggle_gimbal_mode
-云台复位 cycle v_salvage_reset_gimbal
-牵引拉近 inward tractor_beam_vehicle_decrease_distance
-牵引推远 outward tractor_beam_vehicle_increase_distance
-手电筒 torch toggle_flashlight
-头盔 helmet toggleEquipHelmet
-擦面罩 wipe visor_wipe
-物品栏 bag pc_pit_inventory
-腕表 wrist mobiglas
-头追开关 head headtrack_enabled
-头追回中 center headtrack_recenter_device
-自拍视角 cam foip_viewownplayer
-附近语音 voice foip_pushtotalk_proximity
-频道通话 mic foip_pushtotalk
-切换频道 channel foip_cyclechannel
-头显开关 vr hmd_toggle
-头显回中 center hmd_recenter
-影院模式 movie hmd_theater_mode_toggle
-开舰灯 light+ v_lights_on
-关舰灯 light- v_lights_off
-开微光 eye+ v_light_amplification_on
-关微光 eye- v_light_amplification_off
-同意 yes emote_agree
-生气 angry emote_angry
-稍息 ease emote_atease
-立正 stand emote_attention
-唠叨 talk emote_blah
-无聊 bored emote_bored
-鞠躬 bow emote_bow
-打嗝 burp emote_burp
-欢呼 cheer emote_cheer
-胆小 scared emote_chicken
-鼓掌 clap emote_clap
-过来 inward emote_come
-反对 no emote_disagree
-失败 sad emote_failure
-致意 greet emote_greet
-招手 wave emote_wave
-口哨 whistle emote_whistle
-指向 next emote_point
-调情 heart emote_flirt
-秀肌肉 flex emote_flex
-挑衅 tease emote_taunt
-跳舞 dance emote_dance
-发射手势 launch emote_launch
-大笑 laugh emote_laugh
-得意 grin emote_gloat
-哭泣 cry emote_cry
-睡觉 sleep emote_sleep
-闻闻 smell emote_smell
-敬礼 salute emote_salute
-坐下 sit emote_sit
-等等 wait emote_wait
-威胁 threat emote_threaten
-粗鲁 rude emote_rude
-惊讶 gasp emote_gasp
-"""
-
-pages, glyphs, actions = {}, {"返回": "back"}, {}
-for block in LAYOUT.strip().split("\n\n"):
-    heading, *rows = block.splitlines()
-    title, symbol = heading.split()
-    assert len(rows) == 3 and all(len(row.split()) == 5 for row in rows) and title not in pages
-    keys = " ".join(rows).split()
-    if title != "首页":
-        assert keys[0] in ("首页", "返回")
-        keys[0] = "返回"
-        glyphs[title] = symbol
-    pages[title] = keys
+catalog = vega_catalog.load()
+pages, glyphs, actions, hardware = vega_catalog.mk2(catalog)
 main = ["首页"]
-for line in KEYS.strip().splitlines():
-    label, symbol, key = line.split()
-    assert label not in glyphs
-    actions[label] = key
-    glyphs[label] = symbol
-hardware = {f"亮度{n}": ("keybrightness", 5 - i) for i, n in enumerate("一二三四")}
-hardware.update({"音量加": ("multimedia", 5), "音量减": ("multimedia", 6)})
-glyphs.update(dict(zip(hardware, ["sun1", "sun2", "sun3", "sun4", "volume+", "volume-"])))
-assert set(glyphs) == {key for keys in pages.values() for key in keys if key != "-"}
 
 YELLOW = "#ffdf32"
 INK = "#0a0f14"
@@ -1077,15 +697,7 @@ allowed = {s["const"] for s in schema["action_name"]["oneOf"]}
 assert "app" in {s["const"] for s in schema["icon_style"]["oneOf"]}
 js = (PLUGIN / "propertyinspector/actions.js").read_text("utf8")
 rows = js.split("window.SC_ACTIONS = [", 1)[1].split("];", 1)[0].strip().rstrip(",")
-meta = {a["name"]: a for a in json.loads("[" + rows + "]")}
-assert set(meta) == allowed
-assert set(actions.values()) <= (allowed & meta.keys())
-assert len(set(actions.values())) == len(actions)
-assert {k for k in actions.values() if meta[k]["hold_to_confirm"]} == {
-    "v_self_destruct",
-    "v_eject",
-    "v_jettison_volatile_cargo",
-}
+meta = vega_catalog.verify_plugin(catalog, allowed, json.loads("[" + rows + "]"))
 assert all(
     bytes(font(100).getmask(ch)) != bytes(font(100).getmask("\u0378")) for ch in set("".join(glyphs))
 )
@@ -1164,6 +776,10 @@ if args.kvt:
         len(allowed),
     )
 
+# Render into the existing icon cache before creating output: an invalid glyph or
+# unsupported font must not leave an incomplete profile for the user to import.
+for label in glyphs:
+    icon(label)
 OUT.mkdir(parents=True)
 
 main_ids = {label: uid() for label in main}

@@ -6,7 +6,7 @@
 
 ## 运行（Windows PowerShell）
 
-先解压整个 ZIP，在包含 `stardeck.py` 的目录打开 PowerShell。已测试 Python 3.13、
+保留完整仓库结构（需要 `packages/action-catalog/`），在 `integrations/stream-deck/` 打开 PowerShell。已测试 Python 3.13、
 Pillow 13.0.0、Windows 11。需要安装 StarDeck，并具备微软雅黑粗体和 Segoe UI Symbol。
 
 ```powershell
@@ -24,12 +24,12 @@ UUID，因此两次构建的 ZIP 字节不同。请勿加 `-O`，以免跳过校
 - `--kvt`：可选，指定 KVT 黄版的原始 `.streamDeckProfile` 文件，额外检查同名动作覆盖情况。
   不使用此参数时不需要 KVT。若新版插件调整了动作表或模板格式，请先核对接口再修改脚本。
 
-## 修改位置（在 stardeck.py 内搜索）
+## 修改位置
 
-- `LAYOUT`：每块第一行是菜单名和图形代号，下面三行各五键，按行从左到右。`-` 表示留空。
-  首页只有一页，入口按文件夹 ID 指向子菜单；同名子菜单会独立生成，左上角回到实际父级。
-  不要形成循环。首页顺序和一级菜单变更时，同步检查 `visit()` 的回归断言和 `preview()` 排序。
-- `KEYS`：每行依次是中文键名、图形代号、官方动作名。改名需要同步更新 `LAYOUT`。
+- [共享目录](../../packages/action-catalog/catalog.json) 的 `actions` 以动作 ID 为键，包含 `label`（中文短名）、`glyph`（绘图代号）、可选的候选反馈 `feedback`。不要把标签当作动作 ID。
+- `menus` 的每个模板有三行五列。`null` 表示空位，`action` 引用动作 ID，`menu` 是子菜单，`hardware` 表示设备功能，`parent` 返回实际进入该菜单的父页。多入口菜单会为每条路径单独生成文件夹。变更首页顺序或一级菜单时同时检查 `visit()` 和 `preview()`。
+- `holdable`（按住输入）和 `holdToConfirm`（危险动作确认）不是同一件事。两者都与安装的 StarDeck 元数据核对，不一致时终止生成。参考版本：[StarDeck v1.0.1](https://github.com/cig-oss/sc-stardeck-plugin/releases/tag/v1.0.1)。
+- 从仓库根目录执行 `python -I packages/action-catalog/vega_catalog.py --sync-web` 同步客户端。生成配置仍需在本目录运行上述 `stardeck.py` 命令。
 - `symbol_art()`、`icon()` 和 `YELLOW` 等常量：矢量图形绘制、中文文字和配色。
 - `write_page()`：写入配置、图标及 StarDeck 触发器。`check_tree()` 和 `visit()` 解包校验。
 - `preview()`：使用包中真实 PNG 制作按键图。静态图标不代表实际游戏状态。
