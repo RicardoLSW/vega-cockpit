@@ -1,0 +1,2725 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#060e17" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>VEGA · 舰载遥测演练台</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #060e17;
+        --panel: #0c1926;
+        --edge: #253849;
+        --muted: #98afc2;
+        --ink: #eaf5ff;
+        --cyan: #71dcfa;
+        --good: #64e6bd;
+        --red: #ff7a78;
+        --amber: #ffbd78;
+        --line: #24aacf;
+        --lineG: #df8437;
+        --gap: clamp(12px, 1.1vw, 22px);
+        --pad: clamp(16px, 1.5vw, 30px);
+        --num: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif;
+        --mono: Consolas, "SFMono-Regular", monospace;
+        font:
+          clamp(14px, 1vw, 18px)/1.45 "Microsoft YaHei UI",
+          "PingFang SC",
+          "Noto Sans CJK SC",
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+        font-variant-numeric: tabular-nums;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      p,
+      dl,
+      dd {
+        margin: 0;
+      }
+      body {
+        background: radial-gradient(ellipse at 50% -30%, #102b42, transparent 63%);
+        min-height: 100vh;
+      }
+      button,
+      select {
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        background: none;
+        border: none;
+        border-radius: 5px;
+        touch-action: manipulation;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.55rem;
+        padding: 0;
+      }
+      button:hover:not(:disabled),
+      .select:hover {
+        color: white;
+        background-color: #1a3348;
+        border-color: #5084a0;
+      }
+      button:active:not(:disabled) {
+        transform: translateY(1px);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 2px solid var(--amber);
+        outline-offset: 3px;
+      }
+      button,
+      select {
+        transition:
+          background-color 0.14s,
+          border-color 0.14s,
+          color 0.14s;
+      }
+      svg {
+        display: block;
+      }
+      .icon {
+        width: 1.35rem;
+        height: 1.35rem;
+        flex: none;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.65;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      b,
+      strong {
+        font-weight: 600;
+      }
+      small,
+      .muted,
+      dt {
+        font-size: 0.92rem;
+        color: var(--muted);
+      }
+      .num {
+        font-family: var(--num);
+        font-weight: 550;
+        line-height: 1;
+        letter-spacing: 0.01em;
+      }
+      .unit {
+        font: 400 0.93rem var(--mono);
+        color: var(--muted);
+        margin-left: 0.35rem;
+      }
+      .mono,
+      time {
+        font: 1em var(--mono);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .cluster {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+      }
+      .shell {
+        width: min(100%, 2020px);
+        margin: auto;
+        padding: 0 clamp(16px, 1.8vw, 36px);
+        height: 100dvh;
+        min-height: 745px;
+        max-height: 1240px;
+        display: grid;
+        grid-template-rows: clamp(66px, 8.4vh, 90px) minmax(0, 1fr) clamp(46px, 5.6vh, 65px);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        border-bottom: 1px solid var(--edge);
+        gap: clamp(15px, 3.8vw, 95px);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        white-space: nowrap;
+      }
+      .brand svg {
+        width: 2.55rem;
+      }
+      .wordmark {
+        font:
+          italic 900 1.67rem/1 "Arial Black",
+          "Segoe UI",
+          sans-serif;
+        letter-spacing: 0.095em;
+      }
+      .brand span {
+        border-left: 1px solid #40566a;
+        padding-left: 1rem;
+        margin-left: 0.25rem;
+        color: #c0d2df;
+        font-size: 1.08rem;
+        letter-spacing: 0.14em;
+      }
+      nav {
+        display: flex;
+        align-self: stretch;
+        gap: clamp(12px, 2vw, 48px);
+      }
+      nav button {
+        color: var(--muted);
+        font-size: 1.03rem;
+        font-weight: 600;
+        position: relative;
+        padding: 0 0.48rem;
+        border-radius: 0;
+      }
+      nav button[aria-current="page"] {
+        color: var(--cyan);
+      }
+      nav button[aria-current="page"]:after {
+        content: "";
+        height: 3px;
+        position: absolute;
+        bottom: -1px;
+        inset-inline: 0;
+        background: var(--cyan);
+        box-shadow: 0 -3px 20px #3bbdee66;
+      }
+      nav button:hover:not(:disabled) {
+        background: #17334777;
+      }
+      .tools {
+        margin-left: auto;
+        gap: 0.8rem;
+      }
+      .lamp {
+        display: inline-block;
+        width: 0.48rem;
+        height: 0.48rem;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .source {
+        color: var(--good);
+        font-size: 0.94rem;
+        gap: 0.48rem;
+      }
+      .source .lamp {
+        box-shadow: 0 0 10px #53eaca80;
+      }
+      .select {
+        position: relative;
+        border: 1px solid #344c60;
+        border-radius: 5px;
+        background: #102232;
+      }
+      .select select {
+        appearance: none;
+        padding: 0.55rem 2.1rem 0.55rem 0.85rem;
+        min-height: 36px;
+        font-size: 0.94rem;
+        width: 100%;
+      }
+      .select option {
+        background: var(--panel);
+      }
+      .select .icon {
+        position: absolute;
+        pointer-events: none;
+        right: 0.62rem;
+        width: 1rem;
+        color: var(--muted);
+      }
+      .tool {
+        width: 2.5rem;
+        height: 2.5rem;
+        color: #b5ccdc;
+      }
+      .tool[aria-pressed="true"] {
+        color: var(--cyan);
+        background: #163447;
+      }
+      .tools .tool + .tool {
+        margin-left: -0.5rem;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 25fr) minmax(0, 46fr) minmax(0, 28fr);
+        gap: var(--gap);
+        padding-top: var(--gap);
+        min-height: 0;
+      }
+      .stack {
+        display: grid;
+        gap: var(--gap);
+        min-height: 0;
+        min-width: 0;
+      }
+      #left {
+        grid-template-rows: 57fr 43fr;
+      }
+      #middle {
+        grid-template-rows: minmax(0, 70fr) minmax(0, 30fr);
+      }
+      aside {
+        grid-template-rows: minmax(0, 51fr) minmax(0, 49fr);
+        grid-column: 3;
+      }
+      .panel {
+        border: 1px solid var(--edge);
+        border-radius: 9px;
+        background: linear-gradient(125deg, #10203144, transparent 58%), var(--panel);
+        padding: 0 var(--pad);
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .cap {
+        display: flex;
+        gap: 0.65rem;
+        align-items: center;
+        min-height: clamp(48px, 6.35vh, 72px);
+        flex: none;
+        border-bottom: 1px solid var(--edge);
+      }
+      h2 {
+        font-size: 1.1rem;
+        font-weight: 600;
+        letter-spacing: 0.07em;
+        white-space: nowrap;
+      }
+      .cap > .icon {
+        color: var(--cyan);
+        width: 1.4rem;
+        height: 1.4rem;
+      }
+      .end {
+        margin-left: auto;
+      }
+      .tag {
+        font: 600 0.88rem var(--mono);
+        letter-spacing: 0.06em;
+        background: #103449;
+        color: var(--cyan);
+        border: 1px solid #27516a;
+        border-radius: 4px;
+        padding: 0.22rem 0.53rem;
+      }
+      .even {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        justify-content: space-evenly;
+        min-height: 0;
+      }
+      .speed {
+        align-items: flex-end;
+      }
+      .speed strong {
+        font-size: clamp(3.7rem, 6.5vh, 5.6rem);
+        line-height: 0.9;
+        display: inline-block;
+        margin-top: 0.36rem;
+        letter-spacing: -0.025em;
+      }
+      .speed .unit {
+        font-size: 1.14rem;
+      }
+      .heading {
+        font-size: 1.95rem;
+        margin-top: 0.35rem;
+        color: var(--cyan);
+        text-align: right;
+      }
+      .compass {
+        height: 3.8rem;
+        position: relative;
+        overflow: hidden;
+        background: linear-gradient(90deg, transparent, #15304670, transparent);
+        mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
+      }
+      .compass svg {
+        width: 100%;
+        height: 100%;
+        color: #92b2c6;
+      }
+      .compass:before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 50%;
+        transform: translateX(-50%);
+        border-style: solid;
+        border-width: 8px 6px 0;
+        border-color: var(--cyan) transparent transparent;
+      }
+      .compass:after {
+        content: "";
+        position: absolute;
+        top: 8px;
+        left: 50%;
+        width: 1px;
+        height: 18px;
+        background: var(--cyan);
+      }
+      .readings {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: clamp(12px, 2.25vh, 34px) 8px;
+        border-top: 1px solid var(--edge);
+        padding-top: clamp(12px, 2.3vh, 32px);
+      }
+      .readings dd {
+        margin-top: 0.39rem;
+        white-space: nowrap;
+      }
+      .readings .num {
+        font-size: 1.75rem;
+      }
+      .readings div:nth-child(even) {
+        padding-left: 8%;
+      }
+      .fuel {
+        display: flex;
+        flex-direction: column;
+        gap: 0.62rem;
+      }
+      .meter-head {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+      }
+      .meter-head .icon {
+        color: #95b8ce;
+      }
+      .meter-head .num {
+        font-size: 1.45rem;
+        margin-left: auto;
+      }
+      .meter-head .unit {
+        margin-left: -0.43rem;
+      }
+      .track {
+        height: 0.65rem;
+        background: #21384a;
+        border-radius: 2px;
+      }
+      .track i {
+        display: block;
+        background: var(--cyan);
+        height: 100%;
+        border-radius: 0 3px 3px 0;
+      }
+      .fuel .track {
+        mask-image: repeating-linear-gradient(to right, black 0 calc(5% - 3px), transparent calc(5% - 3px) 5%);
+      }
+      /* The hull is an original schematic, not a game asset. */
+      .ship {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        background: radial-gradient(ellipse at 50% 45%, #163952 0, #0b2032 48%, #0a1826 80%);
+      }
+      .ship:before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background-image:
+          linear-gradient(#76ceff0e 1px, transparent 1px), linear-gradient(90deg, #76ceff0e 1px, transparent 1px);
+        background-size: 32px 32px;
+        background-position: center center;
+        mask-image: radial-gradient(ellipse at center, black 52%, transparent 100%);
+      }
+      .shipTop {
+        padding-top: var(--pad);
+        align-items: flex-start;
+        z-index: 1;
+      }
+      .ship h1 {
+        font-size: 1.43rem;
+        letter-spacing: 0.12em;
+        line-height: 1.2;
+      }
+      .ship h1 span {
+        font: 500 0.94rem var(--mono);
+        letter-spacing: 0.08em;
+        color: #a4c7dc;
+      }
+      .sub {
+        display: block;
+        margin-top: 0.35rem;
+        font-size: 0.86rem;
+        letter-spacing: 0.08em;
+      }
+      .pilot {
+        font-size: 0.92rem;
+        color: #bed5e7;
+        gap: 0.47rem;
+      }
+      .pilot .icon {
+        color: var(--cyan);
+      }
+      .scope {
+        position: absolute;
+        inset: 1.5% 0 17%;
+        margin: auto;
+        aspect-ratio: 1;
+        height: 81.5%;
+        max-width: 78%;
+        container-type: size;
+      }
+      .scope > svg {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+      }
+      .face {
+        position: absolute;
+        font-size: 0.93rem;
+        line-height: 1.25;
+        color: #b0cadb;
+        display: flex;
+        align-items: center;
+        white-space: nowrap;
+        gap: 0.48rem;
+      }
+      .face b {
+        font: 500 1.23rem var(--num);
+        color: #e0f7ff;
+      }
+      .fore,
+      .aft {
+        left: 50%;
+        transform: translateX(-50%);
+      }
+      .fore {
+        top: 1%;
+      }
+      .aft {
+        bottom: 1%;
+      }
+      .port,
+      .starboard {
+        top: 50%;
+        flex-direction: column;
+        gap: 0.18rem;
+        transform: translateY(-50%);
+      }
+      .port {
+        right: 93%;
+      }
+      .starboard {
+        left: 93%;
+      }
+      .systems {
+        position: absolute;
+        bottom: 0;
+        inset-inline: 0;
+        height: 16%;
+        min-height: 57px;
+        background: #0c1b2be6;
+        display: grid;
+        align-items: center;
+        grid-template-columns: 1fr 1fr;
+        gap: calc(var(--pad) * 1.7);
+        padding-inline: var(--pad);
+        border-top: 1px solid #294258;
+      }
+      .systems .track {
+        margin-top: 0.55rem;
+        height: 5px;
+      }
+      .systems .meter-head .icon {
+        color: var(--cyan);
+      }
+      .systems .num {
+        font-size: 1.42rem;
+      }
+      .systems > div:first-child .track i {
+        background: var(--good);
+      }
+      .systems > div:first-child .icon {
+        color: var(--good);
+      }
+      .empty {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        background: #0a1826fa;
+        gap: 0.6rem;
+      }
+      .empty strong {
+        font-size: 1.4rem;
+      }
+      /* Defence and switches */
+      .action {
+        font-size: 0.92rem;
+        color: var(--cyan);
+        padding: 0.42rem 0.68rem;
+        border: 1px solid #315269;
+        background: #102a3d;
+      }
+      .action .icon {
+        width: 1.08rem;
+        height: 1.08rem;
+      }
+      .threat {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        border: 1px solid #205049;
+        border-radius: 6px;
+        background: linear-gradient(105deg, #0f3336, #0c282d);
+        color: var(--good);
+        padding: 0.7rem 1rem;
+        min-height: clamp(66px, 9vh, 108px);
+      }
+      .threat strong {
+        font-size: 1.19rem;
+        letter-spacing: 0.06em;
+      }
+      .threat small {
+        display: block;
+        margin-top: 0.2rem;
+        color: #b0cecc;
+      }
+      .radar {
+        width: 3.4rem;
+        height: 3.4rem;
+        flex: none;
+      }
+      .sweep {
+        transform-origin: center;
+        animation: sweep 4s linear infinite;
+      }
+      @keyframes sweep {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .alert .defense {
+        border-color: #aa4b4d;
+        box-shadow: inset 0 0 36px #e3392510;
+      }
+      .alert .threat {
+        color: var(--red);
+        background: linear-gradient(105deg, #472228, #321e29);
+        border-color: #b25055;
+      }
+      .alert .threat small {
+        color: #ffd7d2;
+      }
+      .alert #drill {
+        background: #452933;
+        color: #ffc2be;
+        border-color: #a44c50;
+      }
+      .alert .ship {
+        border-color: #a64c52;
+      }
+      .alert .source {
+        color: var(--red);
+      }
+      .unknown .threat {
+        background: #282833;
+        border-color: #695143;
+        color: var(--amber);
+      }
+      .unknown .threat small {
+        color: #dbc9b8;
+      }
+      .alert .radar,
+      .unknown .radar {
+        display: none;
+      }
+      .threat > .icon {
+        display: none;
+        width: 3rem;
+        height: 3rem;
+      }
+      .alert .threat > .icon,
+      .unknown .threat > .icon {
+        display: block;
+      }
+      .stores {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+      }
+      .store {
+        color: var(--amber);
+        display: grid;
+        gap: clamp(6px, 1.2vh, 14px);
+      }
+      .store + .store {
+        color: var(--cyan);
+      }
+      .store .cluster {
+        gap: 0.5rem;
+        font-size: 0.96rem;
+      }
+      .store .icon {
+        width: 1.65rem;
+        height: 1.65rem;
+      }
+      .store .num {
+        font-size: clamp(2.3rem, 4.5vh, 3.2rem);
+        font-weight: 500;
+        color: var(--ink);
+      }
+      .release {
+        min-height: clamp(41px, 5.35vh, 65px);
+        font-weight: 600;
+        letter-spacing: 0.045em;
+        border: 1px solid #946138;
+        background: #392c22;
+      }
+      .store + .store .release {
+        background: #103347;
+        border-color: #326784;
+      }
+      .store:first-child .release:hover:not(:disabled) {
+        background: #513622;
+        color: #ffcf98;
+        border-color: var(--amber);
+      }
+      .store + .store .release:hover:not(:disabled) {
+        background: #174963;
+        border-color: var(--cyan);
+        color: #c1f3ff;
+      }
+      .hint {
+        font-size: 0.86rem;
+        letter-spacing: 0.045em;
+        color: var(--muted);
+      }
+      .toggles {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: repeat(3, 1fr);
+        gap: clamp(8px, 1.15vh, 15px);
+        padding: clamp(12px, 1.8vh, 26px) 0;
+      }
+      .switch {
+        justify-content: flex-start;
+        text-align: left;
+        padding: 0 0.98rem;
+        gap: 0.8rem;
+        background: #101f2e;
+        border: 1px solid #293e50;
+        border-radius: 6px;
+        position: relative;
+      }
+      .switch .icon {
+        width: 1.55rem;
+        height: 1.55rem;
+        color: var(--muted);
+      }
+      .switch small {
+        display: block;
+        font-size: 0.84rem;
+        color: #9bb1c4;
+        margin-top: 0.12rem;
+      }
+      .switch[aria-pressed="true"] {
+        background: linear-gradient(110deg, #102f41, #102839);
+        border-color: #2e5d74;
+      }
+      .switch[aria-pressed="true"] .icon,
+      .switch[aria-pressed="true"] small {
+        color: var(--cyan);
+      }
+      .switch:after {
+        content: "";
+        position: absolute;
+        right: 0.72rem;
+        top: 0.72rem;
+        width: 0.5rem;
+        height: 0.25rem;
+        background: #395368;
+        border-radius: 1px;
+      }
+      .switch[aria-pressed="true"]:after {
+        background: var(--cyan);
+        box-shadow: 0 0 7px #47cbff55;
+      }
+      /* Trend, statistics and event reader */
+      .trend .cap {
+        border-bottom: 0;
+      }
+      .segment {
+        display: flex;
+        background: #07121f;
+        padding: 3px;
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+      }
+      .segment button {
+        height: 1.95rem;
+        padding-inline: 0.82rem;
+        font-size: 0.91rem;
+        color: #a0b6cb;
+        border-radius: 4px;
+      }
+      .segment button[aria-pressed="true"] {
+        background: #193d53;
+        color: #9ceaff;
+      }
+      .plot {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        margin: 0 5px 1rem 0;
+        --series: var(--line);
+        touch-action: pan-y;
+      }
+      .plot.g {
+        --series: var(--lineG);
+      }
+      .plot svg {
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+      .plot text {
+        fill: var(--muted);
+        font: 12px var(--mono);
+      }
+      .tip {
+        position: absolute;
+        pointer-events: none;
+        border: 1px solid #497188;
+        background: #071521;
+        color: var(--ink);
+        border-radius: 4px;
+        top: 0;
+        padding: 0.48rem 0.65rem;
+        font-size: 0.9rem;
+        white-space: nowrap;
+      }
+      .tall {
+        grid-column: 1/3;
+        grid-row: 1;
+        position: relative;
+        padding-bottom: var(--pad);
+      }
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        margin-block: 1.1rem 1rem;
+        gap: 1rem;
+      }
+      .kpis > div {
+        padding: 0.95rem;
+        border: 1px solid var(--edge);
+        border-radius: 5px;
+        background: #102131;
+      }
+      .kpis dd {
+        margin-top: 0.45rem;
+      }
+      .kpis .num {
+        font-size: 1.8rem;
+      }
+      .statsPlot {
+        border-top: 1px solid var(--edge);
+        display: flex;
+        flex-direction: column;
+        min-height: 220px;
+        flex: 1;
+      }
+      .statsPlot .cap {
+        border: 0;
+      }
+      .scroll {
+        overflow: auto;
+        scrollbar-color: #344e63 var(--panel);
+        min-height: 0;
+      }
+      .note {
+        font-size: 0.9rem;
+        color: var(--muted);
+        margin: 0.75rem 0;
+      }
+      table {
+        width: 100%;
+        text-align: left;
+        border-collapse: collapse;
+        font-size: 0.97rem;
+      }
+      th,
+      td {
+        border-bottom: 1px solid var(--edge);
+        padding: 0.8rem 0.65rem;
+      }
+      th {
+        position: sticky;
+        top: 0;
+        background: #122536;
+        font-weight: 500;
+        color: #c9deef;
+      }
+      td:first-child {
+        color: var(--muted);
+        font-family: var(--mono);
+      }
+      .logWarn {
+        color: var(--red);
+      }
+      .logManual {
+        color: var(--cyan);
+      }
+      dialog {
+        width: min(520px, 92%);
+        background: var(--panel);
+        color: var(--ink);
+        border: 1px solid #395976;
+        border-radius: 9px;
+        padding: 0 1.45rem 1.4rem;
+      }
+      dialog::backdrop {
+        background: #010914b8;
+        backdrop-filter: blur(4px);
+      }
+      dialog .scroll {
+        max-height: 55vh;
+      }
+      dialog table {
+        text-align: right;
+      }
+      dialog table :first-child {
+        text-align: left;
+      }
+      .dialogNotice {
+        display: block;
+        margin-top: 1rem;
+        color: var(--red);
+      }
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 1.2rem;
+        color: var(--muted);
+        font-size: 0.91rem;
+        min-width: 0;
+      }
+      footer .cluster {
+        white-space: nowrap;
+      }
+      #latest {
+        min-width: 0;
+        justify-content: flex-start;
+        padding: 0.55rem 0;
+        text-align: left;
+      }
+      #latest span {
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+      #latest .icon {
+        color: var(--cyan);
+        width: 1.14rem;
+      }
+      footer time {
+        color: #c5d8e6;
+      }
+      footer .end .icon {
+        width: 1.15rem;
+      }
+      .sep {
+        color: #435e75;
+      }
+      .alert #latest {
+        color: #ffd0cc;
+      }
+      .offline .source {
+        color: var(--amber);
+      }
+      .offline .compass {
+        visibility: hidden;
+      }
+      .offline .track {
+        opacity: 0.45;
+      }
+      .offline #drill {
+        display: none;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        clip-path: inset(50%);
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      @media (min-width: 1650px) and (min-height: 950px) {
+        .readings .num {
+          font-size: 2rem;
+        }
+        .cap {
+          min-height: 7vh;
+          max-height: 84px;
+        }
+      }
+      @media (max-height: 800px) and (min-width: 1001px) {
+        :root {
+          --pad: 16px;
+          --gap: 12px;
+          font-size: 14px;
+        }
+        .shell {
+          min-height: 700px;
+          grid-template-rows: 58px minmax(0, 1fr) 40px;
+        }
+        .cap {
+          min-height: 46px;
+        }
+        .speed strong {
+          font-size: 3.45rem;
+        }
+        .readings {
+          padding-top: 12px;
+          gap: 12px;
+        }
+        .compass {
+          height: 3.25rem;
+        }
+        .threat {
+          padding: 0.48rem 0.8rem;
+        }
+        .radar {
+          width: 2.9rem;
+          height: 2.9rem;
+        }
+        .shipTop {
+          padding-top: 15px;
+        }
+        .systems .track {
+          margin-top: 0.35rem;
+        }
+        .kpis {
+          gap: 0.6rem;
+          margin: 0.7rem 0;
+        }
+        .kpis > div {
+          padding: 0.7rem;
+        }
+      }
+      @media (max-width: 1180px) {
+        :root {
+          --pad: 14px;
+          --gap: 11px;
+        }
+        .brand span {
+          display: none;
+        }
+        .switch {
+          padding: 0 0.65rem;
+          gap: 0.55rem;
+        }
+        .switch:after {
+          right: 0.5rem;
+          top: 0.5rem;
+        }
+        .stores {
+          gap: 0.65rem;
+        }
+        header {
+          gap: 2vw;
+        }
+        nav {
+          gap: 1vw;
+        }
+        .threat {
+          padding: 0.6rem;
+          gap: 0.7rem;
+        }
+        .threat small {
+          font-size: 0.85rem;
+        }
+        .pilot {
+          font-size: 0.85rem;
+        }
+        .fore,
+        .aft {
+          font-size: 0.84rem;
+        }
+        .systems .meter-head {
+          gap: 0.4rem;
+        }
+        .systems {
+          gap: 1.4rem;
+        }
+        .shipTop h1 span {
+          display: block;
+          margin-top: 0.3rem;
+        }
+        .shipTop .sub {
+          display: none;
+        }
+      }
+      @media (max-width: 1000px) {
+        .shell {
+          height: auto;
+          min-height: 100dvh;
+          max-height: none;
+          grid-template-rows: auto 1fr auto;
+          padding-inline: 14px;
+        }
+        header {
+          flex-wrap: wrap;
+          justify-content: space-between;
+          padding-top: 10px;
+          gap: 6px;
+        }
+        nav {
+          order: 3;
+          width: 100%;
+          justify-content: space-evenly;
+          height: 46px;
+        }
+        .brand span {
+          display: block;
+        }
+        main {
+          grid-template-columns: minmax(0, 1.3fr) minmax(295px, 1fr);
+          grid-template-rows: auto auto;
+        }
+        #middle {
+          grid-area: 1/1;
+          grid-template-rows: 445px 205px;
+        }
+        aside {
+          grid-area: 1/2;
+          grid-template-rows: 341px 309px;
+        }
+        #left {
+          grid-area: 2/1/3/3;
+          grid-template-rows: 315px;
+          grid-template-columns: 1.3fr 1fr;
+        }
+        .cap {
+          min-height: 49px;
+        }
+        .readings {
+          gap: 8px;
+          padding-top: 12px;
+        }
+        .speed strong {
+          font-size: 3rem;
+        }
+        .compass {
+          height: 46px;
+        }
+        .readings .num {
+          font-size: 1.55rem;
+        }
+        .tall {
+          grid-area: 1/1;
+          height: 661px;
+        }
+        .kpis {
+          gap: 8px;
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .kpis > div {
+          padding: 0.66rem;
+        }
+        .kpis .num {
+          font-size: 1.45rem;
+        }
+        .tall .cap {
+          gap: 0.35rem;
+        }
+        .tall .segment button {
+          padding-inline: 0.5rem;
+        }
+        .tall .cap > .icon {
+          display: none;
+        }
+        .tall .cap .hint {
+          display: none;
+        }
+        .store {
+          gap: 7px;
+        }
+        .store .num {
+          font-size: 2.3rem;
+        }
+        .threat {
+          min-height: 68px;
+        }
+        .release {
+          min-height: 42px;
+        }
+        .toggles {
+          padding: 12px 0;
+          gap: 9px;
+        }
+        footer {
+          height: 48px;
+          gap: 0.6rem;
+        }
+        .pilot {
+          display: none;
+        }
+        .scope {
+          max-width: 75%;
+        }
+        .systems .icon {
+          display: none;
+        }
+        .shipTop {
+          padding-top: 14px;
+        }
+        .fore {
+          top: 2%;
+        }
+        .aft {
+          bottom: 2%;
+        }
+        .noMobile {
+          display: none;
+        }
+        .logTable td,
+        .logTable th {
+          padding: 0.72rem 0.4rem;
+        }
+        .logTable td:nth-child(2) {
+          white-space: nowrap;
+        }
+        .statsPlot .cap h2 {
+          font-size: 0.95rem;
+        }
+      }
+      @media (max-width: 735px) {
+        .shell {
+          max-width: 590px;
+          padding: 0 10px;
+        }
+        .brand span,
+        .wordmark {
+          display: none;
+        }
+        .tools {
+          gap: 0.6rem;
+        }
+        .brand svg {
+          width: 2.15rem;
+        }
+        .tools .tool {
+          width: 2.35rem;
+        }
+        .select select {
+          font-size: 0.91rem;
+          padding-left: 0.55rem;
+        }
+        .source {
+          font-size: 0.88rem;
+        }
+        nav {
+          gap: 0;
+          justify-content: space-between;
+        }
+        nav button {
+          font-size: 0.96rem;
+          gap: 0.37rem;
+        }
+        nav .icon {
+          width: 1.16rem;
+        }
+        main {
+          display: flex;
+          flex-direction: column;
+        }
+        #middle,
+        #left,
+        aside.stack {
+          display: contents;
+        }
+        .ship {
+          order: 1;
+          height: clamp(340px, 93vw, 435px);
+        }
+        .defense {
+          order: 2;
+          min-height: 320px;
+        }
+        .quick {
+          order: 3;
+          height: 292px;
+        }
+        .flight {
+          order: 4;
+          height: 330px;
+        }
+        .resources {
+          order: 5;
+          height: 273px;
+        }
+        .trend {
+          order: 6;
+          height: 216px;
+        }
+        .tall {
+          order: 1;
+          height: 620px;
+        }
+        .alert .defense {
+          order: 0;
+        }
+        .alert header {
+          border-color: var(--red);
+        }
+        .ship h1 {
+          font-size: 1.2rem;
+        }
+        .ship h1 span {
+          font-size: 0.84rem;
+        }
+        .scope {
+          max-width: 76%;
+        }
+        .fore {
+          top: 0;
+        }
+        .aft {
+          bottom: 0;
+        }
+        .face {
+          font-size: 0.84rem;
+          gap: 0.2rem;
+        }
+        .face b {
+          font-size: 1.05rem;
+        }
+        .systems {
+          gap: 18px;
+          font-size: 0.91rem;
+        }
+        .systems .num {
+          font-size: 1.2rem;
+        }
+        .store {
+          gap: 7px;
+        }
+        .toggles {
+          grid-template-rows: repeat(3, 1fr);
+        }
+        .readings {
+          gap: 15px;
+        }
+        .quick,
+        .flight,
+        .resources,
+        .trend,
+        .ship {
+          flex: none;
+        }
+        .trend .cap {
+          gap: 0.45rem;
+        }
+        .trend .cap > .icon {
+          display: none;
+        }
+        .hint {
+          font-size: 0.8rem;
+        }
+        .segment button {
+          padding-inline: 0.65rem;
+        }
+        footer .end {
+          display: none;
+        }
+        .tools .icon {
+          max-width: 1.23rem;
+        }
+        .logTable td,
+        .logTable th {
+          font-size: 0.9rem;
+        }
+        #statsView .cap .muted {
+          display: none;
+        }
+        .tool {
+          min-height: 34px;
+        }
+      }
+      @media (max-width: 390px) {
+        .wordmark,
+        .tools #fullscreen,
+        nav .icon,
+        .source .lamp,
+        .trend .hint {
+          display: none;
+        }
+        .shipTop h1 {
+          font-size: 1.15rem;
+        }
+        .systems {
+          gap: 10px;
+        }
+        .systems .meter-head {
+          gap: 4px;
+        }
+        .systems .unit {
+          margin: 0;
+        }
+        .systems .num {
+          font-size: 1.1rem;
+        }
+        .port {
+          right: 92%;
+        }
+        .starboard {
+          left: 92%;
+        }
+        .kpis .num {
+          font-size: 1.25rem;
+        }
+        .tall .cap .icon {
+          display: none;
+        }
+        .tall .cap .segment button {
+          padding: 0 0.35rem;
+        }
+        .logTable td {
+          word-break: break-word;
+        }
+        .logTable td:nth-child(2) {
+          display: none;
+        }
+        .logTable th:nth-child(2) {
+          display: none;
+        }
+        .cap h2 {
+          font-size: 1rem;
+        }
+        .threat small {
+          font-size: 0.82rem;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      @media (forced-colors: active) {
+        .track {
+          border: 1px solid;
+        }
+        .track i {
+          background: Highlight;
+          forced-color-adjust: none;
+        }
+        .plot {
+          --series: CanvasText !important;
+        }
+        .switch {
+          border: 1px solid;
+        }
+        button[aria-pressed="true"] {
+          outline: 1px solid Highlight;
+        }
+      }
+      body {
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+          env(safe-area-inset-left, 0px);
+        -webkit-text-size-adjust: 100%;
+      }
+      aside.stack {
+        grid-row: 1;
+      }
+      .switch[aria-disabled="true"],
+      .release[aria-disabled="true"] {
+        opacity: 0.66;
+        cursor: wait;
+      }
+      .release[aria-disabled="true"] {
+        letter-spacing: 0;
+        font-size: 0.89rem;
+      }
+      @media (min-width: 1001px) and (min-height: 1050px) and (max-aspect-ratio: 6/5) {
+        .shell {
+          height: min(100dvh, 105vw);
+        }
+        .scope {
+          height: 74%;
+        }
+        .pilot {
+          display: none;
+        }
+      }
+      @media (max-width: 1000px) {
+        .action,
+        .release,
+        .tool {
+          min-height: 44px;
+        }
+        .tool {
+          min-width: 40px;
+        }
+        .select select {
+          min-height: 42px;
+        }
+        .segment button {
+          height: 2.5rem;
+          min-width: 40px;
+        }
+        .trend .cap,
+        .statsPlot .cap {
+          min-height: 54px;
+        }
+        .chartTools {
+          gap: 0.24rem;
+        }
+        .statsPlot .hint {
+          display: none;
+        }
+        .tools .tool {
+          min-height: 44px;
+        }
+        .statsPlot .cap .icon {
+          display: block;
+        }
+        .statsPlot .cap h2 {
+          font-size: 1rem;
+        }
+        .shipTop .sub {
+          display: none;
+        }
+      }
+      @media (min-width: 390px) and (max-width: 735px) {
+        .brand {
+          gap: 0.4rem;
+        }
+        .wordmark {
+          display: inline;
+          font-size: 1.13rem;
+        }
+        .tools {
+          gap: 0.4rem;
+        }
+        .tools .tool + .tool {
+          margin-left: 0;
+        }
+        .tools .tool {
+          min-width: 36px;
+        }
+        .source .lamp {
+          display: none;
+        }
+      }
+      @media (max-width: 735px) {
+        header {
+          padding-top: 6px;
+        }
+        .stores {
+          gap: 1rem;
+        }
+        .alert .defense {
+          min-height: 292px;
+        }
+        .controls {
+          touch-action: manipulation;
+        }
+        .systems .meter-head {
+          gap: 0.42rem;
+        }
+        .statsPlot {
+          min-height: 175px;
+        }
+        #statsView {
+          min-height: 610px;
+          height: auto;
+        }
+        .tall .cap .segment button {
+          min-width: 39px;
+        }
+        .segment button {
+          padding-inline: 0.48rem;
+        }
+        .trend .cap {
+          gap: 0.25rem;
+        }
+        .trend .hint {
+          display: none;
+        }
+        .source {
+          white-space: nowrap;
+        }
+        .pilot {
+          display: none;
+        }
+        .shipTop h1 span {
+          font-size: 0.8rem;
+        }
+      }
+      @media (max-width: 370px) {
+        .tools {
+          gap: 0.4rem;
+        }
+        .tall .cap .segment button {
+          min-width: 35px;
+        }
+        .tall {
+          padding-inline: 10px;
+        }
+        .stores {
+          gap: 9px;
+        }
+        .unit {
+          margin-left: 3px;
+        }
+        .kpis > div {
+          padding: 0.55rem;
+        }
+        .kpis dt {
+          font-size: 0.85rem;
+        }
+        .readings .num {
+          font-size: 1.42rem;
+        }
+      }
+      @media (max-height: 500px) and (orientation: landscape) {
+        .alert .defense {
+          min-height: 252px;
+        }
+        .alert .threat {
+          min-height: 54px;
+          padding: 0.25rem 0.65rem;
+        }
+        .alert .store {
+          gap: 2px;
+        }
+        .alert .store .num {
+          font-size: 1.85rem;
+        }
+        .alert .defense .cap {
+          min-height: 48px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <defs>
+        <symbol id="grid" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="7" height="7" rx="1" />
+          <rect x="14" y="3" width="7" height="7" rx="1" />
+          <rect x="3" y="14" width="7" height="7" rx="1" />
+          <rect x="14" y="14" width="7" height="7" rx="1" />
+        </symbol>
+        <symbol id="stats" viewBox="0 0 24 24"><path d="M4 20v-7h3v7zm7 0V4h3v16zm7 0V9h3v11z" /></symbol>
+        <symbol id="events" viewBox="0 0 24 24">
+          <path d="M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM9 8h6m-6 4h6m-6 4h4" />
+        </symbol>
+        <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" /></symbol>
+        <symbol id="mute" viewBox="0 0 24 24"><path d="M11 4 5 9H2v6h3l6 5zm5 5 6 6m0-6-6 6" /></symbol>
+        <symbol id="soundOn" viewBox="0 0 24 24"><path d="M11 4 5 9H2v6h3l6 5zm5 4q4 4 0 8m3-11q7 7 0 14" /></symbol>
+        <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" /></symbol>
+        <symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5M4 15h5v5m6 0v-5h5" /></symbol>
+        <symbol id="gauge" viewBox="0 0 24 24">
+          <path d="M4.3 18a9.5 9.5 0 1 1 15.4 0H4.3ZM12 14l5-6M5 13H4m4-5-1-1m5-2v1m7 7h1" />
+          <circle cx="12" cy="14" r="1" />
+        </symbol>
+        <symbol id="tank" viewBox="0 0 24 24">
+          <path
+            d="M3 21h12M5 21V4a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v17M5 10h9m0 3h2q1 0 1 1v3a2 2 0 0 0 4 0V8l-4-4m1 2v3h3"
+          />
+        </symbol>
+        <symbol id="drop" viewBox="0 0 24 24">
+          <path d="M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13zM9 15q0 3 3 3" />
+        </symbol>
+        <symbol id="quantum" viewBox="0 0 24 24">
+          <path d="m12 2 9 5v10l-9 5-9-5V7zm0 20V12L3 7m9 5 9-5M7.5 4.5l9 5" />
+        </symbol>
+        <symbol id="boost" viewBox="0 0 24 24"><path d="m5 11 7-7 7 7M5 18l7-7 7 7" /></symbol>
+        <symbol id="pilotIcon" viewBox="0 0 24 24">
+          <circle cx="12" cy="7.5" r="4" />
+          <path d="M4 21a8 7 0 0 1 16 0Z" />
+        </symbol>
+        <symbol id="shield" viewBox="0 0 24 24">
+          <path d="M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5zM8 12l3 3 5-6" />
+        </symbol>
+        <symbol id="hull" viewBox="0 0 24 24"><path d="M12 2 2 20l10-4 10 4zM12 11v5" /></symbol>
+        <symbol id="play" viewBox="0 0 24 24"><path d="m6 4 13 8-13 8z" /></symbol>
+        <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1" /></symbol>
+        <symbol id="warning" viewBox="0 0 24 24">
+          <path d="M11 4Q12 2 13 4l9 15q1 2-1 2H3q-2 0-1-2zM12 9v5m0 3v.4" />
+        </symbol>
+        <symbol id="flare" viewBox="0 0 24 24">
+          <path d="m3 21 9-9m-7 3 3-3m1 7 3-3m4-6 5-5m-3 6h4m-6-4V3m2 11 3 2M10 4l3 3" />
+          <circle cx="15" cy="11" r="1.5" />
+        </symbol>
+        <symbol id="noiseIcon" viewBox="0 0 24 24">
+          <path d="M5 5Q-1 12 5 19M8 8q-4 4 0 8m11-11q6 7 0 14M16 8q4 4 0 8m-4-9v10" />
+        </symbol>
+        <symbol id="adjust" viewBox="0 0 24 24">
+          <path d="M3 7h4m5 0h9M3 17h9m5 0h4" />
+          <circle cx="9.5" cy="7" r="2.5" />
+          <circle cx="14.5" cy="17" r="2.5" />
+        </symbol>
+        <symbol id="gear" viewBox="0 0 24 24">
+          <path d="M3 5h18M6 5l6 9 6-9M12 5v9" />
+          <circle cx="12" cy="17.5" r="3.5" />
+        </symbol>
+        <symbol id="lights" viewBox="0 0 24 24">
+          <path d="M11 5q14 1 9 12-2 3-9 2Q8 12 11 5zM6 7 2 9m4 3-4 2m4 3-4 2" />
+        </symbol>
+        <symbol id="coupled" viewBox="0 0 24 24">
+          <path d="m9 8 4-4a5 5 0 0 1 7 7l-4 4m-1 1-4 4a5 5 0 0 1-7-7l4-4m0 7 8-8" />
+        </symbol>
+        <symbol id="gsafe" viewBox="0 0 24 24"><path d="M19 6a9 9 0 1 0 1.8 9M15 9a5 5 0 1 0 1 6v-3h-4" /></symbol>
+        <symbol id="night" viewBox="0 0 24 24">
+          <path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14ZM17 3v6m-3-3h6" />
+        </symbol>
+        <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5" /></symbol>
+        <symbol id="tableIcon" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="1" />
+          <path d="M3 10h18M3 15h18M10 4v16" />
+        </symbol>
+        <symbol id="clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 6v6l4 2" />
+        </symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5" /></symbol>
+      </defs>
+    </svg>
+    <div class="shell">
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 50 42" aria-hidden="true">
+            <path fill="#7ce7ff" d="M0 4h11l13 23L38 4h11L24 42z" />
+            <path fill="#edfbff" d="m16 4 9 15L36 0 25 8z" />
+            <path fill="#287897" d="m24 42 5-16L49 4z" />
+          </svg>
+          <b class="wordmark">VEGA</b>
+          <span>舰载遥测</span>
+        </div>
+        <nav aria-label="主面板">
+          <button data-view="overview" aria-current="page">
+            <svg class="icon"><use href="#grid" /></svg>
+            飞行总览
+          </button>
+          <button data-view="stats">
+            <svg class="icon"><use href="#stats" /></svg>
+            航行统计
+          </button>
+          <button data-view="log">
+            <svg class="icon"><use href="#events" /></svg>
+            事件日志
+          </button>
+        </nav>
+        <div class="tools cluster">
+          <span class="source cluster">
+            <i class="lamp"></i>
+            <span id="source">本地模拟</span>
+          </span>
+          <label class="select cluster">
+            <select id="scene" aria-label="模拟场景">
+              <option value="normal">正常飞行</option>
+              <option value="alert">导弹告警</option>
+              <option value="partial">部分缺失</option>
+              <option value="away">驾驶员离座</option>
+              <option value="lost">遥测断流</option>
+            </select>
+            <svg class="icon"><use href="#down" /></svg>
+          </label>
+          <button class="tool" id="sound" aria-label="告警音" aria-pressed="false" title="开启告警音">
+            <svg class="icon"><use href="#mute" /></svg>
+          </button>
+          <button class="tool" id="fullscreen" aria-label="全屏" title="全屏">
+            <svg class="icon"><use href="#expand" /></svg>
+          </button>
+        </div>
+      </header>
+      <main>
+        <div id="left" class="stack">
+          <section class="flight panel">
+            <div class="cap">
+              <svg class="icon"><use href="#gauge" /></svg>
+              <h2>飞行仪表</h2>
+              <span id="mode" class="tag end">SCM</span>
+            </div>
+            <div class="even">
+              <div class="row speed">
+                <div>
+                  <small>飞行速度</small>
+                  <div>
+                    <strong id="speed" class="num"></strong>
+                    <span class="unit">m/s</span>
+                  </div>
+                </div>
+                <div style="text-align: right">
+                  <small>航向</small>
+                  <div class="heading num" id="heading"></div>
+                </div>
+              </div>
+              <div class="compass" aria-hidden="true">
+                <svg id="tape" viewBox="-160 0 320 54" preserveAspectRatio="none"></svg>
+              </div>
+              <dl class="readings">
+                <div>
+                  <dt>海拔高度</dt>
+                  <dd>
+                    <span class="num" id="altitude"></span>
+                    <span class="unit">m</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>垂直速度</dt>
+                  <dd>
+                    <span class="num" id="vertical"></span>
+                    <span class="unit">m/s</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>当前过载</dt>
+                  <dd>
+                    <span class="num" id="g"></span>
+                    <span class="unit">G</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>峰值过载</dt>
+                  <dd>
+                    <span class="num" id="peak"></span>
+                    <span class="unit">G</span>
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </section>
+          <section class="resources panel">
+            <div class="cap">
+              <svg class="icon"><use href="#tank" /></svg>
+              <h2>燃料与推进</h2>
+            </div>
+            <div id="fuels" class="even"></div>
+          </section>
+        </div>
+        <div id="middle" class="stack">
+          <section class="ship panel" aria-label="舰体与护盾">
+            <div class="shipTop row">
+              <div>
+                <h1>
+                  苍隼
+                  <span>VX-07</span>
+                </h1>
+                <small class="sub">重型战斗机 · 模拟机型</small>
+              </div>
+              <span class="pilot cluster">
+                <svg class="icon"><use href="#pilotIcon" /></svg>
+                驾驶席
+              </span>
+            </div>
+            <div class="scope">
+              <svg viewBox="-220 -220 440 440" aria-hidden="true">
+                <defs>
+                  <linearGradient id="alloy" x1="0" x2=".85" y2="1">
+                    <stop stop-color="#effaff" />
+                    <stop offset=".39" stop-color="#9cb4c6" />
+                    <stop offset=".4" stop-color="#829bad" />
+                    <stop offset="1" stop-color="#476176" />
+                  </linearGradient>
+                  <linearGradient id="chime">
+                    <stop stop-color="#243444" />
+                    <stop offset=".27" stop-color="#a5bdcc" />
+                    <stop offset=".62" stop-color="#5c7b8e" />
+                    <stop offset="1" stop-color="#192e41" />
+                  </linearGradient>
+                  <linearGradient id="glass" x2=".85" y2=".7">
+                    <stop stop-color="#4bdaf9" />
+                    <stop offset=".35" stop-color="#125476" />
+                    <stop offset=".7" stop-color="#0b2843" />
+                    <stop offset="1" stop-color="#4e96ab" />
+                  </linearGradient>
+                  <linearGradient id="jet" x1="0" x2="0" y2="1">
+                    <stop stop-color="#b2ffff" />
+                    <stop offset=".15" stop-color="#27d4ff" stop-opacity=".88" />
+                    <stop offset="1" stop-color="#009dff" stop-opacity="0" />
+                  </linearGradient>
+                  <pattern id="grate" width="3" height="5" patternUnits="userSpaceOnUse">
+                    <rect width="3" height="5" fill="#172936" />
+                    <path d="M0 1h3" stroke="#89a9b6" stroke-width="1" />
+                  </pattern>
+                  <pattern
+                    id="caution"
+                    width="6"
+                    height="5"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="skewX(-30)"
+                  >
+                    <rect width="3.2" height="5" fill="#f69942" />
+                  </pattern>
+                  <g id="half" stroke="#122535" stroke-linejoin="round" stroke-width="1.3">
+                    <!-- aft stabilizers, internal wing frame, weapon rails -->
+                    <path fill="#223747" d="M12-53 38-13 63-5 143 54 143 77 93 68 78 76 58 72 49 96 20 91 10 60Z" />
+                    <path fill="url(#chime)" d="m52 61 14 6 26 51-10 2-32-26Z" />
+                    <path fill="#aec7d3" d="m62 73 17 23 12 22-6-1-20-25z" />
+                    <path fill="#ed8636" d="m77 103 6 1 7 12-5-2z" />
+                    <path fill="#183046" d="m18 37 24 17-3 29-11 25-10-14z" />
+                    <path fill="url(#grate)" d="m23 53 14 6-2 20-8 15-5-5z" />
+                    <path fill="url(#alloy)" d="M57-22 78-12 142 44 143 67 94 62 86 55 63 52Z" />
+                    <path fill="#405e74" d="m64-5 37 27-6 29-31-4zM103 23l33 26 1 10-37-5Z" />
+                    <path fill="url(#alloy)" d="m70-6 26 22-7 17-20-10zM98 18l29 25-5 5-26-12z" />
+                    <path fill="#bccfdb" d="m63-18 13 6 59 51-10-3z" />
+                    <path fill="#f0994b" d="m110 17 12 11 2 31-11-1z" />
+                    <path fill="#12293b" d="m115 22 2 2 2 35-2-1z" />
+                    <path fill="#9ab0be" d="m64 34 22 5 7 15-29-7zM94 40l15 6v9l-11-1z" />
+                    <path fill="url(#grate)" d="m91 57 35 5 4 7-34-3zM73 54l12 2 6 10-17-2z" />
+                    <path fill="#d7e7ee" d="m129 19 7 7 9 21 1 25-9-4-3-28z" />
+                    <path fill="#293c4c" d="m134 8 3-1 5 34-4 6z" />
+                    <path stroke="#7d94a6" stroke-width="2" d="M138 34V-1m-30 25V4m-4 18V7" />
+                    <path fill="#112334" d="m99 11 5-4 5 7 2 27-8 1z" />
+                    <path stroke="#9dbecb" d="m104 16 2 22" />
+                    <path stroke="#7cfcff" stroke-width="2.5" d="m143 48 1 12" />
+                    <!-- gun housings -->
+                    <path fill="#1c3241" d="M19-39 24-82 32-88 37-43 31-10 22-2Z" />
+                    <path fill="url(#chime)" d="M26-61v-47h5v47zM32-46v-53h3v53Z" />
+                    <path fill="#94aebc" d="m24-75 8-7 2 28-6 14-6-7z" />
+                    <path fill="#ff9d46" d="M24-68h9v6h-9z" />
+                    <!-- nacelles -->
+                    <path fill="#101e2c" d="M28-18 41-56 51-74 60-60 72 15 64 78 54 100 33 98 25 55Z" />
+                    <path fill="url(#chime)" d="m32 59 30 5-2 25-5 14-22-1-4-20z" />
+                    <path fill="#152839" d="M30 88h29l-3 9H32z" />
+                    <path fill="#9eefff" stroke="#51c6ee" d="M33 98h22v4H34z" />
+                    <path fill="url(#jet)" stroke="none" d="M32 102h25l-6 45-7 12-9-18Z" />
+                    <path stroke="none" fill="url(#jet)" d="M37 101h13l-7 37z" />
+                    <path fill="url(#alloy)" d="M28 12 35-30 49-68 57-57 69 15 58 55 34 45Z" />
+                    <path fill="#4d6c81" d="M52-61 63-26 67 9 56-4Z" />
+                    <path fill="#c6d8e0" d="m35-28 12-30-4 51-10 12Z" />
+                    <path fill="#183047" d="m39-22 10-19 8 31-8 14-11-3z" />
+                    <path fill="url(#grate)" d="m41-19 8-16 5 23-6 10-8 1z" />
+                    <path fill="#ef8e38" d="m33-2 14 6 17-15 2 10-18 16-17-6z" />
+                    <path fill="#cee1ea" d="M34 12 48 18 65 4 62 20 49 39 32 30Z" />
+                    <path fill="url(#chime)" d="m31 30 18 9 16-22-5 45-6 23H34l-7-27Z" />
+                    <path fill="#172a3a" d="m35 40 12 5 8-9-3 38-15 1z" />
+                    <path fill="url(#grate)" d="M38 48h12v23H38z" />
+                    <path stroke="#78deef" stroke-width="2.2" d="M42 54v11m5-11v11" />
+                    <path stroke="#e6f6ff" d="M59 6 49 16M54-50l4 19M38 33l9 4" />
+                    <path fill="url(#caution)" d="M34 78h20v5H34z" />
+                    <!-- center spine -->
+                    <path fill="#1c3040" d="M0-144 9-122 17-65 25-33 34 10 30 49 21 85 22 114 12 123 0 116Z" />
+                    <path fill="url(#alloy)" d="M0-141 7-121 11-77 19-52 22-30 34-7 29 24 18 35 9 22 0 10Z" />
+                    <path fill="#536e7e" d="M6-116 10-76 21-32 13-38 4-76Z" />
+                    <path fill="#e3964b" d="M2-126 7-111 8-95 3-104Z" />
+                    <path fill="#a6bdcb" d="m22-32 8 19-4 27-10-14z" />
+                    <path fill="#384f62" d="m17 0 10 13 4 24-12 24-6-22z" />
+                    <path fill="url(#alloy)" d="M0 4 14-4 24 27 14 48 0 51Z" />
+                    <path fill="#334d63" d="M0 18 12 11 18 26 10 40 0 43Z" />
+                    <path fill="url(#chime)" d="M0 46 12 44 25 54 19 87 17 111 0 109Z" />
+                    <path fill="url(#grate)" d="M4 53h12l-3 33-9 4z" />
+                    <path fill="#c3d3dc" d="m17 55 8-20-2 51-5 27-5-4z" />
+                    <path fill="#f09a4c" d="m15 94 7-9-2 12-6 7z" />
+                    <path fill="#8deaff" stroke="#1aadc7" d="M0 110h12v4H0z" />
+                    <path fill="url(#jet)" stroke="none" d="M0 114h12L3 138H0Z" />
+                    <path
+                      stroke="#e5faff"
+                      stroke-width="1"
+                      d="m9-84 4 14m55 75 3 16m4 6 8 3M11 1l8 20m11 22-2 13m-6 2-2 17m52-79 6 5m-51-51 1-9"
+                    />
+                  </g>
+                </defs>
+                <g fill="none" stroke="#6096b4">
+                  <circle r="178" opacity=".42" stroke-dasharray="1 6" />
+                  <circle r="167" opacity=".55" stroke-width="5" stroke-dasharray="1.2 4.63" />
+                  <circle r="146" opacity=".37" />
+                  <circle r="101" opacity=".24" stroke-dasharray="3 7" />
+                  <path opacity=".42" d="M-220 0h440M0-181v362M-136-136l272 272M-136 136l272-272" />
+                  <g stroke-width="2" opacity=".72">
+                    <path d="M-177-141v-20h20m314 0h20v20m0 282v20h-20m-314 0h-20v-20" />
+                  </g>
+                </g>
+                <g id="arcs" fill="none" stroke-width="7"></g>
+                <g transform="scale(.93)">
+                  <use href="#half" />
+                  <use href="#half" transform="scale(-1 1)" />
+                  <path
+                    fill="#041826"
+                    stroke="#53758d"
+                    stroke-width="2"
+                    d="M0-88Q14-63 15-30L10-10 0-4-10-10-15-30Q-14-63 0-88Z"
+                  />
+                  <path
+                    fill="url(#glass)"
+                    stroke="#92bfd4"
+                    d="M0-80Q11-60 12-34L0-28-12-34Q-11-60 0-80Zm-12 50 12 6 12-6-5 17-7 3-7-3z"
+                  />
+                  <path fill="none" stroke="#bcefff" d="M-8-40q0-15 7-32m-4 54 5 3" />
+                  <path fill="#bacae0" stroke="#182d44" d="M0-4 9 17 0 36-9 17Z" />
+                  <path fill="#f09443" d="M-6 14 0 20 6 14 0 29Z" />
+                  <path stroke="#dbe8ee" d="M0 49v55" />
+                  <path stroke="#fb6759" stroke-width="3" d="m-143 48-1 12" />
+                  <path stroke="#66ffc6" stroke-width="3" d="m143 48 1 12" />
+                </g>
+              </svg>
+              <span class="face fore">
+                前盾
+                <b id="front"></b>
+              </span>
+              <span class="face aft">
+                后盾
+                <b id="back"></b>
+              </span>
+              <span class="face port">
+                左盾
+                <b id="port"></b>
+              </span>
+              <span class="face starboard">
+                右盾
+                <b id="starboard"></b>
+              </span>
+            </div>
+            <div class="systems" id="systems"></div>
+            <div class="empty" hidden id="empty">
+              <strong id="emptyTitle"></strong>
+              <small>切换至「正常飞行」恢复模拟</small>
+            </div>
+          </section>
+          <section class="panel trend">
+            <div class="cap">
+              <svg class="icon"><use href="#pulse" /></svg>
+              <h2>飞行趋势</h2>
+              <small class="hint">近 60 秒 · 模拟</small>
+              <div class="end cluster chartTools"></div>
+            </div>
+            <div class="plot" tabindex="0" id="plot"></div>
+          </section>
+        </div>
+        <section class="panel tall" hidden id="statsView">
+          <div class="cap">
+            <svg class="icon"><use href="#stats" /></svg>
+            <h2>航行统计</h2>
+            <small class="end muted">本次模拟航程</small>
+          </div>
+          <dl class="kpis">
+            <div>
+              <dt>航行时长</dt>
+              <dd class="num" id="duration"></dd>
+            </div>
+            <div>
+              <dt>估算航程</dt>
+              <dd>
+                <span class="num" id="distance"></span>
+                <span class="unit">km</span>
+              </dd>
+            </div>
+            <div>
+              <dt>平均速度</dt>
+              <dd>
+                <span class="num" id="average"></span>
+                <span class="unit">m/s</span>
+              </dd>
+            </div>
+            <div>
+              <dt>最高速度</dt>
+              <dd>
+                <span class="num" id="fastest"></span>
+                <span class="unit">m/s</span>
+              </dd>
+            </div>
+            <div>
+              <dt>导弹告警</dt>
+              <dd>
+                <span class="num" id="alerts"></span>
+                次
+              </dd>
+            </div>
+            <div>
+              <dt>已用诱饵弹 / 噪声场</dt>
+              <dd class="num" id="used"></dd>
+            </div>
+          </dl>
+          <div class="statsPlot">
+            <div class="cap">
+              <h2>飞行趋势</h2>
+              <small class="hint">近 60 秒 · 模拟</small>
+              <div class="end cluster chartTools"></div>
+            </div>
+            <div class="plot" tabindex="0" id="largePlot"></div>
+          </div>
+          <p class="note">
+            含初始 60 秒模拟航程。按秒采样，航程由速度积分估算。离座、断流或页面隐藏时暂停，刷新后重置。
+          </p>
+        </section>
+        <section class="panel tall" hidden id="logView">
+          <div class="cap">
+            <svg class="icon"><use href="#events" /></svg>
+            <h2>事件日志</h2>
+            <div class="segment end" id="filters">
+              <button data-filter="全部" aria-pressed="true">全部</button>
+              <button data-filter="告警">告警</button>
+              <button data-filter="操控">操控</button>
+              <button data-filter="系统">系统</button>
+            </div>
+          </div>
+          <p class="note" id="logNote"></p>
+          <div class="scroll" tabindex="0">
+            <table class="logTable">
+              <thead>
+                <tr>
+                  <th>航行时间</th>
+                  <th>类别</th>
+                  <th>模拟事件</th>
+                </tr>
+              </thead>
+              <tbody id="entries"></tbody>
+            </table>
+          </div>
+        </section>
+        <aside class="stack" aria-label="常驻控制区">
+          <section class="panel defense">
+            <div class="cap">
+              <svg class="icon"><use href="#shield" /></svg>
+              <h2>主动防御</h2>
+              <button class="action end" id="drill">
+                <svg class="icon"><use href="#play" /></svg>
+                <span>来袭演练</span>
+              </button>
+            </div>
+            <div class="even">
+              <div class="threat">
+                <svg class="radar" viewBox="-28 -28 56 56" aria-hidden="true">
+                  <g stroke="currentColor" stroke-width="1" fill="none">
+                    <circle r="24" />
+                    <circle r="16" opacity=".55" />
+                    <circle r="8" opacity=".55" />
+                    <path d="M-27 0h54M0-27v54" opacity=".45" />
+                  </g>
+                  <g class="sweep">
+                    <path d="M0 0V-24A24 24 0 0 1 22-9Z" fill="currentColor" opacity=".25" />
+                    <path d="M0 0 22-9" stroke="currentColor" stroke-width="1.7" />
+                  </g>
+                  <circle r="2.3" fill="currentColor" /></svg
+                ><svg class="icon"><use href="#warning" /></svg>
+                <div>
+                  <strong id="condition"></strong>
+                  <small id="advice"></small>
+                </div>
+              </div>
+              <div class="stores">
+                <div class="store">
+                  <div class="cluster">
+                    <svg class="icon"><use href="#flare" /></svg>
+                    诱饵弹
+                  </div>
+                  <div>
+                    <span class="num" id="decoy"></span>
+                    <span class="unit">枚</span>
+                  </div>
+                  <button id="fireDecoy" class="release">释放诱饵弹</button>
+                </div>
+                <div class="store">
+                  <div class="cluster">
+                    <svg class="icon"><use href="#noiseIcon" /></svg>
+                    噪声场
+                  </div>
+                  <div>
+                    <span class="num" id="noise"></span>
+                    <span class="unit">次</span>
+                  </div>
+                  <button id="fireNoise" class="release">释放噪声场</button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="panel quick">
+            <div class="cap">
+              <svg class="icon"><use href="#adjust" /></svg>
+              <h2>快捷操控</h2>
+              <small class="end hint">模拟开关</small>
+            </div>
+            <div class="toggles" id="toggles"></div>
+          </section>
+        </aside>
+      </main>
+      <footer>
+        <button id="latest" title="查看事件日志">
+          <svg class="icon"><use href="#pulse" /></svg>
+          <time></time>
+          <span></span>
+        </button>
+        <span class="end cluster">
+          <span class="noMobile">仅本地模拟 · 未连接游戏</span>
+          <span class="sep noMobile">│</span>
+          <svg class="icon"><use href="#clock" /></svg>
+          航行时长
+          <time id="elapsed"></time>
+        </span>
+      </footer>
+    </div>
+    <dialog id="samples" aria-labelledby="sampleTitle">
+      <div class="cap">
+        <h2 id="sampleTitle">模拟采样明细</h2>
+        <button class="tool end" id="dismiss" aria-label="关闭明细">
+          <svg class="icon"><use href="#close" /></svg>
+        </button>
+      </div>
+      <p class="note">打开时的最近 60 秒 · 每秒一个样本</p>
+      <div class="scroll" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th>航行时间</th>
+              <th>速度 (m/s)</th>
+              <th>过载 (G)</th>
+            </tr>
+          </thead>
+          <tbody id="values"></tbody>
+        </table>
+      </div>
+    </dialog>
+    <div id="announcement" class="sr" role="alert"></div>
+    <div id="feedback" class="sr" role="status"></div>
+    <script id="model">
+      "use strict";
+      // Offline demonstrator only. Reference: cig-oss/starcitizen-sdk sc-5.0.4, sc.game.telemetry.v1.
+      // types.proto: VehicleState.annunciators.misl (1 nominal, 5 major flashing),
+      // VehicleShields.faces [front, back, left, right], VehicleFlightInstruments,
+      // WeaponsFrame.countermeasures. Numbers below are invented, not decoded frames.
+      // api.proto: no RPCs used. No external inputs, game bindings, or persistence.
+      const controls = {
+        gear: ["起落架", "收起", "放下", "gear"],
+        lights: ["外部灯光", "关闭", "开启", "lights"],
+        coupled: ["耦合模式", "关闭", "开启", "coupled"],
+        cruise: ["巡航控制", "关闭", "开启", "gauge"],
+        gsafe: ["过载保护", "关闭", "开启", "gsafe"],
+        night: ["夜视增强", "关闭", "开启", "night"],
+      };
+      const scenarios = {
+        normal: "正常飞行",
+        alert: "导弹告警",
+        partial: "部分数据缺失",
+        away: "驾驶员离座",
+        lost: "遥测断流",
+      };
+      const capacity = { decoy: 48, noise: 5 };
+      class Flight {
+        constructor() {
+          this.scene = "normal";
+          this.stock = { ...capacity };
+          this.switches = { gear: false, lights: false, coupled: true, cruise: false, gsafe: true, night: false };
+          this.log = [];
+          this.dropped = 0;
+          this.alerts = 0;
+          this.seconds = 0;
+          this.distance = 0;
+          this.maxSpeed = 0;
+          this.peak = 0;
+          this.readyAt = 0;
+          this.history = [];
+          this.record("系统", "开始本地模拟 · 已进入驾驶席");
+          this.sample();
+          for (let i = 0; i < 60; i++) this.tick();
+          this.record("系统", "已载入 60 秒模拟航程");
+        }
+        get seated() {
+          return this.scene !== "away" && this.scene !== "lost";
+        }
+        get frame() {
+          if (!this.seated) return null;
+          const t = this.seconds,
+            gap = this.scene === "partial";
+          return {
+            ...this.history.at(-1),
+            heading: (112 + Math.round(30 * Math.sin(t / 19)) + 360) % 360,
+            altitude: Math.round(12400 + 180 * Math.sin(t / 10)),
+            vertical: Math.round(18 * Math.cos(t / 10)),
+            hydrogen: 84 - Math.min(22, Math.floor(t / 90)),
+            quantum: gap ? null : 68,
+            boost: Math.round(89 + 8 * Math.cos(t / 8)),
+            health: 96,
+            shield: 89,
+            faces: [98, 76, 94, 88],
+            misl: gap ? null : this.scene === "alert" ? 5 : 1,
+            decoy: this.stock.decoy,
+            noise: gap ? null : this.stock.noise,
+          };
+        }
+        sample() {
+          const t = this.seconds,
+            prev = this.history.at(-1);
+          const speed = this.switches.cruise
+            ? prev.speed
+            : Math.round(
+                174 + 42 * Math.sin(t / 6) + 19 * Math.sin(t / 2.4) + 10 * Math.cos(t / 1.2) + 5 * Math.sin(t * 3),
+              );
+          const g = Number((2.5 + Math.sin(t / 3) + 0.65 * Math.cos(t / 1.4) + 0.35 * Math.sin(2 * t)).toFixed(1));
+          if (prev) this.distance += (prev.speed + speed) / 2;
+          this.history.push({ t, speed, g });
+          if (this.history.length > 61) this.history.shift();
+          this.maxSpeed = Math.max(this.maxSpeed, speed);
+          this.peak = Math.max(this.peak, g);
+        }
+        tick() {
+          if (this.seated) {
+            this.seconds++;
+            this.sample();
+          }
+        }
+        record(kind, text) {
+          this.log.unshift({ id: this.log.length + this.dropped + 1, t: this.seconds, kind, text });
+          if (this.log.length > 100) {
+            this.log.pop();
+            this.dropped++;
+          }
+        }
+        select(scene) {
+          if (!Object.hasOwn(scenarios, scene) || scene === this.scene) return;
+          const old = this.scene;
+          this.scene = scene;
+          if (scene === "alert") {
+            this.alerts++;
+            this.record("告警", "导弹来袭演练 · 请手动选择对抗措施");
+          } else if (old === "alert" && scene === "normal") this.record("告警", "演练结束 · 导弹告警恢复正常");
+          else this.record("系统", scenarios[scene]);
+        }
+        toggle(key) {
+          if (!this.seated || !Object.hasOwn(controls, key)) return false;
+          const on = (this.switches[key] = !this.switches[key]);
+          const [label, offText, onText] = controls[key];
+          this.record("操控", `${label}已${on ? onText : offText}`);
+          return true;
+        }
+        fire(key, now) {
+          if (
+            !Object.hasOwn(this.stock, key) ||
+            !Number.isFinite(now) ||
+            now < this.readyAt ||
+            !(this.frame?.[key] > 0)
+          )
+            return false;
+          this.stock[key]--;
+          this.readyAt = now + 1000;
+          this.record("操控", `模拟释放${key === "decoy" ? "诱饵弹" : "噪声场"} × 1 · 剩余 ${this.stock[key]}`);
+          return true;
+        }
+      }
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id),
+        all = (q) => document.querySelectorAll(q);
+      const text = (id, value) => {
+        $(id).textContent = value ?? "—";
+      };
+      const clock = (t) =>
+        [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map((n) => String(n).padStart(2, "0")).join(":");
+      const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
+      // Keep the first keyboard stop after the toolbar on the response controls at every width.
+      document.querySelector("main").prepend(document.querySelector("aside"));
+      const f = new Flight();
+      let view = "overview",
+        metric = "speed",
+        filter = "全部",
+        audio = null,
+        audible = false;
+      const gauges = {
+        hydrogen: ["氢燃料", "drop"],
+        quantum: ["量子燃料", "quantum"],
+        boost: ["加力储备", "boost"],
+        health: ["舰体完整度", "hull"],
+        shield: ["护盾总量", "shield"],
+      };
+      for (const [key, [label, symbol]] of Object.entries(gauges)) {
+        const fuel = ["hydrogen", "quantum", "boost"].includes(key);
+        $(fuel ? "fuels" : "systems").insertAdjacentHTML(
+          "beforeend",
+          `<div class="${fuel ? "fuel" : ""}"><div class="meter-head">${icon(symbol)}${label}<span class="num" id="${key}Value"></span><span class="unit">%</span></div><div class="track" aria-hidden="true"><i id="${key}Fill"></i></div></div>`,
+        );
+      }
+      for (const [key, [name, , , symbol]] of Object.entries(controls)) {
+        $("toggles").insertAdjacentHTML(
+          "beforeend",
+          `<button class="switch" id="switch-${key}">${icon(symbol)}<span>${name}<small></small></span></button>`,
+        );
+        $(`switch-${key}`).onclick = () => {
+          if (f.toggle(key)) {
+            updateSwitches();
+            updateLog();
+            renderInstruments();
+          }
+        };
+      }
+      for (const group of all(".chartTools")) {
+        group.innerHTML = `<div class="segment"><button data-metric="speed" aria-pressed="true">速度</button><button data-metric="g" aria-pressed="false">过载</button></div><button class="tool samples" aria-label="采样明细" title="采样明细">${icon("tableIcon")}</button>`;
+      }
+      // Four separate arcs centered on the corresponding shield faces.
+      const faces = ["front", "back", "port", "starboard"];
+      for (const [i, deg] of [-90, 90, 180, 0].entries()) {
+        const arc = "M114.45 -104.54 A155 155 0 0 1 114.45 104.54";
+        $("arcs").insertAdjacentHTML(
+          "beforeend",
+          `<g transform="rotate(${deg})"><path d="${arc}" stroke="#26475f"/><path d="${arc}" pathLength="100" stroke="#66dbfa" id="arc${i}"/></g>`,
+        );
+      }
+      function compass(heading) {
+        let ticks = "";
+        for (let d = Math.floor(heading / 5) * 5 - 55; d <= heading + 55; d += 5) {
+          const n = (d + 360) % 360,
+            x = (d - heading) * 3.1,
+            major = n % 15 === 0;
+          const label = { 0: "北", 90: "东", 180: "南", 270: "西" }[n] ?? n;
+          ticks += `<path stroke="currentColor" d="M${x} 6v${major ? 17 : 8}"/>`;
+          if (major)
+            ticks += `<text x="${x}" y="43" fill="${n % 90 ? "currentColor" : "#74ddff"}" text-anchor="middle" font-size="14">${label}</text>`;
+        }
+        $("tape").innerHTML = ticks;
+      }
+      function renderInstruments() {
+        const s = f.frame;
+        text("speed", s?.speed);
+        text("heading", s ? `${String(s.heading).padStart(3, "0")}°` : null);
+        if (s) compass(s.heading);
+        text("mode", s ? "SCM" : null);
+        text("altitude", s?.altitude.toLocaleString("en-US"));
+        text("vertical", s ? (s.vertical > 0 ? "+" : "") + s.vertical : null);
+        text("g", s?.g.toFixed(1));
+        text("peak", s ? f.peak.toFixed(1) : null);
+        for (const key in gauges) {
+          const value = s?.[key];
+          text(key + "Value", value);
+          $(key + "Fill").style.width = (value ?? 0) + "%";
+          $(key + "Fill").parentElement.style.visibility = value == null ? "hidden" : "";
+        }
+        faces.forEach((name, i) => {
+          const value = s?.faces[i];
+          text(name, value == null ? null : value + "%");
+          $("arc" + i).setAttribute("stroke-dasharray", `${value ?? 0} 100`);
+        });
+        $("empty").hidden = !!s;
+        $("empty").previousElementSibling.hidden = !s;
+        for (const el of all(".shipTop,.scope")) el.hidden = !s;
+        text("emptyTitle", scenarios[f.scene]);
+        text("elapsed", clock(f.seconds));
+        if (view === "stats") {
+          text("duration", clock(f.seconds));
+          text("distance", (f.distance / 1000).toFixed(2));
+          text("average", (f.distance / f.seconds).toFixed(1));
+          text("fastest", f.maxSpeed);
+          text("alerts", f.alerts);
+          text("used", `${capacity.decoy - f.stock.decoy} / ${capacity.noise - f.stock.noise}`);
+        }
+      }
+      function updateSwitches() {
+        for (const [key, [, off, on]] of Object.entries(controls)) {
+          const btn = $("switch-" + key);
+          btn.disabled = !f.seated;
+          btn.querySelector("small").textContent = !f.seated ? "不可用" : f.switches[key] ? on : off;
+          btn.setAttribute("aria-pressed", String(f.seated && f.switches[key]));
+        }
+      }
+      function updateStores() {
+        const s = f.frame,
+          remaining = f.readyAt - performance.now();
+        for (const [key, btn, name] of [
+          ["decoy", $("fireDecoy"), "诱饵弹"],
+          ["noise", $("fireNoise"), "噪声场"],
+        ]) {
+          const n = s?.[key];
+          text(key, n);
+          btn.disabled = !(n > 0);
+          btn.setAttribute("aria-disabled", String(btn.disabled || remaining > 0));
+          btn.textContent = n == null ? "不可用" : n === 0 ? "已耗尽" : remaining > 0 ? name + "冷却中" : "释放" + name;
+          btn.setAttribute("aria-label", btn.disabled ? name + btn.textContent : btn.textContent);
+        }
+      }
+      function updateWarning() {
+        const s = f.frame,
+          alarm = [3, 4, 5, 6].includes(s?.misl),
+          unknown = !alarm && s?.misl !== 1;
+        document.body.classList.toggle("alert", alarm);
+        document.body.classList.toggle("unknown", unknown);
+        document.body.classList.toggle("offline", !s);
+        text("source", alarm ? "模拟告警" : "本地模拟");
+        $("scene").value = f.scene;
+        $("drill").innerHTML = icon(alarm ? "stop" : "play") + (alarm ? "结束演练" : "来袭演练");
+        text("condition", alarm ? "导弹来袭 · 演练" : unknown ? "告警状态未知" : "监测正常");
+        text(
+          "advice",
+          alarm
+            ? "请手动选择对抗措施"
+            : unknown
+              ? s
+                ? "未收到导弹指示灯数据"
+                : "无驾驶数据，操控已锁定"
+              : "未收到导弹告警",
+        );
+        text("announcement", $("condition").textContent + "。" + $("advice").textContent);
+        if (alarm) {
+          $("samples").close();
+          beep();
+        }
+      }
+      function rows(target, items) {
+        const body = document.createDocumentFragment();
+        for (const values of items) {
+          const tr = document.createElement("tr");
+          for (const val of values) tr.insertCell().textContent = val;
+          if (values[1] === "告警") tr.className = "logWarn";
+          if (values[1] === "操控") tr.className = "logManual";
+          body.append(tr);
+        }
+        $(target).replaceChildren(body);
+      }
+      function updateLog() {
+        const last = f.log[0];
+        $("latest").querySelector("time").textContent = clock(last.t);
+        $("latest").querySelector("span").textContent = last.text;
+        text("feedback", last.text);
+        if (view !== "log") return;
+        const entries = f.log.filter((e) => filter === "全部" || e.kind === filter);
+        text(
+          "logNote",
+          `显示 ${entries.length} 条 · 最新在前 · 仅保留最近 100 条${f.dropped ? `，已移除 ${f.dropped} 条` : ""}`,
+        );
+        rows(
+          "entries",
+          entries.length ? entries.map((e) => [clock(e.t), e.kind, e.text]) : [["—", "—", "暂无相关事件"]],
+        );
+      }
+      function chooseScene(scene) {
+        if (scene === f.scene) return;
+        f.select(scene);
+        updateWarning();
+        updateStores();
+        updateSwitches();
+        renderInstruments();
+        updateLog();
+        drawPlot();
+        if (scene === "alert" && matchMedia("(max-width:735px)").matches) window.scrollTo(0, 0);
+      }
+      $("scene").onchange = (e) => chooseScene(e.target.value);
+      $("drill").onclick = () => chooseScene(f.scene === "alert" ? "normal" : "alert");
+      // No calls to fire() from scenario, warning, audio, or timer code.
+      function manual(key) {
+        if (!f.fire(key, performance.now())) return;
+        updateStores();
+        renderInstruments();
+        updateLog();
+        setTimeout(updateStores, 1050);
+      }
+      $("fireDecoy").onclick = () => manual("decoy");
+      $("fireNoise").onclick = () => manual("noise");
+      document.addEventListener("keydown", (e) => {
+        if (e.repeat && e.key === "Enter" && e.target.closest("button")) e.preventDefault();
+      });
+      function navigate(next) {
+        view = next;
+        $("left").hidden = $("middle").hidden = next !== "overview";
+        $("statsView").hidden = next !== "stats";
+        $("logView").hidden = next !== "log";
+        for (const btn of all("[data-view]")) {
+          if (btn.dataset.view === view) btn.setAttribute("aria-current", "page");
+          else btn.removeAttribute("aria-current");
+        }
+        renderInstruments();
+        updateLog();
+        drawPlot();
+        window.scrollTo(0, 0);
+      }
+      for (const btn of all("[data-view]")) btn.onclick = () => navigate(btn.dataset.view);
+      $("latest").onclick = () => navigate("log");
+      for (const btn of all("[data-filter]"))
+        btn.onclick = () => {
+          filter = btn.dataset.filter;
+          for (const el of all("[data-filter]")) el.setAttribute("aria-pressed", String(el === btn));
+          updateLog();
+        };
+      for (const btn of all(".samples"))
+        btn.onclick = () => {
+          rows(
+            "values",
+            f.history
+              .slice()
+              .reverse()
+              .map((v) => [clock(v.t), v.speed, v.g.toFixed(1)]),
+          );
+          $("samples").showModal();
+          $("values").closest(".scroll").scrollTop = 0;
+        };
+      $("dismiss").onclick = () => $("samples").close();
+      // Only the displayed series is drawn; pointer and keyboard use the same nearest sample.
+      let cursor = null;
+      function drawPlot() {
+        if (view === "log") return;
+        const box = $(view === "overview" ? "plot" : "largePlot"),
+          w = box.clientWidth,
+          h = box.clientHeight;
+        if (!w || !h) return;
+        const isG = metric === "g",
+          name = isG ? "过载" : "速度",
+          unit = isG ? "G" : "m/s",
+          limit = isG ? 6 : 300;
+        const x = (i) => 39 + ((w - 54) * i) / 60,
+          y = (v) => 10 + (h - 34) * (1 - v / limit),
+          pts = f.history.map((v, i) => `${x(i)},${y(v[metric])}`);
+        box.classList.toggle("g", isG);
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", `${name}趋势，单位 ${unit}，左右方向键查看采样${f.seated ? "" : "，采样暂停"}`);
+        let html = `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">`;
+        for (let i = 0; i <= 3; i++) {
+          const k = (i * limit) / 3;
+          html += `<path d="M39 ${y(k)}H${x(60)}" stroke="#233749"/><text x="30" y="${y(k) + 4}" text-anchor="end">${k}</text>`;
+        }
+        for (let i = 0; i <= 60; i += w < 350 ? 30 : 15)
+          html += `<text x="${x(i)}" y="${h - 2}" text-anchor="${i === 60 ? "end" : "middle"}">${i === 60 ? (f.seated ? "现在" : "已暂停") : `${i - 60}s`}</text>`;
+        html += `<rect x="${w - 48}" width="45" height="18" fill="var(--panel)"/><text x="${x(60)}" y="14" text-anchor="end">${unit}</text>`;
+        const last = f.history.at(-1)[metric];
+        html += `<polyline points="${x(0)},${y(0)} ${pts.join(" ")} ${x(60)},${y(0)}" fill="var(--series)" opacity=".12"/><polyline points="${pts.join(" ")}" fill="none" stroke="var(--series)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${x(60)}" cy="${y(last)}" r="5" fill="var(--series)" stroke="var(--panel)" stroke-width="2"/>`;
+        if (cursor !== null) {
+          const p = f.history[cursor],
+            xx = x(cursor);
+          html += `<path d="M${xx} 6V${y(0)}" stroke="#afc5d3"/><circle cx="${xx}" cy="${y(p[metric])}" r="5" fill="var(--series)" stroke="var(--panel)" stroke-width="2"/>`;
+        }
+        box.innerHTML = html + "</svg>";
+        if (cursor !== null) {
+          const p = f.history[cursor],
+            tip = document.createElement("span");
+          tip.className = "tip";
+          tip.textContent = `${clock(p.t)} · ${p[metric]} ${unit}`;
+          box.append(tip);
+          tip.style.left = Math.max(0, Math.min(w - tip.offsetWidth, x(cursor) - tip.offsetWidth / 2)) + "px";
+        }
+      }
+      for (const btn of all("[data-metric]"))
+        btn.onclick = () => {
+          metric = btn.dataset.metric;
+          for (const el of all("[data-metric]")) el.setAttribute("aria-pressed", String(el.dataset.metric === metric));
+          cursor = null;
+          drawPlot();
+        };
+      for (const box of all(".plot")) {
+        box.onpointermove = (e) => {
+          const pos = e.clientX - box.getBoundingClientRect().left - 39;
+          const i = Math.max(0, Math.min(60, Math.round((60 * pos) / (box.clientWidth - 54))));
+          if (i !== cursor) {
+            cursor = i;
+            drawPlot();
+          }
+        };
+        box.onpointerdown = box.onpointermove;
+        box.onfocus = () => {
+          cursor ??= 60;
+          drawPlot();
+        };
+        box.onblur = () => {
+          cursor = null;
+          drawPlot();
+        };
+        box.onpointerleave = (e) => {
+          if (e.pointerType !== "touch") box.onblur();
+        };
+        box.onkeydown = (e) => {
+          if (!["ArrowLeft", "ArrowRight", "Escape"].includes(e.key)) return;
+          e.preventDefault();
+          cursor =
+            e.key === "Escape" ? null : Math.max(0, Math.min(60, (cursor ?? 60) + (e.key === "ArrowLeft" ? -1 : 1)));
+          drawPlot();
+          if (cursor !== null) text("feedback", box.querySelector(".tip").textContent);
+        };
+      }
+      new ResizeObserver(drawPlot).observe(document.querySelector("main"));
+      function beep() {
+        if (!audible || !audio) return;
+        for (const [i, hz] of [740, 990, 740].entries()) {
+          const start = audio.currentTime + i * 0.155,
+            osc = audio.createOscillator(),
+            gain = audio.createGain();
+          osc.frequency.value = hz;
+          gain.gain.setValueAtTime(0, start);
+          gain.gain.linearRampToValueAtTime(0.09, start + 0.01);
+          gain.gain.linearRampToValueAtTime(0, start + 0.125);
+          osc.connect(gain).connect(audio.destination);
+          osc.start(start);
+          osc.stop(start + 0.13);
+        }
+      }
+      $("sound").onclick = async () => {
+        try {
+          if (!audible) {
+            audio ??= new AudioContext();
+            await audio.resume();
+          }
+          audible = !audible;
+          beep();
+          f.record("系统", audible ? "已开启告警音 · 提示音试听" : "已关闭告警音");
+        } catch {
+          audible = false;
+          f.record("系统", "告警音不可用，仍会显示视觉告警");
+        }
+        $("sound").setAttribute("aria-pressed", String(audible));
+        $("sound").innerHTML = icon(audible ? "soundOn" : "mute");
+        $("sound").title = audible ? "关闭告警音" : "开启告警音";
+        updateLog();
+      };
+      $("fullscreen").hidden = !document.fullscreenEnabled;
+      $("fullscreen").onclick = async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await document.documentElement.requestFullscreen();
+        } catch {
+          f.record("系统", "浏览器未允许全屏");
+          updateLog();
+        }
+      };
+      document.onfullscreenchange = () => {
+        const full = !!document.fullscreenElement;
+        $("fullscreen").innerHTML = icon(full ? "shrink" : "expand");
+        $("fullscreen").title = full ? "退出全屏" : "全屏";
+        $("fullscreen").setAttribute("aria-label", $("fullscreen").title);
+      };
+      updateWarning();
+      updateStores();
+      updateSwitches();
+      updateLog();
+      renderInstruments();
+      drawPlot();
+      setInterval(() => {
+        if (!document.hidden && f.seated) {
+          f.tick();
+          renderInstruments();
+          drawPlot();
+        }
+      }, 1000);
+    </script>
+  </body>
+</html>

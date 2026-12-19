@@ -1,0 +1,17 @@
+{
+  "productName": "VEGA Deck",
+  "version": "0.1.0",
+  "identifier": "local.vega.flightdeck",
+  "build": { "frontendDist": "../web" },
+  "app": {
+    "windows": [{
+      "title": "VEGA · 舰载遥测演练台",
+      "width": 1440,
+      "height": 900,
+      "resizable": true,
+      "center": true
+    }],
+    "security": { "capabilities": [] }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] }
+}
