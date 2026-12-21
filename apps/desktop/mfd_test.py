@@ -68,6 +68,14 @@ def shield_switch(page):
     """Drive 20 Hz sample timestamps explicitly so even a one-render false alarm fails."""
     page.add_init_script('''
       let seq=0, next;
+      window.phase=4;
+      window.spoken=[];
+      window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{localService:true,lang:'zh-CN'}],
+        speak:utterance=>{window.saying=utterance.text; window.spoken.push(utterance.text);},
+        cancel:()=>{window.saying=null;}
+      }});
       window.__TAURI_INTERNALS__={async invoke(command){
         if(command==='source')return;
         if(command!=='frames')throw Error('unexpected IPC');
@@ -79,8 +87,8 @@ def shield_switch(page):
         return {status:'connected',epoch:1,generation:1,actions:[],armed:false,action_state:'readonly',
           frames:samples.map(value=>({header:{sequence:++seq,game_time_unix_ms:1800000000000+seq*50},
             game:{state:3,menu_open:false},actor:{state:{locomotion:3,crew_role:1,seat_name:'pilot'}},
-            vehicle:{state:{name:'MOCK',class_name:'mock',quantum_travel:{state:4,eta_seconds:120},
-              shields:{level:value,faces:Array(4).fill(value)}}}}))};
+            vehicle:{state:{name:'MOCK',class_name:'mock',quantum_travel:{state:window.phase,eta_seconds:120},
+              annunciators:{hit:window.hit?5:1},shields:{level:value,faces:Array(4).fill(value)}}}}))};
       }};
       window.feed=values=>next(values);
     ''')
@@ -109,16 +117,36 @@ def shield_switch(page):
     feed(0, 0, 1)
     page.click('#follow')
     expect(page.locator('main.quantum')).to_be_visible()
-    feed(*([0.1] * 20))
+    page.evaluate("document.querySelector('#voice').click()")
+    feed(*([0.1] * 240))
     expect(page.locator('#alert')).to_be_hidden()
+    expect(page.locator('main.quantum')).to_be_visible()
+    assert page.evaluate('window.spoken') == ['中文告警已开启']
+    page.evaluate('window.phase=2; window.hit=true')
+    feed(0.1)
+    expect(page.locator('#alert')).to_have_text('舰体受击')
     feed(0.1)
     expect(page.locator('main.combat')).to_be_visible()
     expect(page.locator('#faces .danger')).to_have_count(4)
     expect(page.locator('.shieldArc.danger')).to_have_count(4)
     expect(page.locator('#alert')).to_contain_text('前盾过低')
-    feed(0.25)
+    assert page.evaluate('window.saying') == '前盾过低'
+    page.keyboard.press('m')
+    expect(page.locator('#wristSignal')).to_contain_text('前盾过低')
+    page.evaluate('window.phase=3')
+    feed(0)
+    expect(page.locator('#wristSignal')).not_to_contain_text('盾过低')
+    expect(page.locator('#wristSignal')).to_contain_text('舰体受击')
+    assert page.evaluate('window.saying') is None
+    page.keyboard.press('m')
     expect(page.locator('main.quantum')).to_be_visible()
+    expect(page.locator('#alert')).to_have_text('舰体受击')
+    page.evaluate('window.hit=false; window.phase=4')
+    feed(0)
     expect(page.locator('#alert')).to_be_hidden()
+    page.click('nav [data-view=combat]')
+    expect(page.locator('#faces .face').first).to_contain_text('0%')
+    expect(page.locator('.face.danger, .shieldArc.danger')).to_have_count(0)
     page.close()
 
 

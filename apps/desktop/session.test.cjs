@@ -365,11 +365,14 @@ function shieldStream() {
   const m = new Session();
   let sequence = 0,
     time = 1800000000000;
-  function tick(faces, { phase = 4, ms = 50, step = 1, hit = false, missile = false, ship = "ship" } = {}) {
+  function tick(faces, options = {}) {
+    const { phase = 4, ms = 50, step = 1, hit, missile, ship = "ship", mode = 2, operator } = options;
     const raw = fixture();
     raw.header = { sequence: (sequence += step), game_time_unix_ms: (time += ms) };
+    raw.actor.state.operator_mode = operator;
     const v = raw.vehicle.state;
     v.class_name = ship;
+    v.master_mode = { mode };
     v.quantum_travel = phase == null ? null : { state: phase, eta_seconds: 120 };
     v.shields = faces == null ? null : { faces, level: faces[0] };
     v.annunciators = { hit: hit ? 5 : 1, misl: missile ? 5 : 1 };
@@ -395,65 +398,94 @@ test("20 Hz quantum switch: a short all-face dip never enters combat, history, l
   assert.equal(m.log.length, 0);
   tick([1, 0, 1, 1]);
   tick([1, 0, 1, 1]);
-  assert.deepEqual(m.alarms, ["后盾过低"]);
-  assert.equal(m.log.filter((e) => e.text === "后盾过低").length, 1);
+  assert.deepEqual(m.alarms, []);
+  assert.equal(m.cooldown.size, 0);
 });
 
-test("sustained quantum depletion confirms by sample time, then uses normal hysteresis", () => {
-  for (const n of [1, 2, 4]) {
-    const { m, tick } = shieldStream();
-    const low = Array(n).fill(0.12);
-    for (let i = 0; i < 20; i++) {
-      tick(low);
-      assert.equal(m.view, "quantum");
+test("NAV, quantum navigation, alignment and travel never qualify shield alarms or recovery rates", () => {
+  for (const state of [
+    { phase: 2, mode: 1 },
+    { phase: 5, mode: 1 },
+    { phase: null, operator: 8 },
+    { phase: 3 },
+    { phase: 4 },
+  ]) {
+    for (const n of [1, 2, 4]) {
+      const { m, tick } = shieldStream();
+      tick(Array(n).fill(1), { phase: 2 });
+      for (let i = 0; i < 240; i++) {
+        const faces = Array(n).fill(i < 120 ? 0 : 1);
+        faces[0] = 0;
+        tick(faces, state);
+        assert.equal(m.view, [3, 4].includes(state.phase) ? "quantum" : "flight");
+        assert.deepEqual(m.alarms, []);
+        assert.ok(m.state.faces.every((face) => face.low === false));
+        assert.equal(m.state.recovery, null);
+      }
+      assert.equal(m.state.shield, 0);
+      assert.ok(m.history.every((p) => !p.alarms.length));
+      assert.deepEqual(m.log, []);
+      assert.equal(m.cooldown.size, 0);
     }
-    tick(low);
-    assert.equal(m.view, "combat");
-    assert.equal(m.alarms.length, n);
-    assert.ok(m.state.faces.every((f) => f.low));
-    tick(Array(n).fill(0.24));
-    assert.equal(m.alarms.length, n);
-    tick(Array(n).fill(0.25));
-    assert.deepEqual(m.alarms, []);
-    assert.equal(m.log.length, n);
   }
 });
 
-test("quantum dip cannot mask a hit, missile, prior low face, or non-quantum collapse", () => {
+test("entering quantum clears an existing low face but not independent hits or missiles", () => {
   const { m, tick } = shieldStream();
-  tick([0, 1, 1, 1]);
-  tick([0, 1, 1, 1]);
-  tick([0, 0, 0, 0]);
+  tick([0, 1], { phase: 2 });
+  tick([0, 1], { phase: 2 });
   assert.deepEqual(m.alarms, ["前盾过低"]);
-  tick([0, 0, 0, 0], { missile: true });
-  assert.match(m.alarms[0], /导弹来袭/);
+  tick([0, 0], { phase: 3 });
+  assert.equal(m.view, "quantum");
+  assert.deepEqual(m.alarms, []);
+  tick([0, 0], { missile: true });
+  assert.deepEqual(m.alarms, ["导弹来袭，请采取对抗措施"]);
+  assert.equal(m.view, "combat");
   assert.equal(m.stats.missiles, 1);
-  tick([0, 0, 0, 0], { hit: true });
-  assert.deepEqual(m.alarms, ["前盾过低", "后盾过低", "左盾过低", "右盾过低", "舰体受击"]);
-  m.disconnect();
-  tick([0, 0, 0, 0], { phase: 2 });
-  tick([0, 0, 0, 0], { phase: 2 });
-  assert.equal(m.alarms.length, 4);
+  tick([0, 0], { hit: true });
+  assert.deepEqual(m.alarms, ["舰体受击"]);
+  assert.equal(m.view, "quantum");
+  assert.equal(m.log.filter((e) => e.text.includes("盾过低")).length, 1);
+});
+
+test("exit needs two fresh low readings, with ordinary hysteresis and a new rate baseline", () => {
+  for (const phase of [1, 2, 5]) {
+    const { m, tick } = shieldStream();
+    tick([1], { phase: 2 });
+    tick([0]);
+    tick([0], { phase });
+    assert.equal(m.view, "flight");
+    assert.equal(m.state.recovery, null);
+    tick([0], { phase });
+    assert.deepEqual(m.alarms, ["全向盾过低"]);
+    assert.equal(m.view, "combat");
+    tick([0.24], { phase, ms: 1000 });
+    assert.deepEqual(m.alarms, ["全向盾过低"]);
+    tick([0.25], { phase, ms: 1000 });
+    assert.deepEqual(m.alarms, []);
+    assert.equal(m.state.recovery, 1);
+  }
 });
 
 test("shield confirmation cannot bridge missing data, clock stalls, lost frames or ship changes", () => {
   for (const interrupt of ["gap", "missing", "layout", "ship", "time", "disconnect"]) {
     const { m, tick } = shieldStream();
     const low = [0, 0, 0, 0];
-    for (let i = 0; i < 19; i++) tick(low);
+    const normal = { phase: 2 };
+    tick(low, normal);
     if (interrupt === "disconnect") m.disconnect();
-    if (interrupt === "gap") tick(low, { step: 2 });
-    if (interrupt === "missing") tick(null);
-    if (interrupt === "layout") tick([0, 0]);
-    if (interrupt === "ship") tick(low, { ship: "other" });
-    if (interrupt === "time") tick(low, { ms: 0 });
-    for (let i = 0; i < 10; i++) tick(low);
+    if (interrupt === "missing") tick(null, normal);
+    if (interrupt === "layout") tick([0, 0], normal);
+    if (interrupt === "ship") tick(low, { ...normal, ship: "other" });
+    tick(low, { ...normal, step: interrupt === "gap" ? 2 : 1, ms: interrupt === "time" ? 0 : 50 });
     assert.deepEqual(
       m.log.map((e) => e.kind),
       interrupt === "gap" ? ["系统"] : [],
       interrupt,
     );
-    assert.equal(m.view, "quantum", interrupt);
+    assert.equal(m.view, "flight", interrupt);
+    tick(low, normal);
+    assert.equal(m.alarms.length, 4, interrupt);
   }
 });
 
@@ -465,6 +497,23 @@ test("a brief loss of quantum state and a long inter-frame pause cannot confirm 
   tick([0, 0, 0, 0], { phase: null, ms: 1400 });
   tick([1, 1, 1, 1]);
   assert.deepEqual(m.log, []);
+});
+
+test("unknown phase holds a short dropout only on the same continuous ship", () => {
+  for (const phase of [0, null]) {
+    const { m, tick } = shieldStream();
+    tick([0, 1]);
+    for (let i = 0; i < 20; i++) tick([0, 1], { phase });
+    assert.deepEqual(m.alarms, []);
+    tick([0, 1], { phase });
+    assert.deepEqual(m.alarms, []);
+    tick([0, 1], { phase });
+    assert.deepEqual(m.alarms, ["前盾过低"]);
+    tick([0, 1]);
+    tick([1, 0], { phase, ship: "new" });
+    tick([1, 0], { phase, ship: "new" });
+    assert.deepEqual(m.alarms, ["后盾过低"]);
+  }
 });
 
 test("shield alarm debounce, hysteresis, cooldown and missing readings", () => {
