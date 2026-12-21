@@ -4,10 +4,16 @@
 已安装的 StarDeck 插件公开动作表、属性配置和 MK2 示例模板。不需要启动游戏、登录或
 输入凭据，不会改写已有的 Stream Deck 配置。
 
+## 使用构建好的配置
+
+先从 [CIG 官方 StarDeck v1.0.1](https://github.com/cig-oss/sc-stardeck-plugin/releases/tag/v1.0.1) 下载 ZIP，解压并打开 `StarDeck.streamDeckPlugin` 安装插件。再解压 VEGA 的 MK2 包，双击 `.streamDeckProfile` 导入中文键位。配置包不是插件，不包含官方图标或插件程序，安装官方插件后无需再运行本生成器。
+
 ## 运行（Windows PowerShell）
 
 保留完整仓库结构（需要 `packages/action-catalog/`），在 `integrations/stream-deck/` 打开 PowerShell。已测试 Python 3.13、
-Pillow 13.0.0、Windows 11。需要安装 StarDeck，并具备微软雅黑粗体和 Segoe UI Symbol。
+Pillow 13.0.0、Windows 11。默认读取本机安装的 StarDeck 和微软雅黑粗体；`--cjk-font` 可指定其他中文粗体文件。没有 Segoe UI Symbol 时用线条绘制预览图的返回箭头。
+
+仓库的 [Windows 构建流程](../../.github/workflows/windows.yml) 使用经 SHA-256 核对的 StarDeck 官方 ZIP 和 Noto Sans CJK SC 粗体，不依赖已安装的插件或个人配置。只读取动作表和示例配置中的设备、动作标识；中文图标由本项目重新绘制。
 
 ```powershell
 python -m venv .venv

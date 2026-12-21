@@ -22,6 +22,7 @@ NAME = "StarDeck 星航黄版 MK2 v1.1 文件夹版"
 parser = argparse.ArgumentParser(description="生成 StarDeck 星航黄版 MK2 v1.1 中文按键配置与预览图")
 parser.add_argument("out", type=Path, help="新的输出目录，不覆盖已有文件")
 parser.add_argument("--plugin-dir", type=Path, help="StarDeck 的 .sdPlugin 目录（默认自动查找）")
+parser.add_argument("--cjk-font", type=Path, help="构建时使用的中文粗体文件（默认微软雅黑粗体）")
 parser.add_argument("--kvt", type=Path, help="可选：KVT 黄版 .streamDeckProfile 原始文件，仅用于校验")
 args = parser.parse_args()
 if not __debug__:
@@ -52,10 +53,10 @@ YELLOW = "#ffdf32"
 INK = "#0a0f14"
 RED = "#ff6649"
 SYSTEM_FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-BOLD = str(SYSTEM_FONTS / "msyhbd.ttc")
+BOLD = str(args.cjk_font or SYSTEM_FONTS / "msyhbd.ttc")
 SYMBOL = str(SYSTEM_FONTS / "seguisym.ttf")
 MONO = str(Path(__file__).resolve().parent / "fonts/GeistMono-Bold.ttf")
-for face_path in (BOLD, SYMBOL, MONO):
+for face_path in (BOLD, MONO):
     if not Path(face_path).is_file():
         parser.error(f"缺少字体 {Path(face_path).name}，请检查系统字体或完整解压源码包。")
 
@@ -1007,7 +1008,13 @@ def preview():
         x = 64 + i % 3 * 610
         y = 244 + i // 3 * 416
         color = RED if title in ("自毁", "弹射", "抛货") else YELLOW
-        text(x, y + 35, f"{i:02}" if i < 16 else "↳", 32, color, MONO if i < 16 else SYMBOL)
+        if i < 16:
+            text(x, y + 35, f"{i:02}", 32, color, MONO)
+        elif Path(SYMBOL).is_file():
+            text(x, y + 35, "↳", 32, color, SYMBOL)
+        else:
+            d.line([(x + 5, y + 21), (x + 5, y + 40), (x + 29, y + 40)], color, width=3)
+            d.polygon([(x + 22, y + 33), (x + 34, y + 40), (x + 22, y + 47)], color)
         text(x + 65, y + 32, title, 34)
         category = (
             "主入口" if i == 0 else ("一级菜单" if i < 16 else ("确认页" if color == RED else "子菜单"))

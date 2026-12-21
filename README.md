@@ -2,6 +2,14 @@
 
 非官方、个人本机使用的中文多功能显示器（MFD）。本项目独立开发，不隶属于 RSI、Cloud Imperium Games 或 Elgato，也未获其背书或支持。Windows 版内置官方协议的本机 gRPC 客户端，无需部署服务器或自行编译。**启动不自动连游戏、不监听、不记录**，只有玩家手动连接后才采集。目标为 SDK 标签 `sc-5.0.4`，使用官方 Mock 验证，未实测真实游戏或移动设备。支持、隐私与删除问题请在本工作区私下联系项目维护人，不要附口令、真实帧或记录库。
 
+## 下载与安装
+
+[GitHub Releases](https://github.com/RicardoLSW/vega-cockpit/releases) 中的自用构建为草稿，需要登录有仓库写入权限的账号。请先阅读下方用途、限制和数据说明。草稿不会出现在公开的 Latest 页面。
+
+- **Windows x64**：`VEGA-<版本>-Windows-x64.zip` 含 `VEGA.exe`、使用说明和 SDK 许可。无需 Stream Deck 即可独立使用。程序未做代码签名。
+- **Stream Deck MK2（15 键，可选）**：先下载 [CIG 官方 StarDeck v1.0.1 插件 ZIP](https://github.com/cig-oss/sc-stardeck-plugin/releases/download/v1.0.1/StarDeck-v1.0.1.zip)，解压后打开 `StarDeck.streamDeckPlugin`。再解压 `VEGA-<版本>-StreamDeck-MK2.zip`，双击 `.streamDeckProfile` 导入中文配置。包内另附按键图，不重新分发官方插件或图标。
+- **校验**：在 PowerShell 使用 `Get-FileHash -Algorithm SHA256 文件名.zip` 对照同一草稿中的 `SHA256SUMS`。不要使用 GitHub 自动生成的源码 ZIP 代替成品。
+
 ## Windows 首次接入《星际公民》
 
 1. 完整解压，在游戏所在的 Windows x64 电脑上运行 `VEGA.exe`（从源码构建的文件名为 `vega-deck.exe`）。需 Microsoft Edge WebView2 Runtime。**不要把浏览器的离线页面当作游戏客户端。** 无需管理员权限、插件、Mock、Python、Node 或 Rust。
@@ -99,6 +107,24 @@
 | 黑匣子 | `header.sequence` 去重、`game_time_unix_ms` 计时、`events.events` 顺序处理。按未着陆驾驶帧梯形积分，不跨过断点；燃料消耗按下降量累计。 |
 
 默认游戏流约 20 Hz；连续 1.5 秒无新序号判过期，失败后 1–16 秒退避。采集与显示分离，缓冲约 80 帧，优先保留事件和任务修订，超限/缺序号显式记日志。自 2.0.1 起，新帧唤醒桌面端的单个待处理读取，不再固定等待 75 ms。主驾驶与战斗航向尺、速度、雷达高度、海拔、垂直速度和过载独立跟随新帧，在相邻有效读数间做短时显示插值（桌面最多 75 ms、只读副屏最多 145 ms），目标每秒约 60 次绘制，取决于系统与负载。切换座位或舰船、断流、告警和接地不等待插值；告警、控制校验、共享和黑匣子不会使用插值样本。系统偏好减少动态效果时直接显示新帧。其他信息按需刷新，实时副屏约每 100 ms 拉取一次；游戏 Debug 信息约每秒更新，未连接时不轮询。慢屏或休眠可能遗漏短暂状态，不应当作可靠飞行安全系统。
+
+## 自动构建与 Release 草稿
+
+- [Windows and Stream Deck](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 在推送到 `main` 或向 `main` 提交 PR 时运行。GitHub 的 Windows runner 校验 Node、动作目录和 Rust 测试，构建桌面端并检查 MK2 包中每个键位、图标与确认动作。普通运行只有仓库读取权限，不上传公开二进制或自动发布版本。
+- 创建下载草稿：在 Actions 选择上述流程 → Run workflow → 选择 `main` → 勾选 `create_draft`。成功后在 Releases 下载两个 ZIP 和 `SHA256SUMS`。仅该手动路径可写入草稿。若 `main` 已前进或相同标签/草稿已存在，流程停止而非覆盖。新版本请同步更新 Cargo.toml、Cargo.lock 和 tauri.conf.json 中的应用版本。
+- 构建只下载固定版本的 `protoc`、StarDeck 和 Noto Sans CJK SC，校验 SHA-256 后才使用。仅提取生成器所需的动作定义和 MK2 模板，不安装插件，不访问个人配置或游戏。官方插件需单独从 CIG 下载。每次重新生成的配置使用不同 UUID，校验和以当次为准。
+
+在 Windows 仓库根目录复现（Python 3.13、Node 24、Rust 1.97.1 MSVC、Visual Studio C++ 构建工具、CMake、已登录的 GitHub CLI）。`fetch` 和 `build` 都使用新目录；脚本自身不会发布或推送：
+
+```powershell
+python -I -m venv .venv
+.\.venv\Scripts\python.exe -I -m pip install --only-binary=:all: --no-deps -r integrations/stream-deck/requirements.txt
+node --test apps/desktop/*.test.cjs
+.\.venv\Scripts\python.exe -I -X utf8 packages/action-catalog/vega_catalog.py
+.\.venv\Scripts\python.exe -I -X utf8 -m unittest discover -s packages/action-catalog
+.\.venv\Scripts\python.exe -I -X utf8 scripts/release.py fetch --inputs .venv/release-inputs
+.\.venv\Scripts\python.exe -I -X utf8 scripts/release.py build --inputs .venv/release-inputs --out dist
+```
 
 ## 校验和构建
 

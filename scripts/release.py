@@ -1,0 +1,195 @@
+"""Build VEGA and its MK2 profile from verified inputs. Never publish or install anything."""
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "apps/desktop/src-tauri"
+DECK = ROOT / "integrations/stream-deck"
+SDK_LICENSE = APP / "sdk-5.0.4/LICENSE"
+STAR = "cig-oss/sc-stardeck-plugin"
+STAR_ZIP = "StarDeck-v1.0.1.zip"
+STAR_URL = f"https://github.com/{STAR}/releases/download/v1.0.1/{STAR_ZIP}"
+PROTOC = "protoc-32.1-win64.zip"
+# notofonts/noto-cjk, Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf at f8d15753.
+FONT = "NotoSansCJKsc-Bold.otf"
+FONT_BLOB = "ff4c0450e8a5bf0290fbb6013a72dc61a10e8e56"
+DIGESTS = {
+    STAR_ZIP: "b66912631bad9b51225522e3d6600c2a037cb49aded38cdc51a525e31ff0c5a2",
+    PROTOC: "69569cbc178cd5785ecb7d93569913110677eafeb4b8f82970c361fad4c7cd66",
+    FONT: "b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a",
+}
+
+
+def checked_inputs(folder):
+    for name, digest in DIGESTS.items():
+        path = folder / Path(name).stem / name
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Unexpected SHA-256: {name}")
+    return tuple(folder / Path(name).stem / name for name in (STAR_ZIP, PROTOC, FONT))
+
+
+def fetch(folder):
+    folder.mkdir(parents=True)
+    for repo, tag, name in [(STAR, "v1.0.1", STAR_ZIP), ("protocolbuffers/protobuf", "v32.1", PROTOC)]:
+        dest = folder / Path(name).stem
+        dest.mkdir()
+        subprocess.run(
+            ["gh", "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", dest], check=True
+        )
+    # Binary gh output can be transformed by terminal filters. Use the base64 blob API.
+    data = subprocess.check_output(
+        ["gh", "api", f"repos/notofonts/noto-cjk/git/blobs/{FONT_BLOB}", "--jq", ".content"]
+    )
+    font_dir = folder / Path(FONT).stem
+    font_dir.mkdir()
+    (font_dir / FONT).write_bytes(base64.b64decode(data))
+    checked_inputs(folder)
+
+
+def version():
+    cargo = tomllib.loads((APP / "Cargo.toml").read_text(encoding="utf8"))["package"]["version"]
+    tauri = json.loads((APP / "tauri.conf.json").read_bytes())["version"]
+    if cargo != tauri or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cargo):
+        raise ValueError("Expected matching Cargo and Tauri versions in X.Y.Z format")
+    return cargo
+
+
+def build_mk2(archive, font, work):
+    # Read only the generator's three inputs. No plugin binary or official icons are installed or shipped.
+    metadata = work / "metadata"
+    with zipfile.ZipFile(archive) as outer:
+        notice = outer.read("NOTICE")
+        with zipfile.ZipFile(io.BytesIO(outer.read("StarDeck.streamDeckPlugin"))) as plugin:
+            for name in (
+                "assistant/trigger.json",
+                "propertyinspector/actions.js",
+                "profiles/StarDeck MK2.streamDeckProfile",
+            ):
+                dest = metadata / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(plugin.read("com.cloudimperiumgames.stardeck.sdPlugin/" + name))
+    profile = work / "profile"
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-X",
+            "utf8",
+            DECK / "stardeck.py",
+            profile,
+            "--plugin-dir",
+            metadata,
+            "--cjk-font",
+            font,
+        ],
+        check=True,
+        cwd=ROOT,
+    )
+    return profile, notice
+
+
+def build_windows(protoc, work):
+    compiler = work / "tools" / "protoc.exe"
+    compiler.parent.mkdir()
+    with zipfile.ZipFile(protoc) as z:
+        compiler.write_bytes(z.read("bin/protoc.exe"))
+    env = dict(os.environ, PROTOC=str(compiler))
+    for args in [
+        ("fmt", "--check"),
+        ("test", "--locked"),
+        ("clippy", "--locked", "--all-targets", "--", "-D", "warnings"),
+    ]:
+        subprocess.run(["cargo", *args], cwd=APP, check=True, env=env)
+    # Cargo may have a custom target directory. Never pick up an old EXE by guessing its path.
+    output = subprocess.check_output(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--bin",
+            "vega-deck",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=APP,
+        env=env,
+    )
+    (exe,) = (
+        Path(msg["executable"])
+        for msg in map(json.loads, output.splitlines())
+        if msg.get("executable") and msg["target"]["name"] == "vega-deck"
+    )
+    with exe.open("rb") as f:
+        f.seek(0x3C)
+        f.seek(int.from_bytes(f.read(4), "little"))
+        if f.read(6) != b"PE\x00\x00\x64\x86":
+            raise ValueError("Expected an x64 Windows executable")
+    return exe
+
+
+def build(inputs, out):
+    if out.exists():
+        raise FileExistsError(f"Choose a new output folder: {out}")
+    ver = version()
+    archive, protoc, font = checked_inputs(inputs)
+    with tempfile.TemporaryDirectory(prefix="vega-build-") as temp:
+        work = Path(temp)
+        profile, notice = build_mk2(archive, font, work)
+        exe = build_windows(protoc, work)
+        desktop = f"VEGA-{ver}-Windows-x64.zip"
+        mk2 = f"VEGA-{ver}-StreamDeck-MK2.zip"
+        notes = f"""VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato，也未获其背书或支持。
+
+1. **Windows x64**：解压 `{desktop}`，阅读 `README.md` 后运行 `VEGA.exe`（未签名，需要 WebView2）。只读连接即可使用仪表，启动不自动连接、共享或记录。遥测留在本机和主动配对的只读副屏。
+2. **Stream Deck MK2（15 键，可选）**：先下载 [CIG 官方 StarDeck v1.0.1 插件 ZIP]({STAR_URL})，解压并打开 `StarDeck.streamDeckPlugin`。再解压 `{mk2}`，双击其中的 `.streamDeckProfile` 导入 VEGA 中文键位。配置包不含官方插件程序或图标，静态按键图不是实时状态。
+3. `SHA256SUMS` 可校验两份 ZIP。版本依据、数据用途、删除方式和支持渠道见随包说明；不要发送游戏口令或原始遥测。
+"""
+        out.mkdir(parents=True)
+        with zipfile.ZipFile(out / desktop, "x", zipfile.ZIP_DEFLATED) as z:
+            z.write(exe, "VEGA.exe")
+            z.write(ROOT / "README.md", "README.md")
+            z.write(SDK_LICENSE, "SDK-LICENSE.txt")
+            z.writestr("首次使用.txt", notes.encode("utf-8-sig"))
+        with zipfile.ZipFile(out / mk2, "x", zipfile.ZIP_DEFLATED) as z:
+            for name in ("StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile", "StarDeck-MK2-ZH-Guide.png"):
+                z.write(profile / name, name)
+            z.write(DECK / "README.md", "README.md")
+            z.write(DECK / "fonts/GeistMono-OFL.txt", "GeistMono-OFL.txt")
+            z.write(SDK_LICENSE, "LICENSE")
+            z.writestr("StarDeck-NOTICE.txt", notice)
+            z.writestr("首次使用.txt", notes.encode("utf-8-sig"))
+        sums = []
+        for name in (desktop, mk2):
+            with zipfile.ZipFile(out / name) as z:
+                if z.testzip() is not None:
+                    raise ValueError(f"Corrupt archive: {name}")
+            sums.append(f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}\n")
+        (out / "SHA256SUMS").write_text("".join(sums), encoding="ascii", newline="\n")
+        (out / "RELEASE.md").write_text(notes, encoding="utf8", newline="\n")
+        (out / "VERSION").write_text(ver, encoding="ascii")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["fetch", "build"])
+    parser.add_argument(
+        "--inputs", type=Path, required=True, help="Pinned downloads; use an absent directory for fetch"
+    )
+    parser.add_argument("--out", type=Path, default=ROOT / "dist", help="New package directory")
+    args = parser.parse_args()
+    if args.command == "fetch":
+        fetch(args.inputs.resolve())
+    else:
+        build(args.inputs.resolve(), args.out.resolve())

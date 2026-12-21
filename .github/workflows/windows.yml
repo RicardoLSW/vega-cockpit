@@ -1,0 +1,31 @@
+name: Windows and Stream Deck
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      create_draft:
+        description: '在 main 上创建仅写入者可见的 Release 草稿（不公开发布）'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: ${{ !inputs.create_draft }}
+    uses: ./.github/workflows/build.yml
+
+  draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.create_draft && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    concurrency: vega-release-draft
+    uses: ./.github/workflows/build.yml
+    with:
+      draft: true
