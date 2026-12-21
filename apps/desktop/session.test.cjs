@@ -198,7 +198,100 @@ test("situational priority, no automated action and no stale values on loss", ()
   assert.equal(m.alarms.length, 0);
   assert.equal(m.view, "perf");
 });
-test("downed actor recovers even when a change of seat occurs on the same frame", () => {
+function injuryStream() {
+  const m = new Session(),
+    d = new FrameFixture();
+  d.select("away");
+  let seq = 0;
+  function tick(
+    health,
+    types = [],
+    { oxygen = 98, heart = 72, movement = 1, step = 1, menu = false, intoxication = 0 } = {},
+  ) {
+    const r = d.next();
+    seq += step;
+    r.header = { sequence: seq, game_time_unix_ms: 1800000000000 + seq * 50 };
+    r.events.events = types.map((type) => ({ type }));
+    r.game.menu_open = menu;
+    r.actor.state.locomotion = movement;
+    r.actor.vitals.health = health == null ? null : { current: health, max: 100 };
+    r.actor.vitals.oxygen.current = oxygen;
+    r.actor.vitals.heart_rate = heart;
+    r.actor.vitals.intoxication_level = intoxication;
+    m.accept(r);
+  }
+  return { m, tick };
+}
+
+test("field rescue without respawn clears only the live alert, preserving the incident", () => {
+  for (const [before, after] of [
+    [8, 55],
+    [null, 100],
+  ]) {
+    const { m, tick } = injuryStream();
+    tick(before, [6]);
+    assert.ok(m.alarms.includes("角色失去行动能力"));
+    for (let i = 0; i < 20; i++) tick(after);
+    assert.equal(m.state.down, true);
+    tick(after);
+    assert.equal(m.state.down, false);
+    assert.equal(m.view, "life");
+    assert.deepEqual(m.alarms, []);
+    assert.equal(allowed(m.state, [{ action_name: "v_lights" }], "v_lights"), false);
+    assert.ok(m.incident[0].alarms.includes("角色失去行动能力"));
+    tick(after);
+    assert.equal(m.log.filter((e) => e.text.includes("恢复行动能力（推断）")).length, 1);
+    assert.ok(!m.log.some((e) => e.text === "角色重生"));
+    tick(7, [6]);
+    assert.equal(m.state.down, true);
+  }
+});
+
+test("down is not cleared by elapsed time, stale frames or interrupted recovery", () => {
+  for (const bad of [
+    { step: 3 },
+    { menu: true },
+    { heart: 0 },
+    { oxygen: 10 },
+    { movement: 0 },
+    { movement: 3 },
+    { intoxication: 3 },
+  ]) {
+    const { m, tick } = injuryStream();
+    tick(8, [6]);
+    for (let i = 0; i < 80; i++) tick(8);
+    assert.equal(m.state.down, true);
+    for (let i = 0; i < 15; i++) tick(95);
+    tick(95, [], bad);
+    for (let i = 0; i < 10; i++) tick(95);
+    assert.equal(m.state.down, true);
+    tick(null);
+    for (let i = 0; i < 15; i++) tick(95);
+    assert.equal(m.state.down, true);
+    tick(95, [6]);
+    assert.equal(m.state.down, true);
+    tick(null, [5]);
+    assert.equal(m.state.down, false);
+  }
+});
+
+test("death cannot be cleared by normal readings or a seat event; explicit life events stay ordered", () => {
+  const { m, tick } = injuryStream();
+  tick(5, [6, 2]);
+  for (let i = 0; i < 60; i++) tick(100);
+  tick(100, [3], { movement: 3 });
+  assert.equal(m.state.down, true);
+  tick(100, [5, 6, 3], { movement: 3 });
+  assert.equal(m.state.down, true);
+  tick(100, [6, 1]);
+  assert.equal(m.state.down, false);
+  tick(5, [6]);
+  m.disconnect();
+  tick(100);
+  assert.equal(m.state.down, false);
+});
+
+test("a new seat after rescue clears the downed alert without a respawn", () => {
   const m = new Session(),
     d = new FrameFixture();
   for (const c of ["down", "away", "normal"]) {

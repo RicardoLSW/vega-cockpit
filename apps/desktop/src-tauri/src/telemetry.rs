@@ -42,11 +42,11 @@ mod tests {
     #[test]
     fn invalidation_clears_incident_and_action_context() {
         let mut s = State {
-            down: true,
+            life: LifeLock::Downed,
             ..Default::default()
         };
         s.invalidate("disconnected");
-        assert!(!s.down);
+        assert!(s.life == LifeLock::Clear);
         s.actions.push(TriggerableAction::default());
         s.push(Frame {
             events: Some(v1::EventsFrame {
@@ -55,6 +55,69 @@ mod tests {
             ..Frame::default()
         });
         assert!(s.actions.is_empty());
+    }
+    #[test]
+    fn downed_pilot_requires_new_entry_and_fresh_action_list() {
+        let mut state = State::default();
+        let mut pilot = Frame {
+            game: Some(v1::GameFrame {
+                state: 3,
+                ..Default::default()
+            }),
+            actor: Some(v1::ActorFrame {
+                state: Some(v1::ActorState {
+                    locomotion: 3,
+                    crew_role: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            vehicle: Some(v1::VehicleFrame {
+                state: Some(v1::VehicleState {
+                    class_name: "fixture".into(),
+                    ..Default::default()
+                }),
+            }),
+            ..Default::default()
+        };
+        state.push(pilot.clone());
+        let old = state.epoch;
+        state.actions.push(TriggerableAction::default());
+        pilot.events = Some(v1::EventsFrame {
+            events: vec![v1::GameEvent { r#type: 6 }],
+        });
+        state.push(pilot.clone());
+        pilot.events = None;
+        state.push(pilot.clone());
+        assert!(state.seat.is_none() && state.actions.is_empty());
+        assert_ne!(state.epoch, old);
+        let locked = state.epoch;
+        pilot.events = Some(v1::EventsFrame {
+            events: vec![v1::GameEvent { r#type: 3 }],
+        });
+        state.push(pilot.clone());
+        assert!(state.seat.is_some());
+        assert_ne!(state.epoch, locked);
+        assert!(state.actions.is_empty());
+
+        for (events, ready) in [
+            (vec![6, 3], false),
+            (vec![2, 3], false),
+            (vec![3], false),
+            (vec![6, 3], false),
+            (vec![5], true),
+            (vec![3, 6], false),
+            (vec![1], true),
+        ] {
+            pilot.events = Some(v1::EventsFrame {
+                events: events
+                    .into_iter()
+                    .map(|r#type| v1::GameEvent { r#type })
+                    .collect(),
+            });
+            state.push(pilot.clone());
+            assert_eq!(state.seat.is_some(), ready);
+        }
     }
     #[test]
     fn late_reader_cannot_restore_a_rejected_connection() {
@@ -139,6 +202,14 @@ pub struct Batch {
     pub retry_ms: Option<u64>,
     pub action_state: &'static str,
 }
+// Field treatment is not a respawn. Display-side vital estimates never authorize actions.
+#[derive(Default, PartialEq)]
+enum LifeLock {
+    #[default]
+    Clear,
+    Downed,
+    Dead,
+}
 #[derive(Default)]
 struct State {
     changed: Arc<tokio::sync::Notify>,
@@ -154,7 +225,7 @@ struct State {
     // Only an active stream has credentials available for action requests.
     client: Option<(Client, Arc<str>)>,
     seat: Option<(String, String)>,
-    down: bool,
+    life: LifeLock,
     fresh: Option<Instant>,
     ready: Option<Instant>,
 }
@@ -170,7 +241,7 @@ impl State {
         self.retry_at = None;
         self.fresh = None;
         self.seat = None;
-        self.down = false;
+        self.life = LifeLock::Clear;
         self.epoch = epoch();
         self.generation = self.epoch;
         self.changed.notify_one();
@@ -181,21 +252,47 @@ impl State {
         if self.status == "unauthenticated" {
             return;
         }
+        use v1::game_event::GameEventType::*;
+        if frame.game.as_ref().is_some_and(|g| g.state == 1) {
+            self.life = LifeLock::Clear;
+        }
         let mut changed = false;
+        let mut entered = false;
+        let mut injured_now = false;
         for e in frame.events.iter().flat_map(|x| &x.events) {
             changed = true;
-            match e.r#type {
-                2 | 6 => self.down = true,
-                1 | 5 => self.down = false,
+            match e.r#type() {
+                ActorSpawn | ActorRespawn => self.life = LifeLock::Clear,
+                ActorDead => {
+                    self.life = LifeLock::Dead;
+                    injured_now = true;
+                }
+                ActorDowned if self.life != LifeLock::Dead => {
+                    self.life = LifeLock::Downed;
+                    injured_now = true;
+                }
+                ActorEnterSeat => entered = true,
+                ActorLeaveSeat => entered = false,
                 _ => {}
             }
         }
-        let seat = frame
-            .actor
-            .as_ref()
-            .and_then(|a| a.state.as_ref())
+        let actor = frame.actor.as_ref().and_then(|a| a.state.as_ref());
+        // Only a subsequent SDK seat-entry event corroborated by actual seat state can
+        // lift the downed lock without spawning. A new epoch still requires a fresh list.
+        if self.life == LifeLock::Downed
+            && !injured_now
+            && entered
+            && frame.game.as_ref().is_some_and(|g| g.state == 3)
+            && actor.is_some_and(|a| a.locomotion == 3)
+        {
+            self.life = LifeLock::Clear;
+        }
+        let seat = actor
             .filter(|a| {
-                a.crew_role == 1 && a.locomotion == 3 && !self.down && frame.turret.is_none()
+                a.crew_role == 1
+                    && a.locomotion == 3
+                    && self.life == LifeLock::Clear
+                    && frame.turret.is_none()
             })
             .filter(|_| {
                 frame

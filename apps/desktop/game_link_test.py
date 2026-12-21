@@ -107,10 +107,29 @@ def exercise(page, browser, mock, port, sample):
     assert counts(mock)[2] == 0
     page.click('#linkButton')
     page.fill('#port', str(port))
+    send(mock, 'rescue')
     page.check('#armed')
     page.fill('#secret', sample)
     page.click('#connect')
     expect(dialog).to_be_hidden()
+    # The SDK mock snapshots the stream at connection time. Verify durable transitions
+    # rather than racing a short window between recovery and entering the pilot seat.
+    page.click('#settings')
+    page.click('#share')
+    expect(page.locator('#url')).to_be_visible()
+    mirror.goto(page.input_value('#url'))
+    page.click('#close')
+    page.click('nav [data-view=log]')
+    for screen in (page, mirror):
+        if screen is mirror:
+            screen.click('nav [data-view=log]')
+        history = screen.locator('#events')
+        expect(history).to_contain_text('角色倒地')
+        expect(history).to_contain_text('恢复行动能力（推断）', timeout=8000)
+        expect(history).not_to_contain_text('角色重生')
+        expect(screen.locator('#alert')).to_be_hidden()
+        screen.click('#follow')
+        expect(screen.locator('main.flight')).to_be_visible(timeout=8000)
     page.click('nav [data-view=deck]')
     expect(page.locator('#mk2Toggle')).to_be_hidden()
     expect(page.locator('[data-mk2-action]')).to_have_count(0)

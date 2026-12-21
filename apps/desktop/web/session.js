@@ -181,6 +181,7 @@ const Vega = (() => {
     }
     disconnect() {
       this.state = normalize({});
+      this.injury = null;
       this.alarms = [];
       this.view = "perf";
       this.sequence = null;
@@ -190,6 +191,58 @@ const Vega = (() => {
       this.lastQuantum = -Infinity;
       this.trip = null;
       this.previousSample = null;
+    }
+    actorEvents(raw, elapsedMs) {
+      const s = this.state;
+      // The front end has no active character. A missing actor during play is only a gap.
+      if (s.game === 1) this.injury = null;
+      let seatChanged = false,
+        entered = false,
+        injuredNow = false;
+      for (const e of raw.events?.events || []) {
+        this.record("角色", events[e.type] || "未知事件");
+        if (e.type === 1 || e.type === 5) this.injury = null;
+        if (e.type === 2 || e.type === 6) {
+          injuredNow = true;
+          if (!this.injury?.dead) this.injury = { dead: e.type === 2, minimum: s.health, stable: null };
+        }
+        if (e.type === 3 || e.type === 4) entered = e.type === 3;
+        if ([1, 2, 3, 4, 5].includes(e.type)) seatChanged = true;
+      }
+      if (this.injury && !this.injury.dead && !injuredNow) {
+        if (entered && s.seated && s.game === 3) this.injury = null;
+        else this.checkRescue(elapsedMs);
+      }
+      // An absent actor is not evidence of either recovery or a second incident.
+      s.down = !!this.injury && (!!raw.actor || injuredNow);
+      return seatChanged;
+    }
+    checkRescue(elapsedMs) {
+      // SDK 5.0.4 has no field-revive event. ON_FOOT also occurs while downed.
+      // This estimate affects presentation only, never the native action lock.
+      const s = this.state,
+        injury = this.injury;
+      if (s.health != null) injury.minimum = Math.min(injury.minimum ?? s.health, s.health);
+      const healed = s.health != null && s.health >= 25 && s.health - injury.minimum >= 10;
+      const stable =
+        s.game === 3 &&
+        s.menu === false &&
+        [1, 2].includes(s.movement) &&
+        s.intoxication !== 3 &&
+        s.heart > 0 &&
+        s.oxygen >= 50 &&
+        (healed || (s.health >= 90 && s.oxygen >= 90));
+      if (!stable) {
+        injury.stable = null;
+        return;
+      }
+      // Require at least three fresh observations over one second. A batch, gap or
+      // long frame cannot manufacture a recovery from a single normal reading.
+      injury.stable = !elapsedMs || injury.stable == null ? 0 : injury.stable + Math.min(elapsedMs, 500);
+      if (injury.stable >= 1000) {
+        this.injury = null;
+        this.record("角色", "恢复行动能力（推断）");
+      }
     }
     accept(raw) {
       if (!raw?.header || raw.header.sequence == null || !Number.isFinite(raw.header.game_time_unix_ms))
@@ -203,16 +256,10 @@ const Vega = (() => {
       this.state = s;
       if (gap) this.record("系统", "采样序号跳变 · 期间可能缺少事件");
       if (s.revision != null && s.revision === prev.revision && !s.contract) s.contract = prev.contract;
-      s.down = !!raw.actor && prev.down;
-      let seatChanged = false;
-      for (const e of raw.events?.events || []) {
-        this.record("角色", events[e.type] || "未知事件");
-        if ([2, 6].includes(e.type)) s.down = true;
-        if ([1, 5].includes(e.type)) s.down = false;
-        if ([1, 2, 3, 4, 5].includes(e.type)) seatChanged = true;
-      }
       const dt = (s.time - prev.time) / 1000;
       const continuous = !gap && prev.time != null && dt > 0 && dt <= 2;
+      const wasInjured = this.injury != null;
+      const seatChanged = this.actorEvents(raw, continuous ? s.time - prev.time : 0);
       const same =
         !!s.key &&
         continuous &&
@@ -314,7 +361,7 @@ const Vega = (() => {
       this.shipBreak ||= !same;
       this.heartBreak ||= !continuous || s.heart == null || prev.heart == null;
       const last = this.history.at(-1);
-      const incident = (s.down && !prev.down) || (same && s.hull === 0 && prev.hull > 0);
+      const incident = (s.down && !wasInjured) || (same && s.hull === 0 && prev.hull > 0);
       if (incident) {
         this.incident = this.history.filter((p) => p.time >= s.time - 60000 && p.time < s.time);
         this.incidentUntil = s.time + 10000;

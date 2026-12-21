@@ -54,7 +54,8 @@ class FrameFixture {
     this.since = this.t;
     if (scene === this.scene) return;
     const code = { down: 6, dead: 2, revive: 5, away: 4, turret: 3 }[scene];
-    if (["dead", "down"].includes(this.scene) && !["dead", "down", "revive", "menu"].includes(scene))
+    // Field rescue after DOWNED need not emit the RESPAWN used after death.
+    if (this.scene === "dead" && !["dead", "down", "revive", "menu"].includes(scene))
       this.events.push({ type: 5 });
     if (code) this.events.push({ type: code });
     else if (["away", "turret", "revive"].includes(this.scene) && scene !== "menu")

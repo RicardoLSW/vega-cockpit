@@ -63,6 +63,40 @@ fn observation(sequence: u64) -> TelemetryStreamResponse {
     }
 }
 
+// Two seconds down, four seconds walking after treatment, then a new pilot entry.
+// Deliberately no SPAWN or RESPAWN: field rescue is not a new character.
+fn rescue_sequence(frames: &mut [TelemetryStreamResponse]) {
+    for (i, frame) in frames.iter_mut().take(121).enumerate() {
+        if i == 0 || i == 120 {
+            frame.events = Some(EventsFrame {
+                events: vec![GameEvent {
+                    r#type: if i == 0 { 6 } else { 3 },
+                }],
+            });
+        }
+        if i < 120 {
+            frame.vehicle = None;
+            let actor = frame.actor.as_mut().unwrap();
+            let state = actor.state.as_mut().unwrap();
+            state.locomotion = 1;
+            state.crew_role = 0;
+            state.seat_name.clear();
+            actor.vitals = Some(ActorVitals {
+                health: Some(Gauge {
+                    current: if i < 40 { 8.0 } else { 96.0 },
+                    max: 100.0,
+                }),
+                oxygen: Some(Gauge {
+                    current: 98.0,
+                    max: 100.0,
+                }),
+                heart_rate: 72.0,
+                ..Default::default()
+            });
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let mut lines = io::stdin().lock().lines();
@@ -93,6 +127,7 @@ async fn main() -> io::Result<()> {
                     }
                 }
             }),
+            "rescue" => mock.reconfigure(|b| rescue_sequence(&mut b.frames)),
             "counts" => {
                 let c = mock.counters();
                 println!(
