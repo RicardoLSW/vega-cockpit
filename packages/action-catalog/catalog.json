@@ -2,17 +2,21 @@
   "version": 1,
   "sdkReference": "sc-5.0.4",
   "starDeckReference": "v1.0.1",
-  "controls": {
-    "gear": {"toggle": "v_toggle_landing_system", "icon": "gear", "initial": false, "states": ["收起", "放下"], "setOn": "v_deploy_landing_system", "setOff": "v_retract_landing_system"},
-    "lights": {"toggle": "v_lights", "icon": "lights", "initial": false, "states": ["关闭", "开启"], "label": "外部灯光", "setOn": "v_lights_on", "setOff": "v_lights_off"},
-    "coupled": {"toggle": "v_ifcs_vector_decoupling_toggle", "icon": "coupled", "initial": true, "states": ["关闭", "开启"], "label": "耦合模式", "setOn": "v_ifcs_vector_decoupling_off", "setOff": "v_ifcs_vector_decoupling_on"},
-    "cruise": {"toggle": null, "icon": "gauge", "initial": false, "states": ["关闭", "开启"], "label": "巡航控制"},
-    "gsafe": {"toggle": "v_ifcs_toggle_gforce_safety", "icon": "gsafe", "initial": true, "states": ["关闭", "开启"]},
-    "night": {"toggle": "v_light_amplification_toggle", "icon": "night", "initial": false, "states": ["关闭", "开启"], "label": "夜视增强", "setOn": "v_light_amplification_on", "setOff": "v_light_amplification_off"}
-  },
-  "stores": {
-    "decoy": {"label": "诱饵弹", "capacity": 48, "action": null},
-    "noise": {"label": "噪声场", "capacity": 5, "action": null}
+  "desktop": {
+    "v_toggle_landing_system": ["起落架", "gear"],
+    "v_lights": ["外部灯光", "lights"],
+    "v_light_amplification_toggle": ["夜视增强", "night"],
+    "v_toggle_all_doors": ["舱门", "doors"],
+    "v_ifcs_vector_decoupling_toggle": ["耦合模式", "coupled"],
+    "v_ifcs_speed_limiter_toggle": ["速度限制", "limit"],
+    "v_ifcs_toggle_gforce_safety": ["过载保护", "gsafe"],
+    "v_power_toggle_thrusters": ["引擎", "engines"],
+    "v_power_toggle_weapons": ["武器", "weapons"],
+    "v_power_toggle_shields": ["护盾", "shield_generators"],
+    "v_power_toggle": ["总电源", "powerplants"],
+    "v_invoke_ping": ["扫描脉冲", "ping"],
+    "v_lock_all_doors": ["锁门", "lock"],
+    "v_unlock_all_doors": ["解锁", "lock"]
   },
   "feedback": {
     "gear": {"path": "vehicle.state.flight.state.gear", "type": "VehicleComponentDeploymentState"},

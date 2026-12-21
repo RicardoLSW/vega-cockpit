@@ -1,18 +1,16 @@
-"""Windows HTTPS acceptance, synthetic demo only. Never choose a network adapter here."""
+"""Windows HTTPS acceptance against a private official Mock. Never choose a network adapter."""
 import base64
-import os
-import re
 from pathlib import Path
-import subprocess
-import tempfile
-import time
+import re
+import sys
 from urllib.parse import urlsplit
 
 import numpy as np
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 import zxingcpp
 
-EXE = Path(__file__).resolve().parent / 'src-tauri/target/release/vega-deck.exe'
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
+from game_link_test import run, send
 
 
 def read_qr(host):
@@ -38,13 +36,18 @@ def approve(host, client, panel):
     row.locator('select').select_option(panel)
     row.get_by_text('允许', exact=True).click()
     expect(client.locator('#join')).to_be_hidden(timeout=5500)
-    expect(client.locator('#source')).to_have_text('只读 · 本地演练')
+    expect(client.locator('#source')).to_have_text('只读 · 游戏已连接')
     expect(client.locator('main')).to_have_class(panel)
 
 
-def exercise(host, browser):
+def exercise(host, browser, mock, port, sample):
     expect(host.locator('#connectionDialog')).to_be_visible(timeout=8000)
-    host.click('#offline')
+    send(mock, 'alert')
+    host.fill('#port', str(port))
+    host.fill('#secret', sample)
+    host.click('#connect')
+    expect(host.locator('#connectionDialog')).to_be_hidden()
+    expect(host.locator('#alert')).to_contain_text('导弹来袭')
     host.click('#settings')
     host.click('#manageDevices')
     expect(host.locator('#lanStart')).to_be_disabled()
@@ -66,7 +69,7 @@ def exercise(host, browser):
     outsider.goto(origin)
     expect(outsider.locator('#joinForm')).to_be_visible()
     assert outsider.locator('#secret').count() == 0
-    for resource in ('/screen','/trigger','/archive','/lan_manage'):
+    for resource in ('/screen','/trigger','/archive','/lan_manage','/demo.js','/telemetry_fixture.cjs'):
         assert outsider.request.get(origin+resource).status == 404
     manifest = outsider.request.get(origin+'/manifest.webmanifest').json()
     assert manifest['display'] == 'standalone' and manifest['start_url'] == '/'
@@ -76,7 +79,7 @@ def exercise(host, browser):
     phone.goto(invite)
     expect(phone.locator('#joinProof')).not_to_be_empty()
     assert not urlsplit(phone.url).fragment
-    assert '苍隼' not in phone.locator('body').text_content()
+    assert 'VEGA MOCK' not in phone.locator('body').text_content()
     outsider.goto(invite)
     expect(outsider.locator('#joinText')).to_contain_text('已使用')
     approve(host,phone,'engineering')
@@ -94,12 +97,24 @@ def exercise(host, browser):
     phone.click('nav [data-view=mission]')
     expect(phone.locator('#contract')).to_contain_text('医疗物资')
     expect(phone.locator('#actor')).not_to_contain_text('VEGA-01')
-    expect(phone.locator('#actor')).not_to_contain_text('182740')
+    expect(phone.locator('#actor')).not_to_contain_text('9007199254740993')
     expect(tablet.locator('main.flight')).to_be_visible()
+    expect(tablet.locator('#brief-mission')).to_contain_text('医疗物资')
+    expect(tablet.locator('#brief-combat')).to_contain_text('导弹来袭')
+    expect(tablet.locator('#switches')).to_contain_text('只读副屏')
+    expect(tablet.locator('[data-open=deck], [data-action]')).to_have_count(0)
+    tablet.click('[data-custom=deck]')
+    tablet.select_option('#slot-deck-0', 'engines')
+    expect(tablet.locator('[data-custom=mission], #missionSlots')).to_have_count(0)
+    tablet.click('#saveOverview')
+    expect(tablet.locator('#switchStates > div').first).to_contain_text('引擎')
+    expect(tablet.locator('#brief-mission')).to_contain_text('医疗物资')
+    expect(tablet.locator('[data-open=deck], [data-action]')).to_have_count(0)
+    expect(phone.locator('#contract')).to_contain_text('医疗物资')
     expect(phone.locator('body')).to_have_js_property('scrollWidth',390)
     phone.reload()
     expect(phone.locator('#join')).to_be_hidden()
-    expect(phone.locator('#source')).to_have_text('只读 · 本地演练')
+    expect(phone.locator('#source')).to_have_text('只读 · 游戏已连接')
     expect(phone.locator('main.engineering')).to_be_visible()
     row=host.locator('#deviceList article').first
     row.locator('select').select_option('life')
@@ -108,12 +123,11 @@ def exercise(host, browser):
     # A temporary network loss must clear this screen without invalidating its approval.
     phone.context.set_offline(True)
     expect(phone.locator('#join')).to_be_visible(timeout=6000)
-    expect(phone.locator('#identity')).not_to_contain_text('苍隼')
+    expect(phone.locator('#identity')).not_to_contain_text('VEGA MOCK')
     phone.context.set_offline(False)
     expect(phone.locator('#join')).to_be_hidden(timeout=9000)
     expect(phone.locator('main.life')).to_be_visible()
     host.click('#devicesClose')
-    host.select_option('#scene','alert')
     for page in (phone,tablet):
         expect(page.locator('#alert')).to_contain_text('导弹来袭')
     expect(phone.locator('main.life')).to_be_visible()
@@ -121,49 +135,15 @@ def exercise(host, browser):
     host.click('#settings');host.click('#manageDevices')
     host.locator('#deviceList article').first.get_by_text('撤销',exact=True).click()
     expect(phone.locator('#joinForm')).to_be_visible()
-    assert '苍隼' not in phone.locator('body').text_content()
-    expect(tablet.locator('#identity')).to_contain_text('苍隼')
+    assert 'VEGA MOCK' not in phone.locator('body').text_content()
+    expect(tablet.locator('#identity')).to_contain_text('VEGA MOCK')
     host.click('#lanStop')
     expect(host.locator('#lanSetup')).to_be_visible()
     expect(tablet.locator('#join')).to_be_visible()
-    assert '苍隼' not in tablet.locator('body').text_content()
+    assert 'VEGA MOCK' not in tablet.locator('body').text_content()
     assert not errors, errors
     print('PASS: loopback HTTPS, QR/typed code, pending isolation, desktop approval, replay rejection, two SSE displays, reload, assignment, revocation and stop')
 
 
-def run():
-    with tempfile.TemporaryDirectory(prefix='vega-display-', ignore_cleanup_errors=True) as data, sync_playwright() as pw:
-        env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=data,
-                   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1')
-        port_file = Path(data) / 'EBWebView' / 'DevToolsActivePort'
-        app = subprocess.Popen([EXE],env=env)
-        try:
-            deadline = time.monotonic()+12
-            while time.monotonic() < deadline and app.poll() is None:
-                try:
-                    lines = port_file.read_text(encoding='ascii').splitlines()
-                    if len(lines) >= 2 and lines[1].startswith('/devtools/browser/'):
-                        debug_port = int(lines[0])
-                        break
-                except (OSError, ValueError):
-                    pass
-                time.sleep(.08)
-            else:
-                raise RuntimeError('Isolated WebView2 did not start')
-            desktop = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{debug_port}')
-            ctx = desktop.contexts[0]
-            page = ctx.pages[0] if ctx.pages else ctx.wait_for_event('page',timeout=5000)
-            page.set_default_timeout(5000)
-            browser = pw.chromium.launch(headless=True)
-            try:
-                exercise(page,browser)
-            finally:
-                browser.close()
-        finally:
-            if app.poll() is None:
-                app.terminate()
-            app.wait(timeout=8)
-
-
-if __name__=='__main__':
-    run()
+if __name__ == '__main__':
+    run(exercise)

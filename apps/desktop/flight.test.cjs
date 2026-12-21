@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { Demo } = require("./web/demo.js");
+const { FrameFixture } = require("./telemetry_fixture.cjs");
 const { Session } = require("./web/session.js");
 const { interpolate } = require("./web/hud.js");
 const { readFileSync } = require("node:fs");
@@ -8,11 +8,18 @@ const { join } = require("node:path");
 const { createHash } = require("node:crypto");
 const catalog = require("../../packages/action-catalog/catalog.json");
 
-test("offline cockpit embeds exactly the catalog used by the MK2 generator", () => {
+test("desktop embeds only reviewed button metadata, not MK2 simulation or sample frames", () => {
   const html = readFileSync(join(__dirname, "web", "index.html"), "utf8");
   const embedded = html.match(/<script id="catalog" type="application\/json">([\s\S]+?)<\/script>/);
-  assert.ok(embedded, "Missing offline MK2 catalog");
-  assert.deepEqual(JSON.parse(embedded[1]), catalog);
+  assert.ok(embedded);
+  const buttons = JSON.parse(embedded[1]);
+  assert.equal(Object.keys(buttons).length, 14);
+  assert.deepEqual(buttons, catalog.desktop);
+  for (const id of Object.keys(buttons)) {
+    assert.ok(catalog.actions[id]);
+    assert.ok(!catalog.actions[id].holdToConfirm);
+  }
+  assert.doesNotMatch(html, /id="(scene|offline)"|demo\.js|演练/);
   assert.equal(Object.keys(catalog.feedback).length, 29);
   const withFeedback = Object.values(catalog.actions).filter((item) => item.feedback);
   assert.equal(withFeedback.length, 61);
@@ -49,64 +56,27 @@ test("every v1.1 MK2 position and Chinese label/glyph survives migration", () =>
   assert.equal(digest(names), "96a40d636a92a8dc8ad9fcff1aedebd523ad721881508ac733dcded0e74dd354");
 });
 
-test("MK2 and quick controls share switches and cooldown, including inverted decoupling", () => {
-  const d = new Demo(),
-    m = new Session();
-  assert.equal(d.pressMk2("v_toggle_landing_system", 0), true);
-  m.accept(d.next());
-  assert.equal(m.state.switches.gear, true);
-  assert.equal(d.trigger("v_lights", 0, 100), 4);
-  assert.equal(d.pressMk2("v_deploy_landing_system", 1000), false, "already deployed");
-  assert.equal(d.trigger("v_toggle_landing_system", 0, 1000), 1);
-  assert.equal(d.mk2State("v_toggle_landing_system").active, false);
-  assert.equal(d.pressMk2("v_ifcs_vector_decoupling_on", 1100), false);
-  assert.equal(d.pressMk2("v_ifcs_vector_decoupling_on", 2000), true);
-  assert.equal(d.values.coupled, false);
-  assert.equal(d.pressMk2("v_ifcs_vector_decoupling_off", 3000), true);
-  assert.equal(d.values.coupled, true);
-  for (const [id, key] of [
-    ["v_lights", "lights"],
-    ["v_light_amplification_toggle", "night"],
-    ["v_ifcs_toggle_gforce_safety", "gsafe"],
-  ]) {
-    const before = d.values[key];
-    assert.equal(d.pressMk2(id, d.ready), true);
-    m.accept(d.next());
-    assert.equal(m.state.switches[key], !before);
-  }
+test("a new session starts empty, with no synthetic ship, stock, alerts or history", () => {
+  const m = new Session();
+  assert.equal(m.history.length, 0);
+  assert.equal(m.log.length, 0);
+  assert.equal(m.alarms.length, 0);
+  assert.equal(m.state.pilot, false);
+  assert.equal(m.state.decoy, null);
+  assert.equal(m.state.speed, null);
+  assert.equal(m.state.time, null);
 });
 
-test("MK2 accepts only explicit simulator bindings and never acts outside manual piloting", () => {
-  const d = new Demo();
-  const ids = Object.keys(catalog.actions);
-  assert.equal(ids.filter((id) => d.mk2State(id)).length, 13);
-  const before = JSON.stringify(d);
-  for (const id of [
-    "v_eject",
-    "v_self_destruct",
-    "v_jettison_volatile_cargo",
-    "v_invoke_ping",
-    "v_power_toggle",
-    "音量加",
-    "__proto__",
-    "constructor",
-    "",
-    "demo_decoy",
-    "demo_noise",
-    "demo_cruise",
-  ]) {
-    assert.equal(d.pressMk2(id, 1000), false, id);
+test("the packaged web directory contains no test source or synthetic inputs", () => {
+  const web = join(__dirname, "web");
+  for (const file of require("node:fs")
+    .readdirSync(web)
+    .filter((name) => /\.(?:js|cjs|html)$/.test(name))) {
+    assert.doesNotMatch(
+      readFileSync(join(web, file), "utf8"),
+      /class (Demo|FrameFixture)|demo_|mk2Toggle|模拟释放|连续演练|苍隼 VX-07/,
+    );
   }
-  assert.equal(JSON.stringify(d), before);
-  for (const scene of ["away", "lost", "turret", "down", "dead", "menu", "revive", "tour", "landing", "sink"]) {
-    d.select(scene);
-    for (const id of ids) {
-      assert.equal(d.mk2State(id), null, scene);
-      assert.equal(d.pressMk2(id, 1000), false, scene);
-    }
-  }
-  d.select("normal");
-  assert.equal(d.mk2State("v_lights").active, false);
 });
 
 test("display only: north crossing takes the short arc and never extrapolates", () => {
@@ -133,7 +103,7 @@ test("unknowns, alarms and discrete flags are never interpolated into telemetry"
 });
 
 test("initial simulated history drives statistics and stays bounded", () => {
-  const d = new Demo(),
+  const d = new FrameFixture(),
     m = new Session();
   for (let i = 0; i <= 60; i++) m.accept(d.next());
   assert.equal(m.history.length, 61);
@@ -148,7 +118,7 @@ test("initial simulated history drives statistics and stays bounded", () => {
   assert.ok(m.stats.maxSpeed >= Math.max(...m.history.map((p) => p.speed)));
 });
 test("warning transitions never operate controls or spend charges", () => {
-  const d = new Demo(),
+  const d = new FrameFixture(),
     m = new Session();
   for (const scene of ["alert", "alert", "normal", "alert"]) {
     d.select(scene);
@@ -157,24 +127,25 @@ test("warning transitions never operate controls or spend charges", () => {
   assert.equal(m.stats.missiles, 2);
   assert.equal(m.state.noise, 5);
   assert.equal(m.state.decoy, 48);
-  assert.equal(d.trigger("demo_decoy", 0, 100), 1);
+  d.values.decoy--;
   m.accept(d.next());
   assert.equal(m.state.missile, true);
   assert.equal(m.state.decoy, 47);
-  assert.equal(d.trigger("demo_noise", 0, 150), 4);
+  assert.equal(m.stats.decoy, 1);
 });
-test("inventory and switches guard missing or exhausted stock and loss of seat", () => {
-  const d = new Demo();
-  for (let i = 1; i <= 5; i++) assert.equal(d.trigger("demo_noise", 0, i * 1500), 1);
-  assert.notEqual(d.trigger("demo_noise", 0, 10000), 1);
-  assert.notEqual(d.trigger("invalid", 0, 11000), 1);
-  for (const state of ["away", "lost", "menu", "down"]) {
-    d.select(state);
-    assert.notEqual(d.trigger("v_lights", 0, 12000), 1);
-  }
-  d.select("normal");
-  assert.equal(d.trigger("v_toggle_landing_system", 0, 15000), 1);
-  assert.equal(d.next().vehicle.state.flight.state.gear, 3);
+test("missing and empty stock remain distinct and disconnect clears current data", () => {
+  const d = new FrameFixture(),
+    m = new Session();
+  d.values.noise = 0;
+  m.accept(d.next());
+  assert.equal(m.state.noise, 0);
+  d.select("partial");
+  m.accept(d.next());
+  assert.equal(m.state.noise, null);
+  m.disconnect();
+  assert.equal(m.state.decoy, null);
+  assert.equal(m.state.speed, null);
+  assert.equal(m.state.pilot, false);
 });
 test("log is ordered and discloses truncation", () => {
   const m = new Session();

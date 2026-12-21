@@ -1,4 +1,4 @@
-"""Offline browser acceptance tests for the nine MFD stations."""
+"""Exercise the shipped MFD with a test-only synthetic IPC bridge, never a game connection."""
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -64,62 +64,299 @@ def moving_hud(page, duration=2400):
     })''',duration)
 
 
-def exercise_mk2(page):
-    page.click('#mk2Toggle')
-    keys = page.locator('#keys.mk2')
-    expect(keys.locator('button')).to_have_count(15)
-    expect(keys.locator('[data-action]')).to_have_count(0)
-    page.click('[data-mk2-menu="快捷"]')
-    page.click('[data-mk2-menu="飞行"]')
-    expect(page.locator('#deckHint')).to_contain_text('首页 / 快捷 / 飞行')
-    gear = page.locator('[data-mk2-action=v_toggle_landing_system]')
-    expect(gear).to_contain_text('收起')
-    gear.evaluate('el => el.click()')
-    expect(gear).to_contain_text('收起')
-    gear.click()
-    expect(gear).to_contain_text('放下')
-    page.click('[data-mk2-back]')
-    expect(page.locator('#deckHint')).to_contain_text('首页 / 快捷')
-    ping = page.locator('[data-mk2-action=v_invoke_ping]')
-    expect(ping).to_contain_text('长按')
-    expect(ping).to_be_disabled()
-    for scene in ['away', 'lost', 'tour', 'landing', 'down']:
-        page.select_option('#scene', scene)
-        expect(gear).to_be_disabled()
-        expect(gear).not_to_contain_text('放下')
-    page.select_option('#scene', 'normal')
-    expect(gear).to_be_enabled()
-    page.click('#mk2Home')
-    page.click('[data-mk2-menu="设置"]')
-    expect(keys.get_by_text('音量加').locator('..')).to_be_disabled()
-    page.click('[data-mk2-menu="油门"]')
-    expect(keys.locator('[data-mk2-action=v_deploy_landing_system]')).to_be_disabled()
-    expect(keys.locator('[data-mk2-action=v_retract_landing_system]')).to_be_enabled()
-    page.click('#mk2Home')
-    for menu in ['飞行', '更多飞行', '船体', '弹射']:
-        page.click(f'[data-mk2-menu="{menu}"]')
-    expect(keys.locator('button')).to_have_count(2)
-    expect(keys.locator('[data-mk2-action=v_eject]')).to_be_disabled()
-    assert keys.locator(':nth-child(8)').first.get_attribute('data-mk2-action') == 'v_eject'
-    page.click('#mk2Toggle')
-    quick = page.locator('[data-action=v_toggle_landing_system]')
-    expect(quick).to_contain_text('开启')
-    quick.click()
-    expect(quick).to_contain_text('关闭')
-    page.click('nav [data-view=log]')
-    assert page.locator('#events').inner_text().count('MK2') == 1
-    page.click('nav [data-view=deck]')
+def shield_switch(page):
+    """Drive 20 Hz sample timestamps explicitly so even a one-render false alarm fails."""
+    page.add_init_script('''
+      let seq=0, next;
+      window.__TAURI_INTERNALS__={async invoke(command){
+        if(command==='source')return;
+        if(command!=='frames')throw Error('unexpected IPC');
+        const samples=await new Promise(resolve=>{
+          next=resolve;
+          document.documentElement.dataset.readAt=String(seq);
+        });
+        next=null;
+        return {status:'connected',epoch:1,generation:1,actions:[],armed:false,action_state:'readonly',
+          frames:samples.map(value=>({header:{sequence:++seq,game_time_unix_ms:1800000000000+seq*50},
+            game:{state:3,menu_open:false},actor:{state:{locomotion:3,crew_role:1,seat_name:'pilot'}},
+            vehicle:{state:{name:'MOCK',class_name:'mock',quantum_travel:{state:4,eta_seconds:120},
+              shields:{level:value,faces:Array(4).fill(value)}}}}))};
+      }};
+      window.feed=values=>next(values);
+    ''')
+    sequence = 0
+
+    def feed(*samples):
+        nonlocal sequence
+        expect(page.locator('html')).to_have_attribute('data-read-at', str(sequence))
+        page.evaluate('values=>feed(values)', samples)
+        sequence += len(samples)
+        expect(page.locator('html')).to_have_attribute('data-read-at', str(sequence))
+
+    page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri(), wait_until='networkidle')
+    page.fill('#secret', 'synthetic')
+    page.click('#connect')
+    feed(1)
+    expect(page.locator('main.quantum')).to_be_visible()
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    feed(0, 0, 0, 0)
+    page.evaluate("window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator('#alert')).to_be_hidden()
+    expect(page.locator('main.quantum')).to_be_visible()
+    page.click('nav [data-view=flight]')
+    expect(page.locator('#faces .face').first).to_contain_text('0%')
+    expect(page.locator('.face.danger, .shieldArc.danger')).to_have_count(0)
+    feed(0, 0, 1)
+    page.click('#follow')
+    expect(page.locator('main.quantum')).to_be_visible()
+    feed(*([0.1] * 20))
+    expect(page.locator('#alert')).to_be_hidden()
+    feed(0.1)
+    expect(page.locator('main.combat')).to_be_visible()
+    expect(page.locator('#faces .danger')).to_have_count(4)
+    expect(page.locator('.shieldArc.danger')).to_have_count(4)
+    expect(page.locator('#alert')).to_contain_text('前盾过低')
+    feed(0.25)
+    expect(page.locator('main.quantum')).to_be_visible()
+    expect(page.locator('#alert')).to_be_hidden()
+    page.close()
+
+
+def select_frame(page, scene):
+    page.evaluate('(scene) => window.fixture.select(scene)', scene)
+    page.wait_for_function('(scene) => window.delivered === scene', arg=scene)
+
+
+def test_bridge(page):
+    # Only Playwright injects this fixture. No scenario selector or fallback is shipped.
+    frames = Path(__file__).with_name('telemetry_fixture.cjs').read_text(encoding='utf8')
+    page.add_init_script('(() => {\n' + frames + '''
+      const fixture = window.fixture = new FrameFixture();
+      const calls = window.calls = [];
+      window.__TAURI_INTERNALS__ = { async invoke(name, params) {
+        calls.push(name);
+        if (name==='source') return;
+        if (name==='archive' && params.mode==='read') return [];
+        if (name==='trigger') return 1;
+        if (name!=='frames') throw Error('unexpected IPC');
+        await new Promise(r=>setTimeout(r,100));
+        const frame=fixture.next();
+        if (window.stress && frame?.vehicle) {
+          const state=frame.vehicle.state;
+          state.flight.instruments.speed=177000000;
+          state.quantum_travel.destination={display_name:'目的地'.repeat(40)};
+          frame.actor.state.tracked_contract.details.title='<b>长标题</b>'.repeat(40);
+          frame.actor.state.tracked_contract.details.current_objective.text='目标'.repeat(120);
+          frame.game.debug.network.ping_ms=0;
+          delete state.power.coolers;
+        }
+        if (frame?.actor?.state && 'tracked' in window) frame.actor.state.tracked_contract=window.tracked;
+        window.delivered=fixture.scene;
+        return {status:frame?'connected':'disconnected', generation:1,epoch:1,armed:true,
+          frames:frame?[frame]:[],received:fixture.t,actions:frame?[{action_name:'v_toggle_landing_system'},
+          {action_name:'v_lights'}, {action_name:'unknown'}]:[],action_state:'ready'};
+      }};
+    })();''')
+
+
+def exercise_overview(page):
+    page.click('nav [data-view=flight]')  # Pin the overview through combat and quantum transitions.
+    cockpit = page.locator('main.flight')
+    expect(cockpit.locator('[data-open]')).to_have_count(7)
+    expect(cockpit.locator('[data-action]')).to_have_count(0)
+    expect(page.locator('#brief-combat')).to_contain_text('2 / 3')
+    expect(page.locator('#brief-engineering [data-power]')).to_have_count(9)
+    expect(page.locator('#brief-life')).to_contain_text('98%')
+    expect(page.locator('#brief-mission')).to_contain_text('将剩余两箱')
+    expect(page.locator('#brief-perf')).to_contain_text('28')
+    expect(page.locator('#switches')).to_contain_text('已锁')
+    for key in ['combat', 'engineering', 'quantum', 'mission', 'life', 'deck', 'perf']:
+        cockpit.locator(f'[data-open={key}]').click()
+        expect(page.locator(f'main.{key} {PANELS[key]}')).to_be_visible()
+        page.click('nav [data-view=flight]')
+    assert 'trigger' not in page.evaluate('calls')
+    select_frame(page, 'outage')
+    expect(page.locator('[data-power=weapons]')).to_have_attribute('data-state', 'off')
+    expect(page.locator('#brief-combat')).to_contain_text('0 / 3')
+    select_frame(page, 'alert')
+    expect(page.locator('#brief-combat')).to_contain_text('导弹来袭')
+    for width, height in [(1280, 720), (1366, 768), (1440, 900), (1920, 1080)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        assert page.evaluate('document.documentElement.scrollHeight <= innerHeight'), (width, height)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, height)
+    select_frame(page, 'align')
+    expect(page.locator('#brief-quantum')).to_contain_text('校准')
+    select_frame(page, 'travel')
+    expect(page.locator('#brief-quantum')).to_contain_text('奥丽森')
+    expect(page.locator('#brief-quantum')).to_contain_text('km')
+    page.set_viewport_size({'width': 1280, 'height': 720})
+    page.evaluate('window.stress = true')
+    expect(page.locator('#speedUnit')).to_have_text('Mm/s')
+    expect(page.locator('#velocity')).to_have_text('177')
+    expect(page.locator('[data-power=coolers]')).to_have_attribute('data-state', 'unknown')
+    expect(page.locator('#brief-mission')).to_contain_text('<b>长标题</b>')
+    expect(page.locator('.flightRoute b').last).to_have_text('目的地' * 40)
+    expect(page.locator('#brief-perf strong').last).to_have_text('0')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight')
+    page.evaluate('window.stress = false')
+    select_frame(page, 'partial')
+    expect(page.locator('#speedUnit')).to_have_text('m/s')
+    expect(page.locator('.flightRoute b').last).to_have_text('目的地 —')
+    expect(page.locator('#brief-perf strong')).to_have_text(['—', '—', '—'])
+    expect(page.locator('#brief-combat .threats span')).to_have_text(['导弹 —', '受击 —', '接近 —'])
+    select_frame(page, 'lost')
+    expect(cockpit).to_be_visible()
+    expect(cockpit).not_to_contain_text('医疗物资')
+    expect(cockpit.locator('[data-power][data-state=unknown]')).to_have_count(9)
+    expect(page.locator('#brief-life')).not_to_contain_text('98%')
+    select_frame(page, 'normal')
+    page.click('#follow')
+
+
+def tracked_mission(page):
+    # Keep the same cockpit open throughout; no manual reload or station change is needed.
+    brief = page.locator('#brief-mission')
+    progress = page.locator('#tag-mission')
+    expect(brief).to_contain_text('低温医疗物资转运')
+    expect(progress).to_have_text('目标 3 / 5')
+    page.evaluate('window.tracked = {revision: 2}')
+    expect(brief).to_contain_text('正在同步任务详情')
+    expect(brief).not_to_contain_text('医疗物资')
+    expect(progress).not_to_contain_text('3 / 5')
+    page.evaluate('''window.tracked = {revision: 2, details: {
+        title:'航标检修', current_objective:{text:'前往第二座航标'},
+        objectives_completed:0, objectives_total:2}}''')
+    expect(brief).to_contain_text('航标检修')
+    expect(brief).to_contain_text('前往第二座航标')
+    expect(progress).to_have_text('目标 0 / 2')
+    expect(brief).to_contain_text('距截止 —')
+    # Two subsequent frame reads guarantee the first revision-only frame was consumed
+    # before navigation can render the previously cached details.
+    frame = page.evaluate('() => { window.tracked = {revision: 2}; return fixture.t; }')
+    page.wait_for_function('(before) => fixture.t >= before + 2', arg=frame)
+    page.click('[data-open=mission]')
+    expect(page.locator('#contract')).to_contain_text('航标检修')
+    page.evaluate('window.tracked = null')
+    expect(page.locator('#contract')).to_contain_text('未追踪任务')
+    page.click('nav [data-view=flight]')
+    expect(brief).not_to_contain_text('航标检修')
+    expect(brief).to_contain_text('未追踪任务')
+    page.evaluate('delete window.tracked')
+    expect(brief).to_contain_text('低温医疗物资转运')
+    assert 'trigger' not in page.evaluate('calls')
+
+
+def customize_overview(page):
+    page.set_viewport_size({'width': 1280, 'height': 720})
+    page.click('nav [data-view=flight]')
+    panel = page.locator('#overviewEditor')
+    strip = page.locator('#switchStates > div')
+    task = page.locator('#brief-mission')
+    expect(strip).to_have_count(8)
+    expect(page.locator('[data-custom=mission], #missionSlots, #resetMission')).to_have_count(0)
+    tracked_mission(page)
+    page.click('[data-custom=deck]')
+    expect(panel).to_be_visible()
+    expect(panel.locator('[data-action]')).to_have_count(0)
+    page.select_option('#slot-deck-0', 'lights')
+    expect(page.locator('#slot-deck-3')).to_have_value('gear')
+    page.keyboard.press('Escape')
+    expect(strip.first).to_contain_text('起落架')
+    expect(task.locator('b').first).to_contain_text('低温医疗物资转运')
+    page.click('[data-custom=deck]')
+    for index in range(8):
+        page.select_option(f'#slot-deck-{index}', '')
+    expect(page.locator('#saveOverview')).to_be_disabled()
+    page.click('#resetDeck')
+    expect(page.locator('#saveOverview')).to_be_enabled()
+    page.select_option('#slot-deck-0', 'engines')
+    page.select_option('#slot-deck-1', 'noise')
+    page.select_option('#slot-deck-7', '')
+    for width, height in [(390, 844), (844, 390), (1280, 720)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        assert panel.evaluate('el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().bottom<=innerHeight'), width
+    page.click('#saveOverview')
+    expect(panel).to_be_hidden()
+    expect(strip).to_have_count(7)
+    expect(strip.first).to_contain_text('引擎')
+    expect(strip.nth(1)).to_contain_text('5')
+    expect(task).to_contain_text('低温医疗物资转运')
+    assert list(page.evaluate('JSON.parse(localStorage.getItem("vega.overview.v1"))')) == ['deck']
+    select_frame(page, 'travel')
+    expect(task).to_contain_text('医疗物资')
+    select_frame(page, 'lost')
+    expect(task).not_to_contain_text('医疗物资')
+    expect(strip.first).to_contain_text('—')
+    select_frame(page, 'normal')
+    page.click('nav [data-view=mission]')
+    expect(page.locator('#contract')).to_contain_text('医疗物资')
+    page.click('nav [data-view=flight]')
+    expect(strip.first).to_contain_text('引擎')
+    assert 'trigger' not in page.evaluate('calls')
+    # A valid 2.1.4 layout may have hidden every task field. Only the deck should survive.
+    page.evaluate('''() => {
+      const layout = JSON.parse(localStorage.getItem('vega.overview.v1'));
+      layout.mission = ['safe', 'location', 'giver', 'destination'];
+      localStorage.setItem('vega.overview.v1', JSON.stringify(layout));
+    }''')
+    page.reload(wait_until='networkidle')
+    page.fill('#secret', 'test-only')
+    page.click('#connect')
+    expect(page.locator('#connectionDialog')).to_be_hidden()
+    page.click('nav [data-view=flight]')
+    expect(strip.first).to_contain_text('引擎')
+    expect(strip).to_have_count(7)
+    expect(task).to_contain_text('低温医疗物资转运')
+    expect(task).to_contain_text('将剩余两箱')
+    page.click('#settings')
+    page.click('#customizeFlight')
+    expect(panel.locator('select')).to_have_count(8)
+    expect(page.locator('#slot-deck-0')).to_have_value('engines')
+    page.click('#resetDeck')
+    page.click('#saveOverview')
+    expect(strip.first).to_contain_text('起落架')
+    expect(strip).to_have_count(8)
+    assert 'trigger' not in page.evaluate('calls')
+    # Corrupt preferences cannot inject fields or duplicate status tiles.
+    page.evaluate('''() => localStorage.setItem('vega.overview.v1', JSON.stringify({
+      deck:['constructor','doors','lock','lights','cruise','coupled','night','gsafe'],
+      mission:['progress','location','location','deadline']
+    }))''')
+    page.reload(wait_until='networkidle')
+    page.click('#dismissLink')
+    page.click('nav [data-view=flight]')
+    expect(strip.first).to_contain_text('起落架')
+    page.click('[data-custom=deck]')
+    expect(page.locator('#slot-deck-0')).to_have_value('gear')
+    page.click('#cancelOverview')
+    page.click('#linkButton')
+    page.fill('#secret', 'test-only')
+    page.check('#armed')
+    page.click('#connect')
+    expect(page.locator('#connectionDialog')).to_be_hidden()
+    expect(task).to_contain_text('医疗物资')
 
 
 def exercise(page):
     errors = []
     page.on('pageerror', lambda exc: errors.append(str(exc)))
+    test_bridge(page)
     page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
     page.wait_for_load_state('networkidle')
+    expect(page.locator('#connectionDialog')).to_be_visible()
+    expect(page.locator('#source')).to_have_text('未连接游戏')
+    expect(page.locator('#scene, #offline, #mk2Toggle')).to_have_count(0)
+    assert page.evaluate('calls') == []
+    page.fill('#secret', 'test-only')
+    page.check('#armed')
+    page.click('#connect')
+    expect(page.locator('#connectionDialog')).to_be_hidden()
     buttons = page.locator('nav button[data-view]')
     expect(buttons).to_have_count(9)
     expect(page.locator('#bearing')).to_contain_text('°', timeout=1500)
-    page.select_option('#scene', 'landing')
+    exercise_overview(page)
+    customize_overview(page)
+    select_frame(page, 'landing')
     expect(page.locator('#approach')).to_be_visible(timeout=1500)
     expect(page.locator('#approach')).to_contain_text('雷达高度')
     page.click('#projectionToggle')
@@ -127,14 +364,12 @@ def exercise(page):
     expect(page.locator('#approach')).to_be_hidden()
     page.click('#projectionToggle')
     expect(page.locator('#approach')).to_be_visible()
-    page.select_option('#scene', 'lost')
+    select_frame(page, 'lost')
     expect(page.locator('#approach')).not_to_be_visible()
-    page.select_option('#scene','tour')
-    expect(page.locator('#source')).to_contain_text('连续演练')
-    page.select_option('#scene','normal')
+    select_frame(page, 'normal')
     page.click('nav [data-view=engineering]')
     expect(page.locator('#supply [data-system]')).to_have_count(9)
-    page.select_option('#scene', 'outage')
+    select_frame(page, 'outage')
     page.click('[data-system=weapons]')
     expect(page.locator('#systemDetail')).to_contain_text('未供电')
     expect(page.locator('#busMap [data-node=weapons]')).to_have_attribute('data-state', 'off')
@@ -144,13 +379,13 @@ def exercise(page):
     page.keyboard.press('Escape')
     expect(page.locator('#wrist')).not_to_be_visible()
     expect(page.locator('[data-system=weapons]')).to_have_attribute('aria-pressed', 'true')
-    page.select_option('#scene','lost')
+    select_frame(page, 'lost')
     expect(page.locator('#busMap [data-node=weapons]')).to_have_attribute('data-state', 'unknown')
     expect(page.locator('#systemDetail')).not_to_contain_text('未供电')
     page.click('#openWrist')
     expect(page.locator('#wristData')).not_to_contain_text('VEGA-01')
     page.click('#closeWrist')
-    page.select_option('#scene','normal')
+    select_frame(page, 'normal')
     for width, height in [(1440, 900), (390, 844), (844, 390), (768, 1024), (1280, 720)]:
         page.set_viewport_size({'width': width, 'height': height})
         page.click('#openWrist')
@@ -165,15 +400,6 @@ def exercise(page):
             expect(button).to_have_attribute('aria-current', 'page')
             expect(page.locator(f'main.{view} {PANELS[view]}')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
-            if view == 'deck':
-                page.click('#mk2Toggle')
-                assert page.locator('#keys.mk2').evaluate('''grid => {
-                    const cells = [...grid.children].map(k => k.getBoundingClientRect());
-                    return cells.length === 15 && new Set(cells.map(k => k.x)).size === 5 &&
-                        new Set(cells.map(k => k.y)).size === 3 && grid.scrollWidth <= grid.clientWidth &&
-                        document.documentElement.scrollWidth <= innerWidth;
-                }'''), width
-                page.click('#mk2Toggle')
             if width >= 1280 and view == 'flight':
                 assert page.evaluate('document.querySelector("nav").getBoundingClientRect().bottom <= innerHeight')
     page.keyboard.press('m')
@@ -183,37 +409,45 @@ def exercise(page):
     page.click('#follow')
     for scene, view in [('alert', 'combat'), ('travel', 'quantum'), ('away', 'life'),
                         ('lost', 'perf'), ('normal', 'flight')]:
-        page.select_option('#scene', scene)
+        select_frame(page, scene)
         expect(page.locator('nav [aria-current]')).to_have_attribute('data-view', view)
         expect(page.locator(f'main.{view} {PANELS[view]}')).to_be_visible()
     for scene, count in [('bubble', 1), ('dual', 2), ('normal', 4)]:
-        page.select_option('#scene', scene)
+        select_frame(page, scene)
         expect(page.locator('#faces .face')).to_have_count(count)
     page.click('nav [data-view=deck]')
-    exercise_mk2(page)
     page.click('#edit')
     page.click('[data-action=v_lights]')
     page.click('[data-action=v_toggle_landing_system]')
     page.click('#edit')
     expect(page.locator('#keys button').first).to_have_attribute('data-action', 'v_lights')
-    page.select_option('#scene', 'dual')
+    select_frame(page, 'dual')
     expect(page.locator('#keys button').first).to_have_attribute('data-action', 'v_toggle_landing_system')
-    page.select_option('#scene', 'alert')
+    select_frame(page, 'alert')
     expect(page.locator('main.deck')).to_be_visible()
     expect(page.locator('#alert')).to_contain_text('导弹来袭')
-    decoy = page.locator('[data-action=demo_decoy]')
-    expect(decoy).to_contain_text('48')
-    decoy.click()
-    expect(decoy).to_contain_text('47')
-    page.select_option('#scene', 'lost')
-    expect(decoy).to_be_disabled()
-    expect(decoy).not_to_contain_text('47')
+    expect(page.locator('#keys [data-action]')).to_have_count(2)
+    assert page.evaluate('calls.filter(k=>k==="trigger").length') == 0
+    page.click('[data-action=v_lights]')
+    expect(page.locator('#toast')).to_contain_text('已受理')
+    select_frame(page, 'lost')
+    expect(page.locator('[data-action]')).to_have_count(0)
     page.keyboard.press('9')
-    expect(page.locator('#events')).to_contain_text('模拟已执行')
+    expect(page.locator('#events')).to_contain_text('已受理')
     page.click('#freeze')
     page.locator('#cursor').press('Home')
     expect(page.locator('#cursor')).to_have_value('0')
     expect(page.locator('#point')).to_contain_text('雷达高度')
+    page.click('#linkButton')
+    page.click('#disconnect')
+    expect(page.locator('#source')).to_have_text('未连接游戏')
+    page.click('nav [data-view=log]')
+    expect(page.locator('#point')).to_have_text('暂无采样')
+    assert page.evaluate('''async () => {
+      const count=() => calls.filter(k=>k==='frames').length;
+      const n=count(); await new Promise(r=>setTimeout(r,1100));
+      return count()===n && calls.filter(k=>k==='trigger').length===1;
+    }''')
     assert not errors, errors
 
 
@@ -222,6 +456,7 @@ if __name__ == '__main__':
         browser = pw.chromium.launch(headless=True)
         try:
             exercise(browser.new_page())
+            shield_switch(browser.new_page())
             display = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='no-preference')
             result = moving_hud(display, 5000)
             print('20 Hz synthetic HUD:', result)

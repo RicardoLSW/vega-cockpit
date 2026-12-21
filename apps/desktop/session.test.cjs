@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Session, normalize, arrange, allowed, clock } = require("./web/session.js");
-const { Demo } = require("./web/demo.js");
+const { FrameFixture } = require("./telemetry_fixture.cjs");
 function fixture(scene = "normal") {
-  const d = new Demo();
+  const d = new FrameFixture();
   d.select(scene);
   return d.next();
 }
@@ -43,7 +43,7 @@ test("only supported face layouts, matching labels, loadout and power", () => {
 });
 test("events stay ordered; duplicate frames ignored; contract is revision scoped", () => {
   const m = new Session();
-  const d = new Demo();
+  const d = new FrameFixture();
   const raw = d.next();
   raw.events = { events: [{ type: 6 }, { type: 2 }, { type: 5 }] };
   m.accept(raw);
@@ -69,7 +69,7 @@ test("events stay ordered; duplicate frames ignored; contract is revision scoped
   assert.equal(m.state.contract, null);
 });
 test("approach follows gear state but only an SDK touchdown ends a flight", () => {
-  const d = new Demo(),
+  const d = new FrameFixture(),
     m = new Session();
   d.select("landing");
   m.accept(d.next());
@@ -93,7 +93,7 @@ test("approach follows gear state but only an SDK touchdown ends a flight", () =
 });
 test("low altitude descent alert is debounced, latched and cleared on missing sensors", () => {
   const m = new Session(),
-    d = new Demo();
+    d = new FrameFixture();
   d.select("landing");
   function tick(radar, vertical, gear = 3) {
     const raw = d.next();
@@ -120,7 +120,7 @@ test("low altitude descent alert is debounced, latched and cleared on missing se
 });
 test("combat takes display priority without suppressing sink detection", () => {
   const m = new Session(),
-    d = new Demo();
+    d = new FrameFixture();
   d.select("sink");
   for (let i = 0; i < 2; i++) {
     const frame = d.next();
@@ -138,7 +138,7 @@ test("combat takes display priority without suppressing sink detection", () => {
 });
 test("guided tour switches stations once through touchdown, is cancellable and never actuates", () => {
   const m = new Session(),
-    d = new Demo(),
+    d = new FrameFixture(),
     views = [];
   const before = JSON.stringify(d.values);
   d.select("tour");
@@ -154,7 +154,6 @@ test("guided tour switches stations once through touchdown, is cancellable and n
   d.select("tour");
   d.next();
   assert.equal(d.touring, true);
-  assert.equal(d.trigger("demo_decoy", 0, 1000), 7);
   assert.equal(d.values.decoy, 48);
   d.select("normal");
   for (let j = 0; j < 12; j++) d.next();
@@ -163,7 +162,7 @@ test("guided tour switches stations once through touchdown, is cancellable and n
 });
 test("approach yields to threats, quantum travel, leaving seat, and incapacitation", () => {
   for (const scene of ["alert", "travel", "align", "away", "turret", "down", "menu"]) {
-    const d = new Demo(),
+    const d = new FrameFixture(),
       m = new Session();
     d.values.gear = true;
     d.select(scene);
@@ -173,7 +172,7 @@ test("approach yields to threats, quantum travel, leaving seat, and incapacitati
 });
 test("situational priority, no automated action and no stale values on loss", () => {
   const m = new Session();
-  const d = new Demo();
+  const d = new FrameFixture();
   for (const [scene, view] of Object.entries({
     normal: "flight",
     align: "quantum",
@@ -201,7 +200,7 @@ test("situational priority, no automated action and no stale values on loss", ()
 });
 test("downed actor recovers even when a change of seat occurs on the same frame", () => {
   const m = new Session(),
-    d = new Demo();
+    d = new FrameFixture();
   for (const c of ["down", "away", "normal"]) {
     d.select(c);
     m.accept(d.next());
@@ -211,7 +210,7 @@ test("downed actor recovers even when a change of seat occurs on the same frame"
 });
 test("20 Hz ship changes break the next one-second history segment; walking does not interrupt pulse", () => {
   const m = new Session(),
-    d = new Demo();
+    d = new FrameFixture();
   for (let j = 0; j <= 40; j++) {
     if (j === 1) d.select("dual");
     if (j === 21) d.select("away");
@@ -225,7 +224,7 @@ test("20 Hz ship changes break the next one-second history segment; walking does
 });
 test("the final quantum draw belongs to this leg, not the next one", () => {
   const m = new Session(),
-    d = new Demo();
+    d = new FrameFixture();
   d.select("align");
   m.accept(d.next());
   d.select("travel");
@@ -238,7 +237,7 @@ test("the final quantum draw belongs to this leg, not the next one", () => {
 });
 test("incapacitation preserves pre-incident flight and ten seconds after, separate from the rolling tail", () => {
   const m = new Session(),
-    d = new Demo();
+    d = new FrameFixture();
   for (let j = 0; j < 65; j++) m.accept(d.next());
   d.select("down");
   m.accept(d.next());
@@ -256,7 +255,7 @@ test("incapacitation preserves pre-incident flight and ten seconds after, separa
 });
 test("hydrogen endurance requires an uninterrupted, falling sample window", () => {
   const m = new Session(),
-    d = new Demo();
+    d = new FrameFixture();
   for (let i = 0; i < 8; i++) m.accept(d.next());
   assert.equal(m.state.endurance, null);
   for (let i = 0; i < 23; i++) m.accept(d.next());
@@ -269,9 +268,115 @@ test("hydrogen endurance requires an uninterrupted, falling sample window", () =
   m.accept(d.next());
   assert.equal(m.state.endurance, null);
 });
+function shieldStream() {
+  const m = new Session();
+  let sequence = 0,
+    time = 1800000000000;
+  function tick(faces, { phase = 4, ms = 50, step = 1, hit = false, missile = false, ship = "ship" } = {}) {
+    const raw = fixture();
+    raw.header = { sequence: (sequence += step), game_time_unix_ms: (time += ms) };
+    const v = raw.vehicle.state;
+    v.class_name = ship;
+    v.quantum_travel = phase == null ? null : { state: phase, eta_seconds: 120 };
+    v.shields = faces == null ? null : { faces, level: faces[0] };
+    v.annunciators = { hit: hit ? 5 : 1, misl: missile ? 5 : 1 };
+    m.accept(raw);
+  }
+  return { m, tick };
+}
+
+test("20 Hz quantum switch: a short all-face dip never enters combat, history, log or cooldown", () => {
+  const { m, tick } = shieldStream();
+  for (let i = 0; i < 17; i++) tick([1, 1, 1, 1]);
+  for (let i = 0; i < 12; i++) {
+    tick([0, 0, 0, 0]);
+    assert.equal(m.view, "quantum");
+    assert.deepEqual(m.alarms, []);
+    assert.ok(m.state.faces.every((f) => f.value === 0 && !f.low));
+  }
+  // The four readings need not recover on the same tick.
+  tick([1, 0, 0, 0]);
+  tick([1, 1, 1, 1]);
+  assert.equal(m.history.at(-1).shield, 0);
+  assert.deepEqual(m.history.at(-1).alarms, []);
+  assert.equal(m.log.length, 0);
+  tick([1, 0, 1, 1]);
+  tick([1, 0, 1, 1]);
+  assert.deepEqual(m.alarms, ["后盾过低"]);
+  assert.equal(m.log.filter((e) => e.text === "后盾过低").length, 1);
+});
+
+test("sustained quantum depletion confirms by sample time, then uses normal hysteresis", () => {
+  for (const n of [1, 2, 4]) {
+    const { m, tick } = shieldStream();
+    const low = Array(n).fill(0.12);
+    for (let i = 0; i < 20; i++) {
+      tick(low);
+      assert.equal(m.view, "quantum");
+    }
+    tick(low);
+    assert.equal(m.view, "combat");
+    assert.equal(m.alarms.length, n);
+    assert.ok(m.state.faces.every((f) => f.low));
+    tick(Array(n).fill(0.24));
+    assert.equal(m.alarms.length, n);
+    tick(Array(n).fill(0.25));
+    assert.deepEqual(m.alarms, []);
+    assert.equal(m.log.length, n);
+  }
+});
+
+test("quantum dip cannot mask a hit, missile, prior low face, or non-quantum collapse", () => {
+  const { m, tick } = shieldStream();
+  tick([0, 1, 1, 1]);
+  tick([0, 1, 1, 1]);
+  tick([0, 0, 0, 0]);
+  assert.deepEqual(m.alarms, ["前盾过低"]);
+  tick([0, 0, 0, 0], { missile: true });
+  assert.match(m.alarms[0], /导弹来袭/);
+  assert.equal(m.stats.missiles, 1);
+  tick([0, 0, 0, 0], { hit: true });
+  assert.deepEqual(m.alarms, ["前盾过低", "后盾过低", "左盾过低", "右盾过低", "舰体受击"]);
+  m.disconnect();
+  tick([0, 0, 0, 0], { phase: 2 });
+  tick([0, 0, 0, 0], { phase: 2 });
+  assert.equal(m.alarms.length, 4);
+});
+
+test("shield confirmation cannot bridge missing data, clock stalls, lost frames or ship changes", () => {
+  for (const interrupt of ["gap", "missing", "layout", "ship", "time", "disconnect"]) {
+    const { m, tick } = shieldStream();
+    const low = [0, 0, 0, 0];
+    for (let i = 0; i < 19; i++) tick(low);
+    if (interrupt === "disconnect") m.disconnect();
+    if (interrupt === "gap") tick(low, { step: 2 });
+    if (interrupt === "missing") tick(null);
+    if (interrupt === "layout") tick([0, 0]);
+    if (interrupt === "ship") tick(low, { ship: "other" });
+    if (interrupt === "time") tick(low, { ms: 0 });
+    for (let i = 0; i < 10; i++) tick(low);
+    assert.deepEqual(
+      m.log.map((e) => e.kind),
+      interrupt === "gap" ? ["系统"] : [],
+      interrupt,
+    );
+    assert.equal(m.view, "quantum", interrupt);
+  }
+});
+
+test("a brief loss of quantum state and a long inter-frame pause cannot confirm low shields", () => {
+  const { m, tick } = shieldStream();
+  tick([1, 1, 1, 1]);
+  tick([1, 1, 1, 1], { phase: null });
+  tick([0, 0, 0, 0], { phase: null });
+  tick([0, 0, 0, 0], { phase: null, ms: 1400 });
+  tick([1, 1, 1, 1]);
+  assert.deepEqual(m.log, []);
+});
+
 test("shield alarm debounce, hysteresis, cooldown and missing readings", () => {
   const m = new Session();
-  const d = new Demo();
+  const d = new FrameFixture();
   function tick(level) {
     const raw = d.next();
     raw.vehicle.state.shields.faces[1] = level;
@@ -294,7 +399,7 @@ test("shield alarm debounce, hysteresis, cooldown and missing readings", () => {
 });
 test("one-second integration and bounded replay never bridge lost time or vessel changes", () => {
   const m = new Session();
-  const d = new Demo();
+  const d = new FrameFixture();
   for (let i = 0; i < 80; i++) m.accept(d.next());
   assert.equal(m.history.length, 61);
   assert.equal(m.stats.flight, 79);
@@ -316,10 +421,13 @@ test("one-second integration and bounded replay never bridge lost time or vessel
   assert.equal(m.log.length, 100);
   assert.ok(m.dropped >= 20);
 });
-test("only explicit actions spend stock; vessel order intersects the current list", () => {
-  const d = new Demo();
+test("actions require current pilot and list membership; vessel order intersects the current list", () => {
+  const d = new FrameFixture();
   const raw = d.next();
-  const list = d.actions;
+  const list = [
+    { action_name: "v_lights", holdable: false },
+    { action_name: "v_invoke_ping", holdable: true },
+  ];
   const s = normalize(raw);
   assert.equal(allowed(s, list, "bogus"), false);
   assert.equal(allowed(s, list, "v_lights", 500), false);
@@ -328,10 +436,6 @@ test("only explicit actions spend stock; vessel order intersects the current lis
   assert.equal(allowed(normalize(fixture("away")), list, "v_lights"), false);
   assert.equal(allowed(normalize(fixture("down")), list, "v_lights"), false);
   assert.deepEqual(arrange(["a", "b", "c"], ["c", "c", "gone"]), ["c", "a", "b"]);
-  d.select("alert");
-  assert.equal(d.trigger("demo_decoy", 0, 1000), 1);
-  assert.equal(d.trigger("demo_decoy", 0, 1050), 4);
-  assert.equal(normalize(d.next()).decoy, 47);
-  d.select("lost");
-  assert.equal(d.trigger("demo_decoy", 0, 5000), 7);
+  assert.equal(allowed(s, [], "v_lights"), false);
+  assert.equal(allowed(normalize({}), list, "v_lights"), false);
 });

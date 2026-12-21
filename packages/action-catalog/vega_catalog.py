@@ -1,4 +1,4 @@
-"""Validate the shared catalog, project MK2 labels and sync the offline page. No SDK or Pillow needed."""
+"""Validate the shared catalog, project MK2 labels and sync desktop button metadata. No SDK or Pillow needed."""
 
 import argparse
 import json
@@ -35,19 +35,12 @@ def _validate_actions(data):
             raise ValueError(f'确认要求不匹配: {name}')
         if 'feedback' in action and action['feedback'] not in data['feedback']:
             raise ValueError(f'未知反馈字段: {name}')
-    bound = set()
-    for key, control in data['controls'].items():
-        for operation in ('toggle', 'setOn', 'setOff'):
-            name = control.get(operation)
-            if name is None:
-                continue
-            action = actions.get(name)
-            if (not action or action.get('feedback') != key or name in bound or
-                    action.get('holdToConfirm') or action.get('holdable')):
-                raise ValueError(f'不允许的模拟按键映射: {key}/{name}')
-            bound.add(name)
-    if any(store['action'] is not None for store in data['stores'].values()):
-        raise ValueError('当前对抗措施只能用于本地演练')
+    # Labels do not grant access: native authorization and the current SDK list are still required.
+    for name, button in data['desktop'].items():
+        if name not in actions or name in PROTECTED:
+            raise ValueError(f'不支持的桌面按键: {name}')
+        if not isinstance(button, list) or len(button) != 2 or not all(isinstance(v, str) and v for v in button):
+            raise ValueError(f'需要中文名称和显示字段: {name}')
 
 
 def mk2(data):
@@ -135,18 +128,18 @@ def verify_plugin(data, allowed, rows):
 
 def embed(html, data):
     if html.count(START) != 1:
-        raise ValueError('找不到唯一的离线目录节点')
+        raise ValueError('找不到唯一的桌面按键节点')
     before, _, rest = html.partition(START)
     _, end, after = rest.partition('</script>')
     if not end:
-        raise ValueError('离线目录节点未闭合')
-    payload = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
+        raise ValueError('桌面按键节点未闭合')
+    payload = json.dumps(data['desktop'], ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
     return before + START + payload + end + after
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sync-web', action='store_true', help='更新单文件页面内的离线副本')
+    parser.add_argument('--sync-web', action='store_true', help='同步桌面按键名称和显示字段')
     args = parser.parse_args()
     catalog = load()
     mk2(catalog)

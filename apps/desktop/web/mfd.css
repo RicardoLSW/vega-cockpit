@@ -240,9 +240,6 @@ header::after {
 #full {
   padding-inline: 10px;
 }
-#scene {
-  max-width: 156px;
-}
 nav,
 #apps {
   display: grid;
@@ -525,8 +522,6 @@ dd {
   stroke: none;
   text-anchor: end;
 }
-#flight,
-#fuel,
 #defence,
 #weapons {
   display: flex;
@@ -534,15 +529,246 @@ dd {
   justify-content: space-around;
   flex: 1;
 }
-#flight dl {
+/* Two continuous instrument rails leave the central projection unobstructed. */
+main.flight {
+  --inset: clamp(9px, 1.1vw, 19px);
+  --brief-gap: clamp(4px, 0.57vh, 10px);
+  --strip-height: clamp(98px, 13.5vh, 160px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+}
+.rail {
+  display: grid;
+  border-block: 1px solid var(--edge);
+  background: linear-gradient(110deg, #092738f5, #03131ff0 72%);
+  clip-path: var(--cut);
+}
+.portRail {
+  grid-template-rows: auto auto minmax(min-content, var(--strip-height));
+  border-left: 2px solid var(--edge);
+}
+.starboardRail {
+  grid-template-rows: auto auto auto minmax(min-content, var(--strip-height));
+  border-right: 2px solid var(--edge);
+}
+.brief {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  justify-content: space-around;
+  justify-content: space-evenly;
+  gap: var(--brief-gap);
+  padding: var(--brief-gap) var(--inset) calc(var(--brief-gap) + 3px);
+  border-bottom: 1px solid var(--line);
+}
+.rail .brief:not(.instruments) {
+  justify-content: flex-start;
+}
+.brief:not(.instruments) > div {
+  margin-block: auto;
+}
+@media (min-width: 1001px) {
+  .brief:last-child {
+    border: 0;
+  }
+}
+.brief h2::before {
+  display: none;
+}
+.brief h2,
+.brief h2 button {
+  font-size: 1.02rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  gap: 9px;
+  white-space: nowrap;
+  min-height: 32px;
+}
+.brief h2 {
+  margin-inline: calc(-1 * var(--inset));
+  background: linear-gradient(95deg, #15536c7a, transparent);
+}
+.instruments h2,
+.brief h2 button {
+  padding: 0 var(--inset);
+}
+.brief h2 button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  border: 0;
+  background: transparent;
+}
+.brief h2 small {
+  margin-left: auto;
+  font-size: 0.87rem;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.brief h2 .glyph,
+.brief h2 span {
+  color: var(--cyan);
+}
+.brief h2 span {
+  font: 1.5rem/1 var(--digits);
+}
+#flight dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--brief-gap) 1.3em;
+}
+#flight dl > div {
+  display: block;
+  padding: 0;
+  border: 0;
 }
 #flight dd {
-  font-size: 1.17rem;
+  text-align: left;
+  font: 600 1.25rem/1.3 var(--digits);
+}
+#flight .speedBlock {
+  background: none;
+}
+#flight .speedTape {
+  width: 21%;
+  max-height: clamp(60px, 9.5vh, 123px);
+}
+#flight .figure strong {
+  font-size: clamp(48px, 6.7vh, 86px);
+}
+#fuel {
+  border-top: 1px solid var(--line);
+  padding-top: var(--brief-gap);
+}
+#fuel .meter {
+  display: grid;
+  grid-template-columns: 5em 1fr 3.5em;
+  align-items: center;
+  margin: 0;
+  line-height: 1.6;
+}
+#fuel .line {
+  display: contents;
+}
+#fuel progress {
+  grid-area: 1 / 2;
+  height: 7px;
+  margin: 0;
+}
+#fuel b {
+  grid-column: 3;
+  text-align: right;
+}
+#fuel small.line {
+  display: flex;
+  margin-top: 3px;
+}
+#brief-engineering,
+.trio,
+.threats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#brief-engineering {
+  gap: 5px;
+  flex: 1;
+}
+[data-power] {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  background: #11415770;
+  padding: 4px 0 4px 0.55em;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+[data-power] b {
+  color: var(--cyan);
+  width: 1em;
+  text-align: center;
+}
+[data-power][data-state="unknown"] {
+  background: #142736;
+  color: var(--dim);
+}
+[data-power][data-state="off"],
+.threats .danger {
+  color: var(--danger);
+  background: #582531;
+}
+[data-power]:not([data-state="on"]) b,
+.trio .danger small {
+  color: inherit;
+}
+.trio > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.trio > div + div {
+  border-inline-start: 1px solid var(--line);
+}
+.trio strong {
+  font: 600 clamp(19px, 1.65vw, 31px)/1.3 var(--digits);
+  white-space: nowrap;
+}
+.trio small,
+.threats span {
+  font-size: 0.86rem;
+}
+.threats {
+  gap: 4px;
+  margin-bottom: calc(var(--brief-gap) + 4px);
+}
+.threats span {
+  text-align: center;
+  background: #123548;
+  color: var(--dim);
+  white-space: nowrap;
+  padding-block: 5px;
+}
+.flightRoute,
+.routeDetail {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.flightRoute {
+  font-size: 1.15rem;
+  margin-bottom: var(--brief-gap);
+}
+.flightRoute span {
+  color: var(--cyan);
+  flex: 1 0 2em;
+  text-align: center;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+}
+.routeDetail,
+#brief-mission > span {
+  color: var(--dim);
+  font-size: 0.92rem;
+}
+.routeDetail b {
+  color: var(--ink);
   font-family: var(--digits);
+  font-size: 1.06rem;
+}
+#brief-mission small {
+  color: var(--ink);
+  font-family: var(--digits);
+  font-size: 1rem;
+}
+#brief-mission {
+  display: grid;
+  gap: var(--brief-gap);
+}
+#brief-mission > b {
+  font-size: 1.12rem;
+}
+.brief h2 small,
+.flightRoute b,
+#brief-mission > * {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .meter {
   font-size: 0.94rem;
@@ -951,27 +1177,40 @@ progress::-moz-progress-bar {
   margin-top: 2px;
   font-size: 0.83rem;
 }
-.quick,
+#switchStates,
 #axes {
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  display: grid;
+  grid-template-columns: repeat(min(var(--count, 8), var(--columns, 8)), minmax(0, 1fr));
   gap: 0;
 }
 .quick {
-  padding: 13px 0;
+  grid-template-columns: minmax(102px, 10%) 1fr auto;
+  gap: 0;
+  padding: 10px 0;
 }
 .quick::before {
   background: #03141fef;
 }
-.quick > div,
+.consoleLink {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  padding: 0;
+  font-size: 1rem;
+  color: var(--cyan);
+  border: 0;
+  border-right: 1px solid var(--edge);
+}
+#switchStates > div,
 #axes > div {
   display: grid;
   place-content: center;
-  padding: 0 8px;
+  padding: 0 5px;
   border-inline-end: 1px solid var(--line);
 }
-.quick > div {
+#switchStates > div {
   grid-template-columns: auto auto;
-  column-gap: 1vw;
+  column-gap: 0.7vw;
   align-items: center;
 }
 .quick .glyph {
@@ -989,7 +1228,7 @@ progress::-moz-progress-bar {
 .quick small {
   font-size: 0.87rem;
 }
-.quick > div:last-child,
+#switchStates > div:last-child,
 #axes > div:last-child {
   border: none;
 }
@@ -1185,50 +1424,6 @@ progress::-moz-progress-bar {
   grid-auto-rows: minmax(105px, 1fr);
   flex: 1;
 }
-#keys.mk2 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  grid-auto-rows: minmax(88px, 1fr);
-  gap: clamp(4px, 1vw, 16px);
-}
-.mk2 > span {
-  border: 1px dashed var(--line);
-  opacity: 0.45;
-}
-.mk2 button {
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  align-items: center;
-  padding: clamp(3px, 0.8vw, 14px);
-  background: linear-gradient(135deg, #14657c55, var(--glass));
-  border-color: var(--edge);
-  clip-path: var(--cut);
-}
-.mk2 button > span {
-  justify-self: start;
-  font: 0.8rem var(--tech);
-  color: var(--dim);
-}
-.mk2 b {
-  font-size: clamp(0.86rem, 1.65vw, 1.35rem);
-  text-wrap: balance;
-}
-.mk2 small {
-  color: var(--cyan);
-  font-size: clamp(0.78rem, 1.1vw, 1rem);
-}
-.mk2 [data-active="true"] {
-  box-shadow: inset 0 -4px var(--cyan);
-  background-color: #14657c99;
-}
-.mk2 button:disabled {
-  opacity: 1;
-  color: var(--dim);
-  border-color: var(--line);
-  background: var(--glass);
-}
-.mk2 button:disabled small {
-  color: inherit;
-}
 .key {
   display: flex;
   flex-direction: column;
@@ -1317,6 +1512,135 @@ dialog input:not([type="checkbox"]) {
 }
 dialog p {
   font-size: 0.9rem;
+}
+/* Cockpit slots are display-only, distinct from the armed control deck. */
+.quick .customize {
+  flex: none;
+  width: 42px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--cyan);
+  border: 0;
+  border-left: 1px solid var(--line);
+}
+.customize .glyph {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: inherit;
+}
+#customizeFlight {
+  width: 100%;
+  color: var(--cyan);
+}
+#overviewEditor {
+  width: min(570px, 96vw);
+  max-height: 94dvh;
+  padding: clamp(13px, 2vw, 24px);
+  border-top: 3px solid var(--cyan);
+  background: linear-gradient(130deg, #092a3c, #04131e 80%);
+}
+#overviewEditor[open] {
+  display: flex;
+  flex-direction: column;
+}
+#overviewTitle {
+  font-size: 1.25rem;
+}
+#resetDeck {
+  font-size: 0.85rem;
+  color: var(--dim);
+  min-height: 36px;
+  padding: 4px 8px;
+}
+#deckSlots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.slots label {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  background: var(--glass);
+  border-left: 2px solid var(--series);
+  color: var(--cyan);
+  padding-left: 8px;
+  font: 0.88rem var(--tech);
+  gap: 7px;
+}
+.slots select {
+  flex: 1;
+  min-height: 44px;
+  font:
+    1rem "Segoe UI",
+    "Microsoft YaHei UI",
+    sans-serif;
+  padding: 6px;
+  color: var(--ink);
+}
+.slots .omitted {
+  color: var(--dim);
+  border-color: var(--line);
+}
+.omitted select {
+  color: var(--dim);
+  background: none;
+}
+.editorActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+#slotStatus {
+  flex: 1;
+}
+#overviewEditor:has(#saveOverview:disabled) #slotStatus {
+  color: var(--amber);
+}
+#saveOverview {
+  color: var(--bg);
+  background: var(--cyan);
+  font-weight: bold;
+}
+@media (max-width: 760px) {
+  #overviewTitle {
+    font-size: 1rem;
+  }
+  .slots select {
+    font-size: 0.91rem;
+  }
+  .slots label {
+    padding-left: 5px;
+    gap: 4px;
+  }
+}
+@media (max-width: 380px) {
+  #deckSlots {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-height: 440px) {
+  #overviewEditor {
+    padding: 8px 14px;
+  }
+  #overviewHelp,
+  .editorActions {
+    margin-block: 6px;
+  }
+  #deckSlots {
+    gap: 6px;
+    padding-top: 5px;
+  }
+  .slots select {
+    min-height: 40px;
+  }
 }
 #linkButton,
 #connect {
@@ -1440,19 +1764,12 @@ dialog p {
 }
 @media (max-width: 680px) {
   .tools:has(#linkButton:not([hidden])) #source {
-    grid-column: 1/2;
-    grid-row: 1;
-  }
-  .tools:has(#linkButton:not([hidden])) #scene {
-    grid-column: 2/3;
+    grid-column: 1/3;
     grid-row: 1;
   }
   .tools #linkButton {
     grid-column: 3/5;
     grid-row: 1;
-  }
-  .tools:has(#linkButton:not([hidden])):has(#scene[hidden]) #source {
-    grid-column: 1/3;
   }
   #connectionDialog .code {
     display: none;
@@ -1963,35 +2280,61 @@ main.perf {
     margin-top: 6px;
   }
 }
+@media (min-width: 1001px) and (max-height: 890px) {
+  main.flight {
+    --brief-gap: 4px;
+  }
+  #flight {
+    display: grid;
+    grid-template-columns: 40% 60%;
+    align-items: center;
+  }
+  #flight dl {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  #flight dl > div {
+    display: flex;
+    padding-block: 1px;
+    gap: 4px;
+  }
+  #flight dd {
+    font-size: 1.04rem;
+  }
+  #flight dt {
+    font-size: 0.86rem;
+  }
+  #flight .figure strong {
+    font-size: clamp(36px, 3.4vw, 48px);
+  }
+  #flight .speedTape {
+    display: none;
+  }
+  #flight .figure small {
+    display: block;
+  }
+  #flight .speedBlock {
+    margin: 0;
+  }
+  #flight .figure small:first-child {
+    letter-spacing: 0;
+  }
+  .brief h2,
+  .brief h2 button {
+    min-height: 28px;
+  }
+  .trio strong {
+    font-size: 1.3rem;
+  }
+  .threats span,
+  [data-power] {
+    padding-block: 3px;
+  }
+  #fuel .meter {
+    line-height: 1.42;
+  }
+}
 @media (min-width: 1001px) and (max-height: 815px) {
-  .flight .weapon {
-    grid-template-columns: auto 1fr auto;
-    gap: 6px;
-  }
-  .flight .weapon b,
-  .flight .weapon small {
-    font-size: 0.8rem;
-  }
-  .flight .weapon .glyph {
-    width: 1.3rem;
-    height: 1.3rem;
-    grid-row: 1;
-  }
-  .flight .stores button small:last-child {
-    font-size: 0.75rem;
-  }
-  .speedTape {
-    max-height: 10.5vh;
-  }
-  .flight .meter + .meter {
-    margin-top: 6px;
-  }
-  #fuel > small {
-    margin-top: 6px;
-  }
-  .flight .meter {
-    line-height: 1.25;
-  }
   #alert {
     padding-block: 4px;
   }
@@ -2086,6 +2429,35 @@ main.perf {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: auto;
   }
+  .rail {
+    display: contents;
+  }
+  .brief {
+    background: #061d2bed;
+    border: 1px solid var(--line);
+    padding: 10px 14px 14px;
+    --inset: 14px;
+    --brief-gap: 10px;
+  }
+  .brief h2,
+  .brief h2 button {
+    min-height: 40px;
+  }
+  .combatBrief,
+  .engineeringBrief {
+    order: 1;
+  }
+  .quantumBrief,
+  .missionBrief {
+    order: 2;
+  }
+  .lifeBrief,
+  .perfBrief {
+    order: 3;
+  }
+  #switches {
+    order: 4;
+  }
   main.engineering > .schematic {
     grid-row: 1;
     grid-column: 1/-1;
@@ -2109,14 +2481,12 @@ main.perf {
   #health .meter b {
     font-size: 1.1rem;
   }
-  .flight > .stack:nth-child(3),
   .combat > .stack:nth-child(3),
   .life > .panel:last-child,
   .perf > .panel:nth-child(3),
   .log > .panel:last-child {
     grid-column: 1/-1;
   }
-  .flight > .stack:nth-child(3),
   .combat > .stack:nth-child(3) {
     grid-template-columns: 1fr 1fr;
     grid-template-rows: auto;
@@ -2141,12 +2511,12 @@ main.perf {
   .perf .figure strong {
     font-size: 3rem;
   }
-  .quick,
+  #switchStates,
   #axes {
-    grid-template-columns: repeat(4, 1fr);
+    --columns: 4;
     row-gap: 16px;
   }
-  .quick > div:nth-child(4n),
+  #switchStates > div:nth-child(4n),
   #axes > div:nth-child(4n) {
     border: none;
   }
@@ -2212,19 +2582,10 @@ main.perf {
     grid-template-columns: 1fr 1fr 42px 42px;
     gap: 5px;
   }
-  #scene {
-    grid-column: 2/-1;
-    grid-row: 1;
-    justify-self: end;
-    width: min(100%, 145px);
-  }
   .tools #source {
-    grid-column: 1/2;
+    grid-column: 1/-1;
     grid-row: 1;
     overflow-wrap: normal;
-  }
-  .tools:has(#scene[hidden]) #source {
-    grid-column: 1/-1;
   }
   #follow,
   #openWrist {
@@ -2254,7 +2615,6 @@ main.perf {
   main.flight,
   main.combat,
   main.engineering,
-  .flight > .stack:nth-child(3),
   .combat > .stack:nth-child(3) {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2268,6 +2628,29 @@ main.perf {
   }
   .combat > .core {
     grid-row: 2;
+  }
+  .quick {
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  #switchStates {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .quick .customize {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .consoleLink {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: 14px;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  #brief-mission > span {
+    white-space: normal;
   }
   .scope,
   .projection {
@@ -2296,15 +2679,15 @@ main.perf {
   .key button:first-child {
     font-size: 1rem;
   }
-  .quick,
+  #switchStates,
   #axes {
-    grid-template-columns: repeat(2, 1fr);
+    --columns: 2;
   }
-  .quick > div:nth-child(2n),
+  #switchStates > div:nth-child(2n),
   #axes > div:nth-child(2n) {
     border: none;
   }
-  .quick > div {
+  #switchStates > div {
     column-gap: 14px;
   }
   .line {

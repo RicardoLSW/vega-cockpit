@@ -324,7 +324,7 @@ fn public_frame(snapshot: &str) -> Result<Arc<str>, &'static str> {
         &s["weapons"],
         "name is_powered ready_to_fire contained_in_preset",
     );
-    state["faces"] = list(&s["faces"], "name value");
+    state["faces"] = list(&s["faces"], "name value low");
     state["path"] = strings(&s["path"]);
     if let Some(debug) = s.get("debug").filter(|v| v.is_object()) {
         state["debug"] = fields(
@@ -579,6 +579,17 @@ mod tests {
                 assert!(!response.contains("id=\"secret\""));
             }
         }
+    }
+    #[test]
+    fn displays_receive_confirmed_shield_flags_not_private_fields() {
+        let packet = public_frame(r#"{"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}}"#).unwrap();
+        let frame: serde_json::Value = serde_json::from_str(&packet).unwrap();
+        assert_eq!(
+            frame["state"]["faces"],
+            serde_json::json!([
+                {"name":"front","value":0,"low":false}, {"name":"back","value":21,"low":true}
+            ])
+        );
     }
     #[test]
     fn subnet_and_privacy_boundaries() {

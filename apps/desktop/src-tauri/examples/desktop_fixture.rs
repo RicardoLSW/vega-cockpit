@@ -21,6 +21,14 @@ fn observation(sequence: u64) -> TelemetryStreamResponse {
                 locomotion: 3,
                 crew_role: 1,
                 seat_name: "Pilot".into(),
+                player_name: "VEGA-01".into(),
+                tracked_contract: Some(ActorContract {
+                    revision: 1,
+                    details: Some(ContractDetails {
+                        title: "医疗物资运输".into(),
+                        ..Default::default()
+                    }),
+                }),
                 uec_balance: 9_007_199_254_740_993,
                 ..Default::default()
             }),
@@ -74,6 +82,17 @@ async fn main() -> io::Result<()> {
     for line in lines {
         match line?.as_str() {
             "expire" => mock.reconfigure(|b| b.passphrase = Some(uuid::Uuid::new_v4().to_string())),
+            // The mock snapshots its frame list at stream open. Configure before connecting.
+            "alert" => mock.reconfigure(|b| {
+                for frame in &mut b.frames {
+                    if let Some(ship) = frame.vehicle.as_mut().and_then(|v| v.state.as_mut()) {
+                        ship.annunciators = Some(VehicleAnnunciator {
+                            misl: 5,
+                            ..Default::default()
+                        });
+                    }
+                }
+            }),
             "counts" => {
                 let c = mock.counters();
                 println!(

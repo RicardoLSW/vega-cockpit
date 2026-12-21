@@ -40,10 +40,12 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             catalog.mk2(self.data)
 
-    def test_feedback_is_not_permission_to_bind_a_key(self):
-        self.data['controls']['gear']['toggle'] = 'v_eject'
-        with self.assertRaises(ValueError):
-            catalog.mk2(self.data)
+    def test_unknown_or_protected_desktop_keys_are_rejected(self):
+        for name in ['not_a_game_action', *catalog.PROTECTED]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                data = catalog.load()
+                data['desktop'][name] = ['测试', 'lights']
+                catalog.mk2(data)
 
     def test_plugin_metadata_must_agree_before_export(self):
         rows = [{'name': key, 'holdable': value.get('holdable', False),
@@ -59,11 +61,11 @@ class CatalogTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 catalog.verify_plugin(self.data, names, changed)
 
-    def test_offline_copy_is_current_and_cannot_break_out_of_script(self):
+    def test_desktop_metadata_is_current_and_cannot_break_out_of_script(self):
         html = catalog.WEB.read_text(encoding='utf8')
         self.assertEqual(catalog.embed(html, self.data), html)
-        self.data['actions']['v_lights']['label'] = '</script><script>bad()</script>'
+        self.data['desktop']['v_lights'][0] = '</script><script>bad()</script>'
         output = catalog.embed(html, self.data)
         self.assertEqual(html.count('</script>'), output.count('</script>'))
         payload = output.split(catalog.START)[1].split('</script>')[0]
-        self.assertEqual(json.loads(payload), self.data)
+        self.assertEqual(json.loads(payload), self.data['desktop'])

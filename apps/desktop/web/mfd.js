@@ -120,14 +120,14 @@
     incompatible: "协议不匹配",
     stale: "遥测过期",
     lost: "遥测断流",
-    demo: "本地演练",
+    idle: "未连接游戏",
   };
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   const remote = !invoke && document.documentElement.hasAttribute("data-lan");
   const token = !remote && !invoke && /^#[a-f0-9]{32}$/.test(location.hash) ? location.hash.slice(1) : null;
-  let source = token || remote ? "mirror" : "demo",
-    status = token || remote ? "connecting" : "demo",
-    demo,
+  const buttons = JSON.parse($("catalog").textContent);
+  let source = token || remote ? "mirror" : "idle",
+    status = source === "mirror" ? "connecting" : "idle",
     session = new Session(),
     actions = [],
     armed = false,
@@ -136,7 +136,6 @@
     current = "",
     timer,
     editing = false,
-    mk2Path = null,
     first = null,
     pending = false,
     recording = 0,
@@ -172,38 +171,6 @@
     $("toast").hidden = false;
     timer = setTimeout(() => ($("toast").hidden = true), 3200);
   }
-  function setupDemo() {
-    demo = new Demo();
-    session = new Session();
-    status = "demo";
-    source = "demo";
-    actions = demo.actions;
-    armed = true;
-    for (let j = 0; j < 61; j++) session.accept(demo.next());
-    session.record("系统", "本地演练 · 已载入 60 秒模拟航程");
-    $("scene").value = "normal";
-  }
-  function advanceDemo(chosen = false) {
-    const prior = demo.scene;
-    const frame = demo.next();
-    status = frame ? "demo" : "lost";
-    if (frame) session.accept(frame);
-    else session.disconnect();
-    if (chosen || prior !== demo.scene) {
-      session.record("场景", scenarios[demo.scene]);
-      $("scene").value = demo.touring ? "tour" : demo.scene;
-    }
-  }
-  function choose() {
-    if (source !== "demo") return;
-    demo.select($("scene").value);
-    advanceDemo(true);
-    render();
-  }
-  $("scene").innerHTML = Object.entries(scenarios)
-    .map(([k, v]) => `<option value="${k}">${v}</option>`)
-    .join("");
-  $("scene").onchange = choose;
   if (remote) {
     delete views.deck;
     delete views.log;
@@ -249,7 +216,7 @@
         <h3>${icon("life")}生命体征</h3>${meter("生命值", s.health)}${meter("血氧", s.oxygen)}${rows([["心率", fmt(s.heart, " BPM")]])}
       </section>
       <section class="where"><h3>${icon("location")}当前位置</h3>${Hud.globe}<strong>${esc(s.path.at(-1))}</strong><p>${esc(s.path.slice(0, -1).join("　/　"))}</p></section>
-      <section class="objective"><h3>${icon("mission")}追踪任务</h3><strong>${esc(task?.title)}</strong><p>${esc(task?.giver_name)}</p>
+      <section class="objective"><h3>${icon("mission")}追踪任务</h3><strong>${task ? esc(task.title) : contractHint(s)}</strong><p>${esc(task?.giver_name)}</p>
         ${rows([
           ["可见目标", task ? `${task.objectives_completed} / ${task.objectives_total}` : null],
           [
@@ -281,6 +248,7 @@
       $("devices").open ||
       $("join").open ||
       $("preferences").open ||
+      $("overviewEditor").open ||
       $("connectionDialog").open ||
       e.target.matches("select,input")
     )
@@ -312,11 +280,12 @@
     failed: "动作列表读取失败 · 请检查 Actions 开关",
     empty: "当前没有受支持的动作 · 请检查 Actions 开关",
   };
+  const reviewedActions = () => actions.filter(({ action_name }) => Object.hasOwn(buttons, action_name));
   function accessLabel() {
     if (source !== "live") return "";
     if (status !== "connected" || !linkInfo) return "操控锁定";
     return linkInfo.action_state === "ready" && armed
-      ? `本屏手动授权 · ${actions.length} 个可用动作`
+      ? `本屏手动授权 · ${reviewedActions().length} 个可用动作`
       : actionText[linkInfo.action_state] || "操控锁定";
   }
   function linkProblem(text = "") {
@@ -332,7 +301,7 @@
     if ($("linkState").textContent !== title) $("linkState").textContent = title;
     $("linkState").className = live && status !== "connected" ? "amber" : "";
     $("endpoint").textContent = "127.0.0.1:" + (activePort ?? ($("port").valueAsNumber || 2942));
-    $("offline").textContent = live ? "断开并返回演练" : "离线演练";
+    $("disconnect").hidden = !live;
     $("connect").textContent = ($("armed").checked ? "手动授权 · " : "只读") + (live ? "重新连接" : "连接游戏");
     const tips = {
       connecting: "正在等待第一帧有效遥测…",
@@ -354,7 +323,7 @@
     const retry = linkInfo?.retry_ms;
     $("diagnosis").textContent = live
       ? (tips[status] ?? "等待数据") + (retry > 0 ? ` ${Math.ceil(retry / 1000)} 秒后自动重试。` : "")
-      : "当前为本地演练。按下连接后才会访问本机游戏。";
+      : "等待连接。点击连接后才会访问本机游戏。";
     $("linkStats").textContent =
       live && linkInfo
         ? `接收 ${linkInfo.received} 帧　·　${linkInfo.age_ms == null ? "暂无新帧" : `最近一帧 ${linkInfo.age_ms} ms 前`}　·　${accessLabel()}`
@@ -364,7 +333,7 @@
     linkProblem();
     linkDialog.showModal();
     describeLink();
-    if (source === "demo" || status === "unauthenticated") $("secret").focus({ preventScroll: true });
+    if (!activePort || status === "unauthenticated") $("secret").focus({ preventScroll: true });
   }
   linkDialog.onclose = () => {
     $("secret").value = "";
@@ -419,18 +388,110 @@
   let inspectShields = false;
   const powerMap = `<section class="schematic"><div id="busHeader"></div><div class="projection">${Hud.blueprint()}</div><div id="systemDetail"></div></section>`;
   let selectedSystem = "powerplants";
+  const phases = [null, "已关闭", "待机", "启动与校准", "航行中", "冷却"];
   const mission = panel("当前追踪任务", "contract");
   const navFocus = (title, target) =>
     `<section class="navFocus"><h2>${title}</h2>${Hud.globe.replaceAll("azimuth", "navAzimuth")}<div id="${target}"></div></section>`;
   const combat = panel("武器编组", "weapons");
   const defence = panel("自卫系统", "defence");
   const activity = panel("战斗时间轴", "events");
+  // These field IDs are display preferences, never SDK commands or live telemetry values.
+  const defaultSlots = ["gear", "doors", "lock", "lights", "cruise", "coupled", "night", "gsafe"];
+  const fieldLabels = {
+    gear: "起落架",
+    doors: "舱门",
+    lock: "门锁",
+    lights: "外部灯光",
+    cruise: "巡航",
+    coupled: "耦合",
+    night: "夜视",
+    gsafe: "过载保护",
+    limit: "速度限制",
+    ...powerNames,
+    decoy: "诱饵弹",
+    noise: "噪声场",
+  };
+  function validSlots(slots) {
+    if (!Array.isArray(slots) || slots.length !== defaultSlots.length) return false;
+    const chosen = slots.filter((id) => id !== "");
+    return (
+      chosen.length > 0 &&
+      new Set(chosen).size === chosen.length &&
+      chosen.every((id) => typeof id === "string" && Object.hasOwn(fieldLabels, id))
+    );
+  }
+  // Keep 2.1.4 deck preferences, ignoring the retired mission layout.
+  const overviewKey = "overview.v1";
+  const storedDeck = pref(overviewKey, {}).deck;
+  let deckSlots = validSlots(storedDeck) ? storedDeck : defaultSlots;
+  const editor = $("overviewEditor");
+  let draft = [];
+  function showSlots(slots) {
+    draft = slots.slice();
+    $("deckSlots")
+      .querySelectorAll("select")
+      .forEach((select, index) => {
+        select.value = draft[index];
+        select.closest("label").classList.toggle("omitted", !select.value);
+      });
+    const count = draft.filter(Boolean).length;
+    $("saveOverview").disabled = !count;
+    text("slotStatus", count ? `状态栏 ${count}/8` : "至少保留一项");
+  }
+  defaultSlots.forEach((_, i) => {
+    const title = `0${i + 1}`;
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.id = `slot-deck-${i}`;
+    select.setAttribute("aria-label", `状态栏 ${title}`);
+    select.add(new Option("不显示", ""));
+    for (const [key, name] of Object.entries(fieldLabels)) select.add(new Option(name, key));
+    select.onchange = () => {
+      const other = draft.indexOf(select.value);
+      if (select.value && other !== -1) draft[other] = draft[i];
+      draft[i] = select.value;
+      showSlots(draft);
+    };
+    label.append(title, select);
+    $("deckSlots").append(label);
+  });
+  function customize() {
+    showSlots(deckSlots);
+    editor.showModal();
+    $("slot-deck-0").focus();
+  }
+  $("customizeFlight").onclick = () => {
+    $("preferences").close();
+    customize();
+  };
+  $("resetDeck").onclick = () => showSlots(defaultSlots);
+  $("cancelOverview").onclick = () => editor.close();
+  $("saveOverview").onclick = () => {
+    if (!validSlots(draft)) return;
+    deckSlots = draft.slice();
+    editor.close();
+    remember(overviewKey, { deck: deckSlots });
+    render();
+  };
+  const customButton = `<button class="customize" data-custom="deck" aria-haspopup="dialog" aria-label="自定义操控台状态栏" title="自定义操控台状态栏">${icon("settings")}</button>`;
+  // Keep navigation controls mounted when only telemetry changes, including keyboard focus.
+  const brief = (key) => `<section class="brief ${key}Brief">
+    <h2><button data-open="${key}" aria-label="打开${views[key]}">${icon(key)}${views[key]}
+      <small id="tag-${key}"></small><span aria-hidden="true">›</span></button></h2>
+    <div id="brief-${key}"></div></section>`;
+  const deckLink =
+    source === "mirror"
+      ? `<div class="consoleLink">飞控状态<small>只读副屏</small></div>`
+      : `<button class="consoleLink" data-open="deck" aria-label="打开操控台">操控台 ›<small id="tag-deck"></small></button>`;
   const layouts = {
     flight:
-      stack(panel("飞行仪表", "flight"), panel("燃料与推进", "fuel")) +
+      `<div class="rail portRail">
+      <section class="brief instruments"><h2>${icon("flight")}飞行仪表<small id="density"></small><small class="good" hidden id="touchdown">已接地 · 飞行计时停止</small></h2>
+        <div id="flight"></div><div id="fuel"></div></section>
+      ${brief("engineering")}${brief("perf")}</div>` +
       ship +
-      stack(defence, combat) +
-      `<div class="quick wide" id="switches"></div>`,
+      `<div class="rail starboardRail">${brief("combat")}${brief("quantum")}${brief("mission")}${brief("life")}</div>
+       <div class="quick wide" id="switches">${deckLink}<div id="switchStates"></div>${customButton}</div>`,
     combat: stack(defence, combat) + ship + stack(panel("舰体变化 · %", "trend"), activity),
     engineering:
       panel("系统供电", "supply") +
@@ -446,9 +507,7 @@
       stack(panel("生命体征", "vitals"), panel("移动状态", "actor")) +
       stack(panel("心率 · BPM", "trend"), mission) +
       panel("周围环境", "environment"),
-    deck: `<section class="panel wide"><div class="line"><h2 id="deckTitle">虚拟操控台</h2>
-      <div class="line"><button id="mk2Home" hidden>首页</button><button id="mk2Toggle" hidden>MK2 模拟键盘</button><button id="edit">调整顺序</button></div></div>
-      <p id="deckHint"></p><div id="keys"></div></section>`,
+    deck: `<section class="panel wide"><div class="line"><h2>虚拟操控台</h2><button id="edit">调整顺序</button></div><p id="deckHint"></p><div id="keys"></div></section>`,
     perf:
       panel("客户端 · 帧耗时", "runtime") +
       panel("服务器与分片", "server") +
@@ -494,10 +553,9 @@
     if (name === "flight") {
       put(
         "flight",
-        `<div class="speedBlock">${Hud.speedTape}<div class="figure"><small>飞行速度　VEL</small><strong id="velocity"></strong> <small>m/s</small></div></div>
-        <dl><div><dt>雷达高度</dt><dd id="radar"></dd></div><div><dt>海拔高度</dt><dd id="altitude"></dd></div>
-        <div><dt>垂直速度</dt><dd id="vertical"></dd></div><div><dt>实时过载</dt><dd id="loadFactor"></dd></div>
-        <div><dt>大气密度</dt><dd id="density"></dd></div></dl><small class="good" hidden id="touchdown">已接地 · 飞行计时停止</small>`,
+        `<div class="speedBlock">${Hud.speedTape}<div class="figure"><small>飞行速度　VEL</small><strong id="velocity"></strong> <small id="speedUnit">m/s</small></div></div>
+        <dl><div><dt>雷达高度</dt><dd id="radar"></dd></div><div><dt>垂直速度</dt><dd id="vertical"></dd></div>
+        <div><dt>海拔高度</dt><dd id="altitude"></dd></div><div><dt>实时过载</dt><dd id="loadFactor"></dd></div></dl>`,
       );
       inspectShields = false;
       $("projectionToggle").onclick = () => {
@@ -507,30 +565,12 @@
       };
     }
     if (name === "log") setupReplay();
-    if (name === "deck") {
-      mk2Path = null;
+    if (name === "deck")
       $("edit").onclick = () => {
         editing = !editing;
         first = null;
         render();
       };
-      if (source === "demo") {
-        $("mk2Toggle").hidden = false;
-        $("mk2Toggle").onclick = () => {
-          mk2Path = mk2Path ? null : ["首页"];
-          $("keys").classList.toggle("mk2", !!mk2Path);
-          $("edit").hidden = !!mk2Path;
-          text("deckTitle", mk2Path ? "MK2 模拟键盘" : "虚拟操控台");
-          text("mk2Toggle", mk2Path ? "快捷操控" : "MK2 模拟键盘");
-          deck(session.state);
-        };
-        $("mk2Home").onclick = () => {
-          mk2Path = ["首页"];
-          deck(session.state);
-        };
-        $("keys").onclick = handleMk2;
-      }
-    }
   }
   function landingDisplay(s) {
     const condition =
@@ -585,7 +625,7 @@
     put(
       "arcs",
       s.faces
-        .map(({ value: v }, j) => {
+        .map(({ value: v, low }, j) => {
           const half = 180 / n - 3,
             a = angles[j] - half,
             b = angles[j] + half;
@@ -594,7 +634,7 @@
             `<path d="${path}" stroke="#1a4557" stroke-width="9"/>` +
             (v == null
               ? ""
-              : `<g class="shieldArc ${v < 20 ? "danger" : ""}"><path d="${path}" pathLength="100" stroke-dasharray="${v} 100" stroke-width="9" opacity=".4"/><path d="${path}" pathLength="100" stroke-dasharray="${v} 100" stroke-width="2.5" transform="scale(1.017)"/></g>`)
+              : `<g class="shieldArc ${low ? "danger" : ""}"><path d="${path}" pathLength="100" stroke-dasharray="${v} 100" stroke-width="9" opacity=".4"/><path d="${path}" pathLength="100" stroke-dasharray="${v} 100" stroke-width="2.5" transform="scale(1.017)"/></g>`)
           );
         })
         .join(""),
@@ -603,8 +643,8 @@
       "faces",
       s.faces
         .map(
-          ({ name, value: v }, j) =>
-            `<span class="face f${j} ${v != null && v < 20 ? "danger" : ""}">${name}盾 <b>${pct(v)}</b></span>`,
+          ({ name, value: v, low }, j) =>
+            `<span class="face f${j} ${low ? "danger" : ""}">${name}盾 <b>${pct(v)}</b></span>`,
         )
         .join(""),
     );
@@ -629,8 +669,12 @@
     Hud.moveTape($("headingTicks"), v.heading, true);
     text("degrees", v.heading == null ? "—" : String(Math.round(v.heading) % 360).padStart(3, "0") + "°");
     if (current !== "flight") return;
-    Hud.moveTape($("speedTicks"), v.speed, false);
-    text("velocity", fmt(v.speed));
+    // Keep the tape and readout in the same unit at quantum speeds. Raw samples remain in m/s.
+    const scale = v.speed >= 1e6 ? 1e6 : v.speed >= 1e4 ? 1e3 : 1;
+    const speed = v.speed == null ? null : v.speed / scale;
+    Hud.moveTape($("speedTicks"), speed, false);
+    text("velocity", fmt(speed, "", scale > 1 && speed < 100 ? 1 : 0));
+    text("speedUnit", scale === 1e6 ? "Mm/s" : scale === 1e3 ? "km/s" : "m/s");
     text("radar", fmt(v.radar, " m", session.state.approach ? 1 : 0));
     text("altitude", fmt(v.altitude, " m"));
     text("vertical", fmt(v.vertical, " m/s", 1));
@@ -666,7 +710,7 @@
   }
   function present(s, reset = false) {
     if (current !== "flight" && current !== "combat") return;
-    if (document.hidden || $("wrist").open || linkDialog.open || $("preferences").open) {
+    if (document.hidden || $("wrist").open || linkDialog.open || $("preferences").open || editor.open) {
       stopMotion();
       if (reset || status !== "connected" || !s.key) paintGauges(s);
       return;
@@ -708,12 +752,137 @@
     if (!animation) animation = requestAnimationFrame(animate);
   }
   document.addEventListener("visibilitychange", () => present(session.state, true));
-  for (const dialog of [linkDialog, $("preferences"), $("wrist")]) {
+  for (const dialog of [linkDialog, $("preferences"), $("wrist"), editor]) {
     dialog.addEventListener("close", () => present(session.state, true));
   }
+  const trio = (items) =>
+    `<div class="trio">${items
+      .map(
+        ([label, reading, warn]) =>
+          `<div class="${warn ? "danger" : ""}"><small>${warn ? "! " : ""}${label}</small><strong>${esc(reading)}</strong></div>`,
+      )
+      .join("")}</div>`;
+  const circuitLabels = {
+    gravity_generators: "重力",
+    shield_generators: "护盾发生",
+    shield_emitters: "护盾发射",
+  };
+  function powerSummary(s) {
+    const keys = Object.keys(powerNames);
+    const known = keys.filter((k) => typeof s.power[k] === "boolean");
+    const powered = known.filter((k) => s.power[k]).length;
+    return { keys, known: known.length, powered };
+  }
+  function systemsBrief(s) {
+    const { keys, known, powered } = powerSummary(s);
+    text(
+      "tag-engineering",
+      known === keys.length ? `供电 ${powered} / ${known}` : `未知 ${keys.length - known} 项`,
+    );
+    put(
+      "brief-engineering",
+      keys
+        .map((key) => {
+          const on = s.power[key];
+          const state = on == null ? "unknown" : on ? "on" : "off";
+          const label = `${powerNames[key]} · ${yes(on, "已供电", "未供电")}`;
+          return `<span role="img" data-power="${key}" data-state="${state}" title="${label}" aria-label="${label}"><b>${yes(on, "✓", "!")}</b>${circuitLabels[key] ?? powerNames[key]}</span>`;
+        })
+        .join(""),
+    );
+
+    text("tag-combat", s.preset || "编组 —");
+    const threats = [
+      ["导弹", s.missile, "导弹来袭"],
+      ["受击", s.hit, "舰体受击"],
+      ["接近", s.prox, "接近警告"],
+    ];
+    const ready =
+      s.weapons.length && s.weapons.every((w) => typeof w.ready_to_fire === "boolean")
+        ? `${s.weapons.filter((w) => w.ready_to_fire).length} / ${s.weapons.length}`
+        : null;
+    put(
+      "brief-combat",
+      `<div class="threats">${threats
+        .map(
+          ([name, active, warning]) =>
+            `<span class="${active ? "danger" : ""}">${active ? `! ${warning}` : `${name} ${active === false ? "无警报" : "—"}`}</span>`,
+        )
+        .join("")}</div>` +
+        trio([
+          ["可开火", ready],
+          ["诱饵弹", fmt(s.decoy), s.decoy != null && s.decoy <= 5],
+          ["噪声场", fmt(s.noise)],
+        ]),
+    );
+
+    const d = s.debug;
+    text("tag-perf", d ? `丢包 ${fmt(d.network?.packet_loss_percent, "%", 2)}` : "无调试数据");
+    put(
+      "brief-perf",
+      trio([
+        ["客户端 FPS", fmt(d?.fps, "", 1)],
+        ["服务器 FPS", fmt(d?.server?.fps, "", 1)],
+        ["延迟 ms", fmt(d?.network?.ping_ms)],
+      ]),
+    );
+    text("tag-life", `体温 ${fmt(s.temperature, " °C", 1)}`);
+    put(
+      "brief-life",
+      trio([
+        ["生命值", pct(s.health), s.health != null && s.health < 25],
+        ["血氧", pct(s.oxygen), s.oxygen != null && s.oxygen < 25],
+        ["心率 BPM", fmt(s.heart)],
+      ]),
+    );
+  }
+  function contractHint(s) {
+    if (s.revision != null) return "正在同步任务详情…";
+    // LAN frames carry the task details but not the SDK revision.
+    if (remote || s.movement == null) return "暂无追踪任务详情";
+    return "当前未追踪任务";
+  }
+  function routeBrief(s) {
+    text("tag-quantum", phases[s.phase] ?? "状态未知");
+    const destination = s.destination || "目的地 —";
+    const detail =
+      s.phase === 4
+        ? [
+            ["剩余", s.remaining == null ? "—" : fmt(s.remaining / 1000, " km")],
+            ["抵达倒计时", clock(s.eta)],
+          ]
+        : [
+            ["引擎启动", pct(s.spool)],
+            ["目标校准", pct(s.calibration)],
+          ];
+    put(
+      "brief-quantum",
+      `<div class="flightRoute"><b>${esc(s.path.at(-1))}</b><span aria-hidden="true">⟶</span><b>${esc(destination)}</b></div>` +
+        `<div class="routeDetail">${detail.map(([name, reading]) => `<span>${name} <b>${reading}</b></span>`).join("")}</div>`,
+    );
+    const c = s.contract;
+    const progress =
+      c?.objectives_total > 0 && c.objectives_completed != null
+        ? `${c.objectives_completed} / ${c.objectives_total}`
+        : "—";
+    const left =
+      c?.ends_at_unix_ms != null && s.time != null ? Math.max(0, (c.ends_at_unix_ms - s.time) / 1000) : null;
+    text("tag-mission", c ? `目标 ${progress}` : "");
+    const title = esc(c?.title);
+    const objective = esc(c?.current_objective?.text);
+    put(
+      "brief-mission",
+      c
+        ? `<b title="${title}">${title}</b><span title="${objective}">${objective}</span><small>距截止 ${clock(left)}</small>`
+        : `<span>${contractHint(s)}</span>`,
+    );
+  }
   function instruments(s) {
-    text("density", fmt(s.density, " kg/m³", 2));
+    systemsBrief(s);
+    routeBrief(s);
+    text("density", `大气 ${fmt(s.density, " kg/m³", 2)}`);
     $("touchdown").hidden = !(s.approach && s.landed === true);
+    $("density").hidden = !$("touchdown").hidden;
     put(
       "fuel",
       meter("氢燃料", s.hydrogen) +
@@ -721,23 +890,29 @@
         meter("加力储备", s.boost) +
         `<small class="line">氢续航 · 估算 <b>${clock(s.endurance)}</b></small>`,
     );
-    const labels = {
-      gear: "起落架",
-      doors: "舱门",
-      lock: "门锁",
-      lights: "外部灯光",
-      cruise: "巡航",
-      coupled: "耦合",
-      night: "夜视",
-      gsafe: "过载保护",
-    };
+    if (source !== "mirror") {
+      const manual = armed && s.pilot && status === "connected" && linkInfo?.action_state === "ready";
+      text(
+        "tag-deck",
+        manual ? `手动 · ${reviewedActions().length} 项` : status === "connected" && !armed ? "只读" : "已锁定",
+      );
+    }
+    const visible = deckSlots.filter(Boolean);
+    const strip = $("switchStates");
+    if (strip.childElementCount !== visible.length) strip.style.setProperty("--count", visible.length);
     put(
-      "switches",
-      Object.entries(labels)
-        .map(
-          ([k, label]) =>
-            `<div data-active="${s.switches[k] === true}">${icon(k)}<small>${label}</small><b>${k === "gear" ? (gearText[s.gear] ?? "—") : k === "lock" ? yes(s.switches[k], "已锁", "解锁") : yes(s.switches[k])}</b></div>`,
-        )
+      "switchStates",
+      visible
+        .map((key) => {
+          const power = Object.hasOwn(powerNames, key);
+          const value = power ? s.power[key] : s.switches[key];
+          let reading = power ? yes(value, "已供电", "未供电") : yes(value);
+          if (key === "gear") reading = gearText[s.gear] ?? "—";
+          if (key === "lock") reading = yes(value, "已锁", "解锁");
+          if (key === "decoy" || key === "noise") reading = fmt(s[key]);
+          const label = circuitLabels[key] ?? fieldLabels[key];
+          return `<div data-field="${key}" data-active="${value === true}" title="${fieldLabels[key]}">${icon(key)}<small>${label}</small><b>${reading}</b></div>`;
+        })
         .join(""),
     );
   }
@@ -751,13 +926,10 @@
           ["护盾变化 · 估算", fmt(s.recovery, " 个百分点/s", 1)],
         ]) +
         `<div class="stores">${["decoy", "noise"]
-          .map((k) => {
-            const id = "demo_" + k;
-            const content = `${icon(k)}<small>${k === "decoy" ? "诱饵弹" : "噪声场"}</small><strong>${fmt(s[k])}</strong>`;
-            return source === "demo"
-              ? `<button data-action="${id}" ${can(id) ? "" : "disabled"}>${content}<small>模拟释放</small></button>`
-              : `<div>${content}</div>`;
-          })
+          .map(
+            (k) =>
+              `<div>${icon(k)}<small>${k === "decoy" ? "诱饵弹" : "噪声场"}</small><strong>${fmt(s[k])}</strong></div>`,
+          )
           .join("")}</div>`,
     );
     put(
@@ -774,9 +946,8 @@
     );
   }
   function engineering(s) {
-    const keys = Object.keys(powerNames),
-      selected = s.power[selectedSystem];
-    const known = keys.filter((k) => typeof s.power[k] === "boolean");
+    const { keys, known, powered } = powerSummary(s);
+    const selected = s.power[selectedSystem];
     for (const button of $("supply").children) {
       const k = button.dataset.system,
         powered = s.power[k];
@@ -786,7 +957,7 @@
     }
     put(
       "busHeader",
-      `<div><small>舰船工程　/　SYSTEMS</small><strong>${esc(s.ship)}</strong></div><div><small>已供电 / 已知</small><strong>${known.length ? `${known.filter((k) => s.power[k]).length} / ${known.length}` : "—"}</strong></div>`,
+      `<div><small>舰船工程　/　SYSTEMS</small><strong>${esc(s.ship)}</strong></div><div><small>已供电 / 已知</small><strong>${known ? `${powered} / ${known}` : "—"}</strong></div>`,
     );
     put("busMap", Hud.nodes(s.power, selectedSystem));
     put(
@@ -842,7 +1013,7 @@
                 c.ends_at_unix_ms == null ? "—" : clock(Math.max(0, (c.ends_at_unix_ms - s.time) / 1000)),
               ],
             ])
-        : "<p>未追踪任务或详情尚未到达</p>",
+        : `<p>${contractHint(s)}</p>`,
     );
     put(
       "location",
@@ -866,7 +1037,7 @@
     );
     put(
       "progress",
-      `<h3>${[null, "已关闭", "待机", "启动与校准", "航行中", "冷却"][s.phase] ?? "状态未知"}</h3>` +
+      `<h3>${phases[s.phase] ?? "状态未知"}</h3>` +
         meter("引擎启动", s.spool) +
         meter("目标校准", s.calibration),
     );
@@ -959,12 +1130,12 @@
       !swapping &&
       !editing &&
       armed &&
-      source !== "mirror" &&
-      !(source === "demo" && (demo.touring || demo.scriptedLanding)) &&
+      source === "live" &&
+      status === "connected" &&
+      Object.hasOwn(buttons, name) &&
       performance.now() >= nextReady &&
       allowed(s, actions, name, hold) &&
-      !s.disabled[k] &&
-      (!["decoy", "noise"].includes(k) || s[k] > 0)
+      !s.disabled[k]
     );
   }
   function ordering() {
@@ -972,64 +1143,11 @@
   }
   function order() {
     return arrange(
-      actions.map((a) => a.action_name).filter((name) => Object.hasOwn(buttons, name)),
+      reviewedActions().map((a) => a.action_name),
       pref(ordering(), []),
     );
   }
-  function mk2Key(slot, index) {
-    if (!slot) return '<span aria-hidden="true"></span>';
-    const number = String(index + 1).padStart(2, "0");
-    const key = (attrs, label, detail) =>
-      `<button ${attrs}><span aria-hidden="true">${number}</span><b>${esc(label)}</b><small>${esc(detail)}</small></button>`;
-    if (slot.parent) return key("data-mk2-back", "返回", mk2Path.at(-2));
-    if (slot.menu) return key(`data-mk2-menu="${esc(slot.menu)}"`, slot.menu, "进入 ›");
-    if (slot.hardware) return key("disabled", slot.hardware, "设备键");
-    const id = slot.action;
-    const action = mk2Catalog.actions[id];
-    const state = demo.mk2State(id);
-    const attrs = `data-mk2-action="${esc(id)}"`;
-    if (!state) {
-      const reason = action.holdToConfirm ? "需确认" : action.holdable ? "长按" : "只读";
-      return key(`${attrs} disabled`, action.label, reason);
-    }
-    const enabled = state.enabled && can(state.toggle);
-    return key(
-      `${attrs} data-active="${state.active}" ${enabled ? "" : "disabled"}`,
-      action.label,
-      state.status,
-    );
-  }
-  function handleMk2(event) {
-    if (!mk2Path || source !== "demo" || swapping || !event.isTrusted) return;
-    const button = event.target.closest("button");
-    if (!button || button.disabled) return;
-    const { mk2Menu, mk2Back, mk2Action } = button.dataset;
-    if (mk2Menu) mk2Path.push(mk2Menu);
-    else if (mk2Back !== undefined) mk2Path.pop();
-    else {
-      // MK2 keys never carry data-action and cannot enter the native command path.
-      const state = demo.mk2State(mk2Action);
-      if (!state || !can(state.toggle) || !demo.pressMk2(mk2Action, performance.now())) return;
-      nextReady = demo.ready;
-      advanceDemo();
-      const result = `${buttons[state.toggle][0]} · ${demo.mk2State(mk2Action).status}`;
-      session.record("操控", `MK2 模拟 · ${result}`);
-      notice(result);
-      render();
-      return;
-    }
-    deck(session.state);
-    $("keys").querySelector("button")?.focus({ preventScroll: true });
-  }
   function deck(s) {
-    $("mk2Toggle").disabled = editing;
-    $("mk2Home").hidden = !mk2Path || mk2Path.length === 1;
-    if (source === "demo" && mk2Path) {
-      const hint = demo.manualPilot ? "仅改变模拟数据 · 灰键只读" : "当前场景只读 · 选择正常飞行可操作";
-      text("deckHint", `${mk2Path.join(" / ")}　·　${hint}`);
-      put("keys", mk2Catalog.menus[mk2Path.at(-1)].rows.flat().map(mk2Key).join(""));
-      return;
-    }
     const names = order();
     $("edit").disabled = !names.length || !s.key;
     $("edit").textContent = editing ? "结束调整" : "调整顺序";
@@ -1037,14 +1155,10 @@
       ? "点选两个按键交换位置，不会发送动作。"
       : source === "mirror"
         ? "只读副屏 · 不转发游戏动作"
-        : !armed || !s.pilot
-          ? source === "live"
+        : source === "idle"
+          ? "未连接游戏 · 操控已锁定"
+          : !armed || !s.pilot
             ? accessLabel()
-            : "操作已锁定 · 需有效驾驶席与手动授权"
-          : source === "demo"
-            ? demo.touring || demo.scriptedLanding
-              ? "只读演练 · 另选场景后可手动模拟操作"
-              : "本地演练 · 仅改变模拟数据"
             : "仅显示服务端列出的已核对动作。每次点击仅请求一次。";
     put(
       "keys",
@@ -1052,14 +1166,18 @@
         .map((name) => {
           const [label, k] = buttons[name];
           const v = s.switches[k] ?? s.power[k];
-          const text = ["decoy", "noise"].includes(k) ? fmt(s[k]) : k === "ping" ? "单次" : yes(v);
+          const text = k === "ping" ? "单次" : yes(v);
           const hold = actions.find((a) => a.action_name === name).holdable;
-          return `<div class="key" data-active="${v === true}"><button data-action="${name}" ${!editing && !can(name) ? "disabled" : ""} class="${first === name ? "picked" : ""}">${icon(k)}<b>${label}</b><small>${text}</small></button>${!editing && hold ? `<button data-action="${name}" data-hold="800" ${can(name, 800) ? "" : "disabled"}>保持 0.8 秒</button>` : ""}</div>`;
+          return `<div class="key" data-active="${v === true}"><button data-action="${esc(name)}" ${!editing && !can(name) ? "disabled" : ""} class="${first === name ? "picked" : ""}">${icon(k)}<b>${esc(label)}</b><small>${text}</small></button>${!editing && hold ? `<button data-action="${esc(name)}" data-hold="800" ${can(name, 800) ? "" : "disabled"}>保持 0.8 秒</button>` : ""}</div>`;
         })
         .join("") || "<p>无可用动作</p>",
     );
   }
   $("station").addEventListener("click", async (e) => {
+    const custom = e.target.closest("button[data-custom]");
+    if (custom) return customize();
+    const go = e.target.closest("button[data-open]");
+    if (go) return navigate(go.dataset.open);
     const btn = e.target.closest("button[data-action]");
     if (!btn || !e.isTrusted || btn.disabled) return;
     const name = btn.dataset.action,
@@ -1082,15 +1200,11 @@
     if (!can(name, hold)) return;
     pending = true;
     const target = session;
-    nextReady = performance.now() + Math.max(hold, source === "demo" ? 1000 : 200);
+    nextReady = performance.now() + Math.max(hold, 200);
     try {
-      const status =
-        source === "demo"
-          ? demo.trigger(name, hold, performance.now())
-          : await invoke("trigger", { name, hold, epoch });
+      const status = await invoke("trigger", { name, hold, epoch });
       if (session !== target) return;
-      const result = source === "demo" && status === 1 ? "模拟已执行" : statuses[status] || "未知回执";
-      if (source === "demo" && status === 1) session.accept(demo.next());
+      const result = statuses[status] || "未知回执";
       session.record("操控", buttons[name][0] + " · " + result);
       notice(result);
     } catch (err) {
@@ -1163,11 +1277,10 @@
       invoke("archive", { mode: "read", record: null })
         .then((list) => {
           if ($("records") !== select) return;
-          saved = list;
-          list.forEach((r, i) =>
-            select.add(
-              new Option(`${r.simulated ? "演练" : "本机"} · ${new Date(r.id).toLocaleString()}`, String(i)),
-            ),
+          // Do not present old synthetic recordings as real flights or delete them on upgrade.
+          saved = list.filter((r) => !r.simulated);
+          saved.forEach((r, i) =>
+            select.add(new Option(`本机 · ${new Date(r.id).toLocaleString()}`, String(i))),
           );
         })
         .catch((err) => notice(String(err)));
@@ -1245,14 +1358,17 @@
     lastUI = performance.now();
     station(pin || session.view);
     const s = session.state;
-    $("scene").hidden = source !== "demo";
     $("follow").setAttribute("aria-pressed", String(!pin));
     $("follow").textContent = pin ? "已固定 · 跟随" : "跟随场景";
-    const touring = source === "demo" && demo.touring;
-    $("source").textContent = touring
-      ? "连续演练"
-      : (source === "mirror" ? "只读 · " : "") + connection[status];
-    $("source").className = ["connected", "demo"].includes(status) ? "good" : "amber";
+    $("source").textContent = (source === "mirror" ? "只读 · " : "") + connection[status];
+    $("source").className = status === "connected" ? "good" : "amber";
+    if (invoke) {
+      const ready = source === "live" && status === "connected";
+      $("waiting").hidden = ready;
+      $("share").disabled = !ready && !sharing;
+      $("manageDevices").disabled = !ready && !devices?.active;
+      $("record").disabled = $("purge").disabled || (!ready && !recording);
+    }
     put(
       "identity",
       `<b>${esc(s.ship || s.player)}</b><span>${esc(s.mode || [null, "步行", "舱外活动", "就座"][s.movement] || [null, "主菜单", "加载中", "游戏中"][s.game])}</span><small>${esc(s.path.at(-1))}</small>`,
@@ -1264,24 +1380,20 @@
       (recording ? "● 记录中　" : "") +
       (devices?.active ? "局域网副屏已开启　" : "") +
       (sharing ? "本机共享已开启　" : "") +
-      (source === "demo"
-        ? touring
-          ? `${scenarios[demo.scene]} · 本段剩余 ${demo.remaining} 秒 · 另选场景可退出`
-          : demo.scriptedLanding
-            ? "着陆演练 · 只读合成数据"
-            : "合成数据 · 不操作游戏"
+      (source === "idle"
+        ? invoke
+          ? "等待连接 · 未采集数据"
+          : "请从 Windows 客户端打开只读副屏"
         : source === "mirror"
           ? "共享会话 · 只读"
           : accessLabel());
     describeLink();
     $("stamp").textContent = `SC 5.0.4　/　${local(s.time)}`;
-    if (["flight", "combat"].includes(current)) {
-      vessel(s);
-      defense(s);
-    }
+    if (current === "flight" || current === "combat") vessel(s);
     if (current === "flight") instruments(s);
     present(s);
     if (current === "combat") {
+      defense(s);
       chart(session.history, "hull");
       events(
         session.log.filter((e) => ["告警", "操控", "防御"].includes(e.kind)),
@@ -1302,7 +1414,7 @@
   }
   function snapshot() {
     const { history, log, stats, dropped, incident = [] } = session;
-    return { id: recording, simulated: source === "demo", history, log, stats, dropped, incident };
+    return { id: recording, simulated: false, history, log, stats, dropped, incident };
   }
   async function finishRecording() {
     if (!recording) return;
@@ -1378,14 +1490,11 @@
       voiceId = 0;
       pin = null;
       current = "";
-      if (live) {
-        session = new Session();
-        source = "live";
-        status = "connecting";
-      } else {
-        setupDemo();
-        linkDialog.close();
-      }
+      session = new Session();
+      source = live ? "live" : "idle";
+      status = live ? "connecting" : "idle";
+      if (live) schedule(session, 0);
+      else linkDialog.close();
       render();
     } catch {
       linkProblem("无法切换数据源，请确认当前记录已保存，然后重新启动 VEGA。");
@@ -1414,9 +1523,8 @@
       }
     };
     $("connect").onclick = () => switchTo(true);
-    $("offline").onclick = () => {
+    $("disconnect").onclick = () => {
       if (source === "live") switchTo(false);
-      else linkDialog.close();
     };
     $("share").onclick = async () => {
       try {
@@ -1435,7 +1543,8 @@
         } catch (err) {
           $("result").textContent = String(err);
         } finally {
-          $("record").disabled = $("purge").disabled = false;
+          $("purge").disabled = false;
+          $("record").disabled = status !== "connected";
         }
       } else {
         recording = Date.now();
@@ -1461,17 +1570,20 @@
     };
   }
   let lastPublish = 0;
-  async function update() {
-    const owner = session,
-      previous = session.state,
+  // A scheduled read belongs to one session only. Idle windows never poll the native feed.
+  function schedule(owner, delay) {
+    setTimeout(() => {
+      if (owner === session) update(owner);
+    }, delay);
+  }
+  async function update(owner) {
+    const previous = session.state,
       oldStatus = status,
       oldArmed = armed;
     let boundary = false;
     try {
       if (swapping) return;
-      if (source === "demo") {
-        advanceDemo();
-      } else if (source === "live") {
+      if (source === "live") {
         const batch = await invoke("frames");
         if (swapping || session !== owner) return;
         if (!batch) throw Error("missing link");
@@ -1513,7 +1625,7 @@
           linkDialog.close();
         }
         if (status === "unauthenticated" || status === "incompatible") awaitingFirstFrame = false;
-      } else {
+      } else if (source === "mirror" && token) {
         const response = await fetch("/screen", {
           headers: { Authorization: `Bearer ${token}` },
           cache: "no-store",
@@ -1541,7 +1653,7 @@
         session.alarms.join("　/　") !== $("alert").textContent;
       if (urgent) stopMotion();
       // Every incoming flight frame reaches the gauges. Do not redraw tables or charts on RAF.
-      if (urgent || source === "demo" || now - lastUI >= 190) render();
+      if (urgent || now - lastUI >= 190) render();
       else if (previous !== s) present(s);
       if ((sharing || devices?.active) && (urgent || now - lastPublish >= 90)) {
         lastPublish = now;
@@ -1561,17 +1673,9 @@
       publish();
     } finally {
       // Native reads already wait for data (or a bounded status heartbeat), with one read in flight.
-      const delay =
-        source === "demo"
-          ? 1000
-          : source === "mirror"
-            ? status === "connected"
-              ? 100
-              : 250
-            : swapping || status !== "connected"
-              ? 75
-              : 0;
-      setTimeout(update, delay);
+      if (source === "mirror") schedule(session, status === "connected" ? 100 : 250);
+      else if (source === "live" && owner === session)
+        schedule(owner, swapping || status !== "connected" ? 75 : 0);
     }
   }
   const devices = invoke
@@ -1596,6 +1700,7 @@
         session = new Session();
         status = "lost";
         voiceId = 0;
+        if (editor.open) editor.close();
         if ($("wrist").open) $("wrist").close();
         put("wristData", "");
         $("wristSignal").textContent = "";
@@ -1641,9 +1746,8 @@
     });
     return;
   }
-  if (!token) setupDemo();
-  else $("platform").textContent = "只读副屏 · 主机关闭共享或停止更新后，本屏自动清除读数。";
+  if (token) $("platform").textContent = "只读副屏 · 主机关闭共享或停止更新后，本屏自动清除读数。";
   render();
   if (invoke) openLink();
-  setTimeout(update, token ? 0 : 1000);
+  if (token) schedule(session, 0);
 })();

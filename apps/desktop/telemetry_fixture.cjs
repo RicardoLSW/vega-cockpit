@@ -1,65 +1,5 @@
 "use strict";
-// Only these synthetic IDs are used for countermeasures: the SDK does not promise a corresponding action.
-const scenarios = {
-  normal: "正常飞行",
-  tour: "连续演练",
-  sink: "低空急降",
-  alert: "导弹来袭",
-  damage: "后盾受损",
-  recharge: "护盾恢复",
-  outage: "供电异常",
-  dual: "双面护盾",
-  bubble: "单面护盾",
-  landing: "进近着陆",
-  align: "量子校准",
-  travel: "量子航行",
-  turret: "炮塔席",
-  away: "离座探索",
-  down: "角色倒地",
-  dead: "角色死亡",
-  revive: "角色重生",
-  menu: "主菜单",
-  partial: "部分缺失",
-  lost: "遥测断流",
-};
-const buttons = {
-  v_toggle_landing_system: ["起落架", "gear"],
-  v_lights: ["外部灯光", "lights"],
-  v_light_amplification_toggle: ["夜视增强", "night"],
-  v_toggle_all_doors: ["舱门", "doors"],
-  v_ifcs_vector_decoupling_toggle: ["耦合模式", "coupled"],
-  demo_cruise: ["巡航控制", "cruise"],
-  v_ifcs_speed_limiter_toggle: ["速度限制", "limit"],
-  v_ifcs_toggle_gforce_safety: ["过载保护", "gsafe"],
-  v_power_toggle_thrusters: ["引擎", "engines"],
-  v_power_toggle_weapons: ["武器", "weapons"],
-  v_power_toggle_shields: ["护盾", "shield_generators"],
-  v_power_toggle: ["总电源", "powerplants"],
-  demo_decoy: ["诱饵弹", "decoy"],
-  demo_noise: ["噪声场", "noise"],
-  v_invoke_ping: ["扫描脉冲", "ping"],
-  demo_lock: ["门锁", "lock"],
-  v_lock_all_doors: ["锁门", "lock"],
-  v_unlock_all_doors: ["解锁", "lock"],
-};
-const mk2Catalog =
-  typeof document === "undefined"
-    ? require("../../../packages/action-catalog/catalog.json")
-    : JSON.parse(document.getElementById("catalog").textContent);
-// Only explicit switch bindings can resolve to a local quick key. Never extend the live action list.
-const mk2Bindings = new Map();
-for (const [key, control] of Object.entries(mk2Catalog.controls)) {
-  if (!control.toggle || buttons[control.toggle]?.[1] !== key) continue;
-  for (const [id, target] of [
-    [control.toggle, null],
-    [control.setOn, true],
-    [control.setOff, false],
-  ]) {
-    const action = mk2Catalog.actions[id];
-    if (id && action?.feedback === key && !action.holdable && !action.holdToConfirm)
-      mk2Bindings.set(id, { key, target, toggle: control.toggle });
-  }
-}
+// Synthetic protocol fixtures for Node and Playwright only. Not part of the web bundle.
 // Each stage supplies synthetic observations only. No input or RPC is scheduled.
 const tour = [
   ["normal", 6],
@@ -71,7 +11,7 @@ const tour = [
   ["landing", 24],
   ["away", 0],
 ];
-class Demo {
+class FrameFixture {
   stage = -1;
   get touring() {
     return this.stage >= 0 && this.stage < tour.length - 1;
@@ -85,12 +25,16 @@ class Demo {
   constructor() {
     this.start = Date.now() - 61000;
     this.t = 0;
-    this.ready = 0;
     this.since = 0;
     this.scene = "normal";
     this.events = [];
     this.values = {
-      ...Object.fromEntries(Object.entries(mk2Catalog.controls).map(([key, c]) => [key, c.initial])),
+      gear: false,
+      lights: false,
+      night: false,
+      coupled: true,
+      cruise: false,
+      gsafe: true,
       doors: false,
       lock: true,
       limit: true,
@@ -98,15 +42,11 @@ class Demo {
       weapons: true,
       shield_generators: true,
       powerplants: true,
-      decoy: mk2Catalog.stores.decoy.capacity,
-      noise: mk2Catalog.stores.noise.capacity,
+      decoy: 48,
+      noise: 5,
     };
-    this.actions = Object.keys(buttons)
-      .slice(0, 16)
-      .map((action_name) => ({ action_name, holdable: action_name === "v_invoke_ping" }));
   }
   select(scene) {
-    if (!Object.hasOwn(scenarios, scene)) return;
     this.stage = scene === "tour" ? 0 : -1;
     this.enter(this.touring ? tour[0][0] : scene);
   }
@@ -121,44 +61,6 @@ class Demo {
       this.events.push({ type: 3 });
     if (scene === "lost") this.events = [];
     this.scene = scene;
-  }
-  get manualPilot() {
-    return (
-      !this.touring &&
-      !this.scriptedLanding &&
-      !["lost", "menu", "down", "dead", "away", "turret", "revive"].includes(this.scene)
-    );
-  }
-  mk2State(id) {
-    const binding = mk2Bindings.get(id);
-    if (!this.manualPilot || !binding) return null;
-    const { key, target, toggle } = binding;
-    const active = this.values[key];
-    return {
-      toggle,
-      active,
-      enabled: target !== active,
-      status: mk2Catalog.controls[key].states[Number(active)],
-    };
-  }
-  pressMk2(id, now) {
-    const state = this.mk2State(id);
-    // Resolve set-on/off only if a change is needed, then reuse the quick key's cooldown.
-    return !!state?.enabled && this.trigger(state.toggle, 0, now) === 1;
-  }
-  trigger(name, hold, now) {
-    if (!this.manualPilot) return 7;
-    const item = this.actions.find((a) => a.action_name === name);
-    if (!item) return 2;
-    if (hold && (!item.holdable || hold > 10000 || hold < 0)) return 6;
-    if (!Number.isFinite(now) || now < this.ready) return 4;
-    const k = buttons[name][1];
-    if (["noise", "decoy"].includes(k)) {
-      if (!this.values[k] || (k === "noise" && this.scene === "partial")) return 7;
-      this.values[k]--;
-    } else if (k !== "ping") this.values[k] = !this.values[k];
-    this.ready = now + Math.max(hold, 1000);
-    return 1;
   }
   next() {
     if (this.touring && this.remaining === 0) {
@@ -378,4 +280,4 @@ class Demo {
     return frame;
   }
 }
-if (typeof module !== "undefined") module.exports = { Demo, scenarios, buttons };
+if (typeof module !== "undefined") module.exports = { FrameFixture };

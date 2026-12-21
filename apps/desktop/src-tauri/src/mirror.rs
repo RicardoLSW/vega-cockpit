@@ -126,11 +126,6 @@ pub(super) fn assets(lan: bool) -> Router {
             include_str!("../../web/session.js"),
         ),
         (
-            "/demo.js",
-            "text/javascript",
-            include_str!("../../web/demo.js"),
-        ),
-        (
             "/mfd.js",
             "text/javascript",
             include_str!("../../web/mfd.js"),

@@ -24,11 +24,33 @@ def counts(mock):
     return tuple(map(int, mock.stdout.readline().split()))
 
 
-def exercise(page, mirror, mock, port, sample):
+def check_idle(page):
+    expect(page.locator('#source')).to_have_text('未连接游戏')
+    expect(page.locator('#identity')).not_to_contain_text('VEGA MOCK')
+    page.click('nav [data-view=flight]')
+    expect(page.locator('#velocity')).to_have_text('—')
+    page.click('nav [data-view=deck]')
+    expect(page.locator('[data-action], #mk2Toggle')).to_have_count(0)
+    page.click('nav [data-view=log]')
+    expect(page.locator('#point')).to_have_text('暂无采样')
+    expect(page.locator('#events')).to_contain_text('暂无事件')
+    page.click('#settings')
+    for button in ['#manageDevices', '#share', '#record']:
+        expect(page.locator(button)).to_be_disabled()
+    page.click('#close')
+
+
+def exercise(page, browser, mock, port, sample):
+    mirror = browser.new_page(viewport={'width': 390, 'height': 844})
     page.set_default_timeout(4500)
     dialog = page.locator('#connectionDialog')
     expect(dialog).to_be_visible(timeout=7000)
     assert page.input_value('#port') == '2942'
+    expect(page.locator('#scene, #offline, #mk2Toggle, script[src="demo.js"]')).to_have_count(0)
+    expect(page.locator('#disconnect')).to_be_hidden()
+    page.click('#dismissLink')
+    check_idle(page)
+    page.click('#linkButton')
     assert counts(mock) == (0, 0, 0)
     page.fill('#port', '80')
     page.click('#connect')
@@ -77,15 +99,11 @@ def exercise(page, mirror, mock, port, sample):
     page.click('#linkButton')
     expect(page.locator('#linkStats')).to_contain_text('只读')
     assert counts(mock) == (2, 0, 0)
-    page.click('#offline')
-    expect(page.locator('#source')).to_contain_text('本地演练')
+    page.click('#disconnect')
+    expect(dialog).to_be_hidden()
+    check_idle(page)
     expect(mirror.locator('#source')).to_contain_text('断流')
     expect(mirror.locator('#identity')).not_to_contain_text('VEGA MOCK')
-    page.click('nav [data-view=deck]')
-    page.click('#mk2Toggle')
-    page.click('[data-mk2-menu="快捷"]')
-    page.click('[data-mk2-action=v_lights]')
-    expect(page.locator('[data-mk2-action=v_lights]')).to_contain_text('开启')
     assert counts(mock)[2] == 0
     page.click('#linkButton')
     page.fill('#port', str(port))
@@ -112,7 +130,7 @@ def exercise(page, mirror, mock, port, sample):
     assert not page.evaluate('(s) => [document.body.innerText,JSON.stringify(localStorage),JSON.stringify(sessionStorage)].some(v=>v.includes(s))', sample)
 
 
-def run():
+def run(test=exercise):
     with tempfile.TemporaryDirectory(prefix='vega-mock-', ignore_cleanup_errors=True) as data, sync_playwright() as pw:
         env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=data,
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1')
@@ -125,15 +143,23 @@ def run():
             app = subprocess.Popen([TARGET / 'release/vega-deck.exe'], env=env)
             try:
                 deadline = time.monotonic()+12
-                while not port_file.exists() and time.monotonic() < deadline and app.poll() is None:
+                while time.monotonic() < deadline and app.poll() is None:
+                    try:
+                        lines = port_file.read_text(encoding='ascii').splitlines()
+                        if len(lines) >= 2 and lines[1].startswith('/devtools/browser/'):
+                            debug_port = int(lines[0])
+                            break
+                    except (OSError, ValueError):
+                        pass
                     time.sleep(.08)
-                debug_port = int(port_file.read_text().splitlines()[0])
+                else:
+                    raise RuntimeError('Isolated WebView2 did not start')
                 browser = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{debug_port}')
                 context = browser.contexts[0]
                 page = context.pages[0] if context.pages else context.wait_for_event('page',timeout=5000)
                 secondary = pw.chromium.launch(headless=True)
                 try:
-                    exercise(page, secondary.new_page(viewport={'width': 390, 'height': 844}), mock, port, sample)
+                    test(page, secondary, mock, port, sample)
                 finally:
                     secondary.close()
                 print('PASS: Windows release -> WebView2 -> Tauri -> official Mock and back')

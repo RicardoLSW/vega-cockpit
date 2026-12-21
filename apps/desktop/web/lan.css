@@ -174,8 +174,7 @@ html[data-lan]:has(#join[open]) body > :not(#join) {
   visibility: hidden;
 }
 html[data-lan] #native,
-html[data-lan] #linkButton,
-html[data-lan] #scene {
+html[data-lan] #linkButton {
   display: none !important;
 }
 @media (max-width: 680px) {
