@@ -8,7 +8,7 @@ const Vega = (() => {
   const binary = (x, yes, no) => (x === yes ? true : x === no ? false : null);
   const place = (p) => p?.display_name || p?.id || null;
   const faceNames = { 1: ["全向"], 2: ["前", "后"], 4: ["前", "后", "左", "右"] };
-  const shieldConfirmMs = 1000;
+  const quantumDropoutMs = 1000;
   const weak = (face) => face?.value != null && face.value < 20;
   const events = ["未知事件", "角色出现", "角色死亡", "进入座位", "离开座位", "角色重生", "角色倒地"];
   const clock = (t) =>
@@ -68,7 +68,10 @@ const Vega = (() => {
       boost: pct(i?.boost?.reserves),
       hull: pct(v?.health),
       shield: pct(v?.shields?.level),
-      faces: (faceNames[faces.length] || []).map((name, j) => ({ name, value: pct(faces[j]) })),
+      faces: (faceNames[faces.length] || []).map((name, j) => ({ name, value: pct(faces[j]), low: false })),
+      // NAV and the seat's quantum navigation mode may precede a target or outlast arrival.
+      shieldPaused:
+        v?.master_mode?.mode === 1 || (seated && a.operator_mode === 8) || [3, 4].includes(q?.state),
       power: v?.power || {},
       indicators: ann || {},
       missile: warning(ann?.misl),
@@ -187,7 +190,6 @@ const Vega = (() => {
       this.sequence = null;
       this.incidentUntil = -Infinity;
       this.cooldown = new Map();
-      this.shieldDipMs = [];
       this.lastQuantum = -Infinity;
       this.trip = null;
       this.previousSample = null;
@@ -316,6 +318,11 @@ const Vega = (() => {
         this.trip = add(this.trip, delta(prev.quantum, s.quantum));
       } else if (s.phase !== 5) this.trip = null;
       if (s.quantum == null) this.trip = null;
+      // Bridge only missing drive state, never an explicit exit or a new seat/ship.
+      if (s.shieldPaused) this.lastQuantum = s.time;
+      else if ([1, 2, 5].includes(s.phase)) this.lastQuantum = -Infinity;
+      else s.shieldPaused = s.time - this.lastQuantum <= quantumDropoutMs;
+      if (s.shieldPaused || prev.shieldPaused) this.previousSample = null;
       if (
         this.previousSample &&
         s.shield != null &&
@@ -396,24 +403,11 @@ const Vega = (() => {
     }
     shieldAlerts(prev, same, active) {
       const s = this.state;
-      const comparable = same && prev.faces.length === s.faces.length;
-      if (!comparable) this.shieldDipMs.length = 0;
-      if (s.phase === 3 || s.phase === 4) this.lastQuantum = s.time;
-      // Two ticks at 20 Hz are just 50 ms apart. Qualify a collective drop in quantum
-      // on frame time, not window focus or IPC delivery time. Never change raw readings.
-      const collective = s.time - this.lastQuantum <= shieldConfirmMs && s.faces.every(weak);
-      const impact = s.hit || (same && prev.hit);
+      // Both readings must be outside quantum, including the first pair after exit.
+      if (!same || s.shieldPaused || prev.shieldPaused || prev.faces.length !== s.faces.length) return;
       for (const [j, face] of s.faces.entries()) {
-        const prior = comparable ? prev.faces[j] : null;
-        // Keep qualifying each affected face independently if others recover first.
-        let elapsed = this.shieldDipMs[j];
-        if (impact || prior?.low || !weak(face)) elapsed = null;
-        else if (elapsed != null) elapsed += Math.min(s.time - prev.time, shieldConfirmMs / 2);
-        else if (collective) elapsed = 0;
-        this.shieldDipMs[j] = elapsed;
-        face.low = prior?.low
-          ? face.value != null && face.value < 25
-          : weak(prior) && weak(face) && (elapsed == null || elapsed >= shieldConfirmMs);
+        const prior = prev.faces[j];
+        face.low = prior.low ? face.value != null && face.value < 25 : weak(prior) && weak(face);
         if (face.low) active.push(`${face.name}盾过低`);
       }
     }

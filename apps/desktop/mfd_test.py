@@ -118,9 +118,11 @@ def shield_switch(page):
     page.click('#follow')
     expect(page.locator('main.quantum')).to_be_visible()
     page.evaluate("document.querySelector('#voice').click()")
-    feed(*([0.1] * 240))
-    expect(page.locator('#alert')).to_be_hidden()
-    expect(page.locator('main.quantum')).to_be_visible()
+    # Deliver each frame separately so even a one-frame switch to combat is visible to the test.
+    for _ in range(240):
+        feed(0.1)
+        expect(page.locator('#alert')).to_be_hidden()
+        expect(page.locator('main.quantum')).to_be_visible()
     assert page.evaluate('window.spoken') == ['中文告警已开启']
     page.evaluate('window.phase=2; window.hit=true')
     feed(0.1)

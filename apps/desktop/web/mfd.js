@@ -361,20 +361,29 @@
     utterance.lang = voice.lang;
     api.speak(utterance);
   }
+  let spokenAlarm = null;
   window.speechSynthesis?.getVoices();
   $("voice").onchange = () => {
+    spokenAlarm = null;
     if ($("voice").checked) speak("中文告警已开启");
     else window.speechSynthesis?.cancel();
   };
   $("vibrate").disabled = !navigator.vibrate;
   function outputs() {
     const latest = session.log[0]?.id ?? 0;
+    // A cleared warning can still be speaking while another alarm remains on screen.
+    if (spokenAlarm && !session.alarms.includes(spokenAlarm)) {
+      window.speechSynthesis?.cancel();
+      spokenAlarm = null;
+    }
     if ($("voice").checked && document.visibilityState === "visible") {
       const alarm = session.alarms.find((text) =>
         session.log.some((e) => e.id > voiceId && e.kind === "告警" && e.text === text),
       );
-      if (alarm) speak(alarm);
-      else if (!session.alarms.length) window.speechSynthesis?.cancel();
+      if (alarm) {
+        spokenAlarm = alarm;
+        speak(alarm);
+      }
     }
     voiceId = latest;
     const f = session.state.feedback,
