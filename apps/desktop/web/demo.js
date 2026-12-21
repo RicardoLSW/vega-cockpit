@@ -42,6 +42,24 @@ const buttons = {
   v_lock_all_doors: ["锁门", "lock"],
   v_unlock_all_doors: ["解锁", "lock"],
 };
+const mk2Catalog =
+  typeof document === "undefined"
+    ? require("../../../packages/action-catalog/catalog.json")
+    : JSON.parse(document.getElementById("catalog").textContent);
+// Only explicit switch bindings can resolve to a local quick key. Never extend the live action list.
+const mk2Bindings = new Map();
+for (const [key, control] of Object.entries(mk2Catalog.controls)) {
+  if (!control.toggle || buttons[control.toggle]?.[1] !== key) continue;
+  for (const [id, target] of [
+    [control.toggle, null],
+    [control.setOn, true],
+    [control.setOff, false],
+  ]) {
+    const action = mk2Catalog.actions[id];
+    if (id && action?.feedback === key && !action.holdable && !action.holdToConfirm)
+      mk2Bindings.set(id, { key, target, toggle: control.toggle });
+  }
+}
 // Each stage supplies synthetic observations only. No input or RPC is scheduled.
 const tour = [
   ["normal", 6],
@@ -72,21 +90,16 @@ class Demo {
     this.scene = "normal";
     this.events = [];
     this.values = {
-      gear: false,
-      lights: false,
-      night: false,
+      ...Object.fromEntries(Object.entries(mk2Catalog.controls).map(([key, c]) => [key, c.initial])),
       doors: false,
       lock: true,
-      coupled: true,
-      cruise: false,
       limit: true,
-      gsafe: true,
       engines: true,
       weapons: true,
       shield_generators: true,
       powerplants: true,
-      decoy: 48,
-      noise: 5,
+      decoy: mk2Catalog.stores.decoy.capacity,
+      noise: mk2Catalog.stores.noise.capacity,
     };
     this.actions = Object.keys(buttons)
       .slice(0, 16)
@@ -109,11 +122,34 @@ class Demo {
     if (scene === "lost") this.events = [];
     this.scene = scene;
   }
+  get manualPilot() {
+    return (
+      !this.touring &&
+      !this.scriptedLanding &&
+      !["lost", "menu", "down", "dead", "away", "turret", "revive"].includes(this.scene)
+    );
+  }
+  mk2State(id) {
+    const binding = mk2Bindings.get(id);
+    if (!this.manualPilot || !binding) return null;
+    const { key, target, toggle } = binding;
+    const active = this.values[key];
+    return {
+      toggle,
+      active,
+      enabled: target !== active,
+      status: mk2Catalog.controls[key].states[Number(active)],
+    };
+  }
+  pressMk2(id, now) {
+    const state = this.mk2State(id);
+    // Resolve set-on/off only if a change is needed, then reuse the quick key's cooldown.
+    return !!state?.enabled && this.trigger(state.toggle, 0, now) === 1;
+  }
   trigger(name, hold, now) {
-    if (this.touring || this.scriptedLanding) return 7;
+    if (!this.manualPilot) return 7;
     const item = this.actions.find((a) => a.action_name === name);
     if (!item) return 2;
-    if (["lost", "menu", "down", "dead", "away", "turret", "revive"].includes(this.scene)) return 7;
     if (hold && (!item.holdable || hold > 10000 || hold < 0)) return 6;
     if (!Number.isFinite(now) || now < this.ready) return 4;
     const k = buttons[name][1];

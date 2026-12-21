@@ -30,6 +30,15 @@
 - 点击导航固定本屏，点「已固定 · 跟随」恢复。告警不受固定影响。在窗口聚焦且不编辑输入框时，可把 Stream Deck 或实体按键映射为 `1`–`9` 切屏、`0` 跟随；不转发游戏按键。设置可左右对调或紧凑显示。操控台「调整顺序」下点两键互换，按舰船类名保存。仅布局偏好进入本机浏览器存储，可清除站点数据重置。
 - 进黑匣子拖动时间轴或点「冻结回放」。倒地、死亡或同船舰体降到 0 时保留最近一段事故（有数据时约前 60 秒、后 10 秒）；不会把断流补成零。统计显示最近 20 段有效驾驶时长，历史不足时不会生成额外帧。统计、日志和回放只读，不触发游戏动作。
 
+## Stream Deck MK2 键位演练
+
+在「离线演练 → 07 操控台 → MK2 模拟键盘」中，选「快捷 → 飞行 → 起落架」，再切回「快捷操控」或查看黑匣子。两套按键共用模拟状态、冷却和日志。「返回」沿实际进入路径逐级返回，点「首页」直接回到第一层。
+
+- [共享目录](packages/action-catalog/catalog.json) 是座舱和 [MK2 配置生成器](integrations/stream-deck/README.md) 的共同来源：175 项动作、29 个菜单模板和 6 个设备键，每页 3 行 5 列。桌面演练不需要安装插件或连接硬件。
+- MK2 只模拟明确绑定的 13 个键，控制起落架、外灯、耦合、过载保护和微光增强。设备键、长按、受保护动作和其他未绑定键仅供查看。离座、断流、连续演练和着陆练习时禁止操作。游戏连接和只读副屏不提供此键盘。
+- `feedback` 的 29 组候选字段以 [sc-5.0.4 types.proto](apps/desktop/src-tauri/sdk-5.0.4/sc/game/telemetry/v1/types.proto) 为准，路径从 `TelemetryStreamResponse` 开始。61 项动作关联候选字段，不代表获得执行权限。`Availability.enabled` 不等于 `active`，起落架还有过渡态，缺失不等于关闭。
+- 修改目录后执行 `python -I packages/action-catalog/vega_catalog.py --sync-web`，同时提交 JSON 和 `index.html` 的内嵌副本。无需服务器即可从完整 `web` 目录离线打开。
+
 ## R3 · 动态进近与连续演练
 
 - 在「跟随场景」下选「连续演练」，约 102 秒内依次体验飞行、导弹告警、后盾受损与恢复、量子校准和航行、进近接地、离座。选择其他场景可随时中断。连续演练和两种着陆练习只播放合成观测，不操作游戏，不改变操控台开关或库存。已固定的屏幕保持独立选页。
@@ -74,6 +83,8 @@
 在仓库根目录执行。Windows 需 Rust MSVC、Tauri 2 构建环境、CMake 以及 `protoc`（PATH 或 `PROTOC` 指定可执行文件），首次 Cargo 构建需取得锁定依赖。浏览器测试需 Python Playwright 和 Chromium；`lan_test.py` 另需 NumPy 和 zxing-cpp。测试仅使用合成数据和回环端口，不需游戏或账号。隔离浏览器仅在回环自检中接受临时证书，Rust 测试另行校验签发链、IP 和错误主机拒绝。
 
 ```sh
+python -I packages/action-catalog/vega_catalog.py
+python -I -m unittest discover -s packages/action-catalog
 node --test --experimental-test-coverage apps/desktop/*.test.cjs
 python -I apps/desktop/mfd_test.py
 cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml

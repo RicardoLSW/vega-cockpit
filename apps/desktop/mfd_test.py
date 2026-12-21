@@ -64,6 +64,53 @@ def moving_hud(page, duration=2400):
     })''',duration)
 
 
+def exercise_mk2(page):
+    page.click('#mk2Toggle')
+    keys = page.locator('#keys.mk2')
+    expect(keys.locator('button')).to_have_count(15)
+    expect(keys.locator('[data-action]')).to_have_count(0)
+    page.click('[data-mk2-menu="快捷"]')
+    page.click('[data-mk2-menu="飞行"]')
+    expect(page.locator('#deckHint')).to_contain_text('首页 / 快捷 / 飞行')
+    gear = page.locator('[data-mk2-action=v_toggle_landing_system]')
+    expect(gear).to_contain_text('收起')
+    gear.evaluate('el => el.click()')
+    expect(gear).to_contain_text('收起')
+    gear.click()
+    expect(gear).to_contain_text('放下')
+    page.click('[data-mk2-back]')
+    expect(page.locator('#deckHint')).to_contain_text('首页 / 快捷')
+    ping = page.locator('[data-mk2-action=v_invoke_ping]')
+    expect(ping).to_contain_text('长按')
+    expect(ping).to_be_disabled()
+    for scene in ['away', 'lost', 'tour', 'landing', 'down']:
+        page.select_option('#scene', scene)
+        expect(gear).to_be_disabled()
+        expect(gear).not_to_contain_text('放下')
+    page.select_option('#scene', 'normal')
+    expect(gear).to_be_enabled()
+    page.click('#mk2Home')
+    page.click('[data-mk2-menu="设置"]')
+    expect(keys.get_by_text('音量加').locator('..')).to_be_disabled()
+    page.click('[data-mk2-menu="油门"]')
+    expect(keys.locator('[data-mk2-action=v_deploy_landing_system]')).to_be_disabled()
+    expect(keys.locator('[data-mk2-action=v_retract_landing_system]')).to_be_enabled()
+    page.click('#mk2Home')
+    for menu in ['飞行', '更多飞行', '船体', '弹射']:
+        page.click(f'[data-mk2-menu="{menu}"]')
+    expect(keys.locator('button')).to_have_count(2)
+    expect(keys.locator('[data-mk2-action=v_eject]')).to_be_disabled()
+    assert keys.locator(':nth-child(8)').first.get_attribute('data-mk2-action') == 'v_eject'
+    page.click('#mk2Toggle')
+    quick = page.locator('[data-action=v_toggle_landing_system]')
+    expect(quick).to_contain_text('开启')
+    quick.click()
+    expect(quick).to_contain_text('关闭')
+    page.click('nav [data-view=log]')
+    assert page.locator('#events').inner_text().count('MK2') == 1
+    page.click('nav [data-view=deck]')
+
+
 def exercise(page):
     errors = []
     page.on('pageerror', lambda exc: errors.append(str(exc)))
@@ -118,6 +165,15 @@ def exercise(page):
             expect(button).to_have_attribute('aria-current', 'page')
             expect(page.locator(f'main.{view} {PANELS[view]}')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, view)
+            if view == 'deck':
+                page.click('#mk2Toggle')
+                assert page.locator('#keys.mk2').evaluate('''grid => {
+                    const cells = [...grid.children].map(k => k.getBoundingClientRect());
+                    return cells.length === 15 && new Set(cells.map(k => k.x)).size === 5 &&
+                        new Set(cells.map(k => k.y)).size === 3 && grid.scrollWidth <= grid.clientWidth &&
+                        document.documentElement.scrollWidth <= innerWidth;
+                }'''), width
+                page.click('#mk2Toggle')
             if width >= 1280 and view == 'flight':
                 assert page.evaluate('document.querySelector("nav").getBoundingClientRect().bottom <= innerHeight')
     page.keyboard.press('m')
@@ -134,6 +190,7 @@ def exercise(page):
         page.select_option('#scene', scene)
         expect(page.locator('#faces .face')).to_have_count(count)
     page.click('nav [data-view=deck]')
+    exercise_mk2(page)
     page.click('#edit')
     page.click('[data-action=v_lights]')
     page.click('[data-action=v_toggle_landing_system]')

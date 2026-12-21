@@ -136,6 +136,7 @@
     current = "",
     timer,
     editing = false,
+    mk2Path = null,
     first = null,
     pending = false,
     recording = 0,
@@ -445,7 +446,9 @@
       stack(panel("生命体征", "vitals"), panel("移动状态", "actor")) +
       stack(panel("心率 · BPM", "trend"), mission) +
       panel("周围环境", "environment"),
-    deck: `<section class="panel wide"><div class="line"><h2>虚拟操控台</h2><button id="edit">调整顺序</button></div><p id="deckHint"></p><div id="keys"></div></section>`,
+    deck: `<section class="panel wide"><div class="line"><h2 id="deckTitle">虚拟操控台</h2>
+      <div class="line"><button id="mk2Home" hidden>首页</button><button id="mk2Toggle" hidden>MK2 模拟键盘</button><button id="edit">调整顺序</button></div></div>
+      <p id="deckHint"></p><div id="keys"></div></section>`,
     perf:
       panel("客户端 · 帧耗时", "runtime") +
       panel("服务器与分片", "server") +
@@ -504,12 +507,30 @@
       };
     }
     if (name === "log") setupReplay();
-    if (name === "deck")
+    if (name === "deck") {
+      mk2Path = null;
       $("edit").onclick = () => {
         editing = !editing;
         first = null;
         render();
       };
+      if (source === "demo") {
+        $("mk2Toggle").hidden = false;
+        $("mk2Toggle").onclick = () => {
+          mk2Path = mk2Path ? null : ["首页"];
+          $("keys").classList.toggle("mk2", !!mk2Path);
+          $("edit").hidden = !!mk2Path;
+          text("deckTitle", mk2Path ? "MK2 模拟键盘" : "虚拟操控台");
+          text("mk2Toggle", mk2Path ? "快捷操控" : "MK2 模拟键盘");
+          deck(session.state);
+        };
+        $("mk2Home").onclick = () => {
+          mk2Path = ["首页"];
+          deck(session.state);
+        };
+        $("keys").onclick = handleMk2;
+      }
+    }
   }
   function landingDisplay(s) {
     const condition =
@@ -955,7 +976,60 @@
       pref(ordering(), []),
     );
   }
+  function mk2Key(slot, index) {
+    if (!slot) return '<span aria-hidden="true"></span>';
+    const number = String(index + 1).padStart(2, "0");
+    const key = (attrs, label, detail) =>
+      `<button ${attrs}><span aria-hidden="true">${number}</span><b>${esc(label)}</b><small>${esc(detail)}</small></button>`;
+    if (slot.parent) return key("data-mk2-back", "返回", mk2Path.at(-2));
+    if (slot.menu) return key(`data-mk2-menu="${esc(slot.menu)}"`, slot.menu, "进入 ›");
+    if (slot.hardware) return key("disabled", slot.hardware, "设备键");
+    const id = slot.action;
+    const action = mk2Catalog.actions[id];
+    const state = demo.mk2State(id);
+    const attrs = `data-mk2-action="${esc(id)}"`;
+    if (!state) {
+      const reason = action.holdToConfirm ? "需确认" : action.holdable ? "长按" : "只读";
+      return key(`${attrs} disabled`, action.label, reason);
+    }
+    const enabled = state.enabled && can(state.toggle);
+    return key(
+      `${attrs} data-active="${state.active}" ${enabled ? "" : "disabled"}`,
+      action.label,
+      state.status,
+    );
+  }
+  function handleMk2(event) {
+    if (!mk2Path || source !== "demo" || swapping || !event.isTrusted) return;
+    const button = event.target.closest("button");
+    if (!button || button.disabled) return;
+    const { mk2Menu, mk2Back, mk2Action } = button.dataset;
+    if (mk2Menu) mk2Path.push(mk2Menu);
+    else if (mk2Back !== undefined) mk2Path.pop();
+    else {
+      // MK2 keys never carry data-action and cannot enter the native command path.
+      const state = demo.mk2State(mk2Action);
+      if (!state || !can(state.toggle) || !demo.pressMk2(mk2Action, performance.now())) return;
+      nextReady = demo.ready;
+      advanceDemo();
+      const result = `${buttons[state.toggle][0]} · ${demo.mk2State(mk2Action).status}`;
+      session.record("操控", `MK2 模拟 · ${result}`);
+      notice(result);
+      render();
+      return;
+    }
+    deck(session.state);
+    $("keys").querySelector("button")?.focus({ preventScroll: true });
+  }
   function deck(s) {
+    $("mk2Toggle").disabled = editing;
+    $("mk2Home").hidden = !mk2Path || mk2Path.length === 1;
+    if (source === "demo" && mk2Path) {
+      const hint = demo.manualPilot ? "仅改变模拟数据 · 灰键只读" : "当前场景只读 · 选择正常飞行可操作";
+      text("deckHint", `${mk2Path.join(" / ")}　·　${hint}`);
+      put("keys", mk2Catalog.menus[mk2Path.at(-1)].rows.flat().map(mk2Key).join(""));
+      return;
+    }
     const names = order();
     $("edit").disabled = !names.length || !s.key;
     $("edit").textContent = editing ? "结束调整" : "调整顺序";

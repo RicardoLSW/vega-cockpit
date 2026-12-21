@@ -63,6 +63,9 @@ def exercise(page, mirror, mock, port, sample):
     expect(mirror.locator('#source')).to_contain_text('只读 · 游戏已连接')
     expect(mirror.locator('#flight')).to_contain_text('321')
     expect(mirror.locator('#linkButton')).to_be_hidden()
+    mirror.click('nav [data-view=deck]')
+    expect(mirror.locator('#mk2Toggle')).to_be_hidden()
+    expect(mirror.locator('[data-action], [data-mk2-action]')).to_have_count(0)
     assert not mirror.evaluate('''async (sample) => {
       const response = await fetch('/screen', {headers:{Authorization:'Bearer '+location.hash.slice(1)}});
       return !response.ok || (await response.text()).includes(sample);
@@ -78,6 +81,12 @@ def exercise(page, mirror, mock, port, sample):
     expect(page.locator('#source')).to_contain_text('本地演练')
     expect(mirror.locator('#source')).to_contain_text('断流')
     expect(mirror.locator('#identity')).not_to_contain_text('VEGA MOCK')
+    page.click('nav [data-view=deck]')
+    page.click('#mk2Toggle')
+    page.click('[data-mk2-menu="快捷"]')
+    page.click('[data-mk2-action=v_lights]')
+    expect(page.locator('[data-mk2-action=v_lights]')).to_contain_text('开启')
+    assert counts(mock)[2] == 0
     page.click('#linkButton')
     page.fill('#port', str(port))
     page.check('#armed')
@@ -85,6 +94,8 @@ def exercise(page, mirror, mock, port, sample):
     page.click('#connect')
     expect(dialog).to_be_hidden()
     page.click('nav [data-view=deck]')
+    expect(page.locator('#mk2Toggle')).to_be_hidden()
+    expect(page.locator('[data-mk2-action]')).to_have_count(0)
     expect(page.locator('[data-action]')).to_have_count(1)
     assert counts(mock)[2] == 0
     page.click('[data-action=v_lights]')
