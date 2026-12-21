@@ -4,11 +4,12 @@
 
 ## 下载与安装
 
-[GitHub Releases](https://github.com/RicardoLSW/vega-cockpit/releases) 中的自用构建为草稿，需要登录有仓库写入权限的账号。请先阅读下方用途、限制和数据说明。草稿不会出现在公开的 Latest 页面。
+- **最新主线构建**：登录 GitHub，打开 [Windows and Stream Deck](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml)，选中相应的 `main` 成功运行，在页面下方 **Artifacts** 分别下载 Windows 客户端、MK2 配置或校验清单。构建产物保留 14 天。
+- **已发布的正式版**：从 [GitHub Releases / Latest](https://github.com/RicardoLSW/vega-cockpit/releases/latest) 下载。正式版与最新主线构建可能不是同一个版本。请先阅读下方用途、限制和数据说明。
 
 - **Windows x64**：`VEGA-<版本>-Windows-x64.zip` 含 `VEGA.exe`、使用说明和 SDK 许可。无需 Stream Deck 即可独立使用。程序未做代码签名。
 - **Stream Deck MK2（15 键，可选）**：先下载 [CIG 官方 StarDeck v1.0.1 插件 ZIP](https://github.com/cig-oss/sc-stardeck-plugin/releases/download/v1.0.1/StarDeck-v1.0.1.zip)，解压后打开 `StarDeck.streamDeckPlugin`。再解压 `VEGA-<版本>-StreamDeck-MK2.zip`，双击 `.streamDeckProfile` 导入中文配置。包内另附按键图，不重新分发官方插件或图标。
-- **校验**：在 PowerShell 使用 `Get-FileHash -Algorithm SHA256 文件名.zip` 对照同一草稿中的 `SHA256SUMS`。不要使用 GitHub 自动生成的源码 ZIP 代替成品。
+- **校验**：在 PowerShell 使用 `Get-FileHash -Algorithm SHA256 文件名.zip` 对照同一次构建或同一正式版的 `SHA256SUMS`。不要使用 GitHub 自动生成的源码 ZIP 代替成品。
 
 ## Windows 首次接入《星际公民》
 
@@ -111,7 +112,7 @@
 
 ## 自动构建与 Release 草稿
 
-- [Windows and Stream Deck](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 在推送到 `main` 或向 `main` 提交 PR 时运行。GitHub 的 Windows runner 校验 Node、动作目录和 Rust 测试，构建桌面端并检查 MK2 包中每个键位、图标与确认动作。普通运行只有仓库读取权限，不上传公开二进制或自动发布版本。
+- [Windows and Stream Deck](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 在推送到 `main` 或向 `main` 提交 PR 时运行。GitHub 的 Windows runner 校验 Node、动作目录和 Rust 测试，构建桌面端并检查 MK2 包中每个键位、图标与确认动作。普通运行只有仓库读取权限，不自动创建标签或发布正式版。`main` 推送或在 `main` 手动执行普通构建时，校验成功后将两份 ZIP 及 `SHA256SUMS` 作为三个独立的 Actions 产物保留 14 天。PR 只验证，不上传成品。
 - 创建下载草稿：在 Actions 选择上述流程 → Run workflow → 选择 `main` → 勾选 `create_draft`。成功后在 Releases 下载两个 ZIP 和 `SHA256SUMS`。仅该手动路径可写入草稿。若 `main` 已前进或相同标签/草稿已存在，流程停止而非覆盖。新版本请同步更新 Cargo.toml、Cargo.lock 和 tauri.conf.json 中的应用版本。
 - 构建只下载固定版本的 `protoc`、StarDeck 和 Noto Sans CJK SC，校验 SHA-256 后才使用。仅提取生成器所需的动作定义和 MK2 模板，不安装插件，不访问个人配置或游戏。官方插件需单独从 CIG 下载。每次重新生成的配置使用不同 UUID，校验和以当次为准。
 
