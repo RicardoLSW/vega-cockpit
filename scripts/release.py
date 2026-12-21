@@ -154,7 +154,9 @@ def build(inputs, out):
 
 1. **Windows x64**：解压 `{desktop}`，阅读 `README.md` 后运行 `VEGA.exe`（未签名，需要 WebView2）。只读连接即可使用仪表，启动不自动连接、共享或记录。遥测留在本机和主动配对的只读副屏。
 2. **Stream Deck MK2（15 键，可选）**：先下载 [CIG 官方 StarDeck v1.0.1 插件 ZIP]({STAR_URL})，解压并打开 `StarDeck.streamDeckPlugin`。再解压 `{mk2}`，双击其中的 `.streamDeckProfile` 导入 VEGA 中文键位。配置包不含官方插件程序或图标，静态按键图不是实时状态。
-3. `SHA256SUMS` 可校验两份 ZIP。版本依据、数据用途、删除方式和支持渠道见随包说明；不要发送游戏口令或原始遥测。
+3. `SHA256SUMS` 可校验两份 ZIP。仪表数据取决于游戏版本、场景和座位。可选黑匣子在本机最多保留 10 条会话记录，可在设置中清除。详见随包说明。
+
+[支持与隐私问题](https://github.com/RicardoLSW/vega-cockpit/issues/new)：请只描述问题，不要公开口令、个人信息、真实遥测、配对信息或记录库。
 """
         out.mkdir(parents=True)
         with zipfile.ZipFile(out / desktop, "x", zipfile.ZIP_DEFLATED) as z:

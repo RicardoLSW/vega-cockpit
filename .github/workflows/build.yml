@@ -2,13 +2,29 @@ name: Build VEGA packages
 
 on:
   workflow_call:
-    inputs:
-      draft:
-        type: boolean
-        default: false
+    outputs:
+      mode:
+        value: ${{ jobs.windows.outputs.mode }}
+      version:
+        value: ${{ jobs.windows.outputs.version }}
+      artifact_ids:
+        value: ${{ jobs.windows.outputs.artifact_ids }}
+      sums_digest:
+        value: ${{ jobs.windows.outputs.sums_digest }}
+      notes:
+        value: ${{ jobs.windows.outputs.notes }}
+
+permissions:
+  contents: read
 
 jobs:
   windows:
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.package.outputs.version }}
+      artifact_ids: ${{ steps.client.outputs.artifact-id }},${{ steps.deck.outputs.artifact-id }},${{ steps.sums.outputs.artifact-id }}
+      sums_digest: ${{ steps.package.outputs.sums_digest }}
+      notes: ${{ steps.package.outputs.notes }}
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -37,6 +53,7 @@ jobs:
           node --test apps/desktop/*.test.cjs
           python -I -X utf8 packages/action-catalog/vega_catalog.py
           python -I -X utf8 -m unittest discover -s packages/action-catalog
+          python -I -X utf8 -m unittest discover -s scripts
       - name: Fetch pinned release inputs (no game or installed plugin required)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,10 +63,17 @@ jobs:
         run: |
           python -I -X utf8 scripts/release.py build --inputs "$RUNNER_TEMP/vega-inputs" --out dist
           (cd dist && sha256sum --check SHA256SUMS)
-          echo "version=$(<dist/VERSION)" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$(<dist/VERSION)"
+            echo "sums_digest=$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)"
+            echo 'notes<<END_OF_NOTES'
+            cat dist/RELEASE.md
+            echo 'END_OF_NOTES'
+          } >> "$GITHUB_OUTPUT"
       # Upload the original files separately: no outer ZIP and no unrelated runner files.
       - name: Retain Windows x64 client
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.draft
+        id: client
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/VEGA-${{ steps.package.outputs.version }}-Windows-x64.zip
@@ -57,7 +81,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Retain Stream Deck MK2 profile
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.draft
+        id: deck
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/VEGA-${{ steps.package.outputs.version }}-StreamDeck-MK2.zip
@@ -65,25 +90,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Retain checksums
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.draft
+        id: sums
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/SHA256SUMS
           archive: false
           if-no-files-found: error
           retention-days: 14
-      - name: Create a draft for the current main commit only
-        if: inputs.draft && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      - name: Decide whether this main push increased the version or a draft was requested
+        id: plan
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="v$(<dist/VERSION)"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
-          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
-          if grep -Fxq "$tag" <<< "$releases" || grep -Fxq "refs/tags/$tag" <<< "$tags"; then
-            echo "Release or tag $tag already exists. Bump the version instead of replacing it." >&2
-            exit 1
-          fi
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "VEGA $tag · Windows x64 + Stream Deck MK2" \
-            --notes-file dist/RELEASE.md dist/*.zip dist/SHA256SUMS
+          VERSION: ${{ steps.package.outputs.version }}
+        run: python -I -X utf8 scripts/publish.py plan >> "$GITHUB_OUTPUT"

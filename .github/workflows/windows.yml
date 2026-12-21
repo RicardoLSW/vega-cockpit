@@ -18,14 +18,32 @@ permissions:
 
 jobs:
   check:
-    if: ${{ !inputs.create_draft }}
     uses: ./.github/workflows/build.yml
 
-  draft:
-    if: github.event_name == 'workflow_dispatch' && inputs.create_draft && github.ref == 'refs/heads/main'
+  release:
+    needs: check
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.check.outputs.mode == 'publish') ||
+       (github.event_name == 'workflow_dispatch' && inputs.create_draft && needs.check.outputs.mode == 'draft'))
     permissions:
+      actions: read
       contents: write
-    concurrency: vega-release-draft
-    uses: ./.github/workflows/build.yml
-    with:
-      draft: true
+    concurrency: vega-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/publish.py
+          sparse-checkout-cone-mode: false
+      - name: Recheck main and release only the verified artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.check.outputs.mode }}
+          VERSION: ${{ needs.check.outputs.version }}
+          ARTIFACT_IDS: ${{ needs.check.outputs.artifact_ids }}
+          SUMS_DIGEST: ${{ needs.check.outputs.sums_digest }}
+          NOTES: ${{ needs.check.outputs.notes }}
+        run: python3 -I -X utf8 scripts/publish.py release
