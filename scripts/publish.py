@@ -90,6 +90,12 @@ def download(folder, version):
 def release(mode):
     version, sha = os.environ["VERSION"], os.environ["GITHUB_SHA"]
     parts(version)
+    notes = os.environ.get("NOTES", "")
+    # Actions can drop a job output. Never publish a blank or stale release body.
+    heading, _, body = notes.partition("\n\n")
+    changes, _, install = body.partition("\n\n## 下载与安装\n\n")
+    if heading != f"## 本次更新（v{version}）" or not re.match(r"- [^\n]*\w", changes) or not install.strip():
+        raise ValueError(f"Missing or mismatched release notes for v{version}")
     flag = {"publish": "--latest", "draft": "--draft"}[mode]
     with tempfile.TemporaryDirectory() as tmp:
         files = download(Path(tmp), version)
@@ -99,7 +105,7 @@ def release(mode):
         tag = f"v{version}"
         title = f"VEGA {tag} · Windows x64 + Stream Deck MK2"
         command = ["gh", "release", "create", tag, "--repo", os.environ["GITHUB_REPOSITORY"], flag]
-        command.extend(["--target", sha, "--title", title, "--notes", os.environ["NOTES"]])
+        command.extend(["--target", sha, "--title", title, "--notes", notes])
         subprocess.run([*command, *files], check=True)
 
 

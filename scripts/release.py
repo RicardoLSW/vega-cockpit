@@ -66,6 +66,24 @@ def version():
     return cargo
 
 
+def release_changes(ver):
+    path = ROOT / "releases" / f"v{ver}.md"
+    if not path.is_file():
+        raise ValueError(f"Missing release notes: {path}")
+    changes = path.read_text(encoding="utf-8-sig").strip()
+    # Requiring a bullet on every line also prevents an Actions output delimiter in the text.
+    placeholders = ("todo", "tbd", "待补充", "待填写")
+    for line in changes.split("\n"):
+        text = line.removeprefix("- ").strip()
+        if (
+            not line.startswith("- ")
+            or not any(c.isalnum() for c in text)
+            or text.casefold().startswith(placeholders)
+        ):
+            raise ValueError(f"Expected a list of actual changes in {path} (one '- ' bullet per line)")
+    return changes
+
+
 def build_mk2(archive, font, work):
     # Read only the generator's three inputs. No plugin binary or official icons are installed or shipped.
     metadata = work / "metadata"
@@ -143,6 +161,7 @@ def build(inputs, out):
     if out.exists():
         raise FileExistsError(f"Choose a new output folder: {out}")
     ver = version()
+    changes = release_changes(ver)
     archive, protoc, font = checked_inputs(inputs)
     with tempfile.TemporaryDirectory(prefix="vega-build-") as temp:
         work = Path(temp)
@@ -150,7 +169,13 @@ def build(inputs, out):
         exe = build_windows(protoc, work)
         desktop = f"VEGA-{ver}-Windows-x64.zip"
         mk2 = f"VEGA-{ver}-StreamDeck-MK2.zip"
-        notes = f"""VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato，也未获其背书或支持。
+        notes = f"""## 本次更新（v{ver}）
+
+{changes}
+
+## 下载与安装
+
+VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato，也未获其背书或支持。
 
 1. **Windows x64**：解压 `{desktop}`，阅读 `README.md` 后运行 `VEGA.exe`（未签名，需要 WebView2）。只读连接即可使用仪表，启动不自动连接、共享或记录。遥测留在本机和主动配对的只读副屏。
 2. **Stream Deck MK2（15 键，可选）**：先下载 [CIG 官方 StarDeck v1.0.1 插件 ZIP]({STAR_URL})，解压并打开 `StarDeck.streamDeckPlugin`。再解压 `{mk2}`，双击其中的 `.streamDeckProfile` 导入 VEGA 中文键位。配置包不含官方插件程序或图标，静态按键图不是实时状态。

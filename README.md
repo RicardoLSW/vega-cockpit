@@ -113,7 +113,9 @@
 ## 自动构建与正式发布
 
 - [Windows and Stream Deck](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 以只读权限执行 Node、Python、Rust 测试及打包检查。PR 只验证；`main` 推送或手动构建成功后，两个 ZIP 和 `SHA256SUMS` 在 Actions 中分别保留 14 天。
-- **发布新版本**：同步提高 `apps/desktop/src-tauri/` 下 `Cargo.toml`、`Cargo.lock` 和 `tauri.conf.json` 的应用版本（`X.Y.Z`）。仅当正常推送到 `main` 后的版本高于本次推送前的版本且构建通过，独立的发布任务才会复核校验和，在[正式版下载页](https://github.com/RicardoLSW/vega-cockpit/releases/latest) 公开同一批文件。标签指向通过检查的提交。普通提交、降版、强推、PR 和手动运行都不会自动发版。
+- **发布新版本**：同步提高 `apps/desktop/src-tauri/` 下 `Cargo.toml`、`Cargo.lock` 和 `tauri.conf.json` 的应用版本（`X.Y.Z`），并在同一次提交中新增 `releases/vX.Y.Z.md`（[示例](https://github.com/RicardoLSW/vega-cockpit/blob/main/releases/v2.1.7.md)）。用中文说明相对上一版改了什么、对玩家有什么影响、是否需要更新客户端或重新导入 MK2 配置。每行以 `- ` 开头写一条，不加标题或空行。
+- **更新说明必填**：构建按完整版本号读取文件，缺失、空白或只有占位符（如 `TODO`）会报错，不沿用上一版。正式版和草稿的正文开头、两个 ZIP 中的 `首次使用.txt` 均显示同一份「本次更新」，后接安装说明。
+- 仅当正常推送到 `main` 后的版本高于本次推送前的版本且构建通过，独立的发布任务才会复核校验和，在[正式版下载页](https://github.com/RicardoLSW/vega-cockpit/releases/latest) 公开同一批文件。标签指向通过检查的提交。普通提交、降版、强推、PR 和手动运行都不会自动发版。
 - 已发布同版或更高版本、主线已切换版本时，旧任务跳过。同名草稿、预发布版或未关联正式版的标签会阻止发布，需检查后手动处理，不会覆盖。需要草稿时，在 `main` 的 Run workflow 中勾选 `create_draft`；Release 只生成草稿，Actions 仍按主线规则保留构建产物。
 - 构建只下载固定版本的 `protoc`、StarDeck 和 Noto Sans CJK SC，校验 SHA-256 后才使用。仅提取生成器所需的动作定义和 MK2 模板，不安装插件，不访问个人配置或游戏。官方插件需单独从 CIG 下载。每次重新生成的配置使用不同 UUID，校验和以当次为准。
 
