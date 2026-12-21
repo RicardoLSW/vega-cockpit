@@ -1,0 +1,501 @@
+//! Reader and action gate. No dialing until a local user starts a session.
+use serde::{Serialize, Serializer};
+use std::{
+    collections::VecDeque,
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tokio::{
+    task::JoinHandle,
+    time::{sleep, timeout, timeout_at},
+};
+use tonic::{
+    transport::{Channel, Endpoint},
+    Code, Request,
+};
+
+fn decimal<T: ToString, S: Serializer>(n: &T, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&n.to_string())
+}
+pub mod v1 {
+    tonic::include_proto!("sc.game.telemetry.v1");
+}
+use v1::{
+    game_telemetry_service_client::GameTelemetryServiceClient, ListTriggerableActionsRequest,
+    TelemetryStreamRequest, TelemetryStreamResponse as Frame, TriggerGameActionRequest,
+    TriggerableAction,
+};
+
+type Client = GameTelemetryServiceClient<Channel>;
+const RPC: Duration = Duration::from_secs(2);
+const STALE: Duration = Duration::from_millis(1500);
+const LIMIT: usize = 80;
+static EPOCH: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn invalidation_clears_incident_and_action_context() {
+        let mut s = State {
+            down: true,
+            ..Default::default()
+        };
+        s.invalidate("disconnected");
+        assert!(!s.down);
+        s.actions.push(TriggerableAction::default());
+        s.push(Frame {
+            events: Some(v1::EventsFrame {
+                events: vec![v1::GameEvent { r#type: 4 }],
+            }),
+            ..Frame::default()
+        });
+        assert!(s.actions.is_empty());
+    }
+    #[test]
+    fn late_reader_cannot_restore_a_rejected_connection() {
+        let mut s = State::default();
+        s.push(Frame::default());
+        s.invalidate("unauthenticated");
+        let epoch = s.epoch;
+        s.push(Frame::default());
+        assert_eq!(s.status, "unauthenticated");
+        assert_eq!(s.epoch, epoch);
+        assert!(s.fresh.is_none() && s.frames.is_empty());
+    }
+    #[tokio::test]
+    async fn pending_reader_wakes_on_samples_and_invalidation_without_holding_the_feed() {
+        let state = Arc::new(Mutex::new(State::default()));
+        let feed = Arc::new(Feed {
+            state: state.clone(),
+            armed: false,
+            task: tokio::spawn(std::future::pending()),
+        });
+        let read = || Feed::next_batch(Arc::downgrade(&feed));
+        for _ in 0..3 {
+            state.lock().unwrap().push(Frame::default());
+        }
+        let batch = timeout(Duration::from_millis(100), read())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.frames.len(), 3);
+        let pending = tokio::spawn(read());
+        tokio::task::yield_now().await;
+        assert!(!pending.is_finished());
+        state.lock().unwrap().invalidate("stale");
+        let b = timeout(Duration::from_millis(100), pending)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(b.status, "stale");
+        assert!(b.frames.is_empty());
+        let pending = tokio::spawn(read());
+        tokio::task::yield_now().await;
+        let weak = Arc::downgrade(&feed);
+        drop(feed);
+        assert!(weak.upgrade().is_none());
+        state.lock().unwrap().invalidate("disconnected");
+        assert!(pending.await.unwrap().is_none());
+    }
+    #[test]
+    fn ordinary_samples_do_not_evict_discrete_events() {
+        let mut s = State::default();
+        for _ in 0..LIMIT {
+            s.push(Frame {
+                events: Some(v1::EventsFrame {
+                    events: vec![v1::GameEvent { r#type: 4 }],
+                }),
+                ..Frame::default()
+            });
+        }
+        s.push(Frame::default());
+        assert_eq!(
+            s.frames.iter().filter(|f| f.events.is_some()).count(),
+            LIMIT
+        );
+    }
+}
+fn epoch() -> u64 {
+    EPOCH.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Serialize)]
+pub struct Batch {
+    pub status: &'static str,
+    pub epoch: u64,
+    pub generation: u64,
+    pub actions: Vec<TriggerableAction>,
+    pub frames: VecDeque<Frame>,
+    pub dropped: usize,
+    pub armed: bool,
+    pub received: u64,
+    pub age_ms: Option<u64>,
+    pub retry_ms: Option<u64>,
+    pub action_state: &'static str,
+}
+#[derive(Default)]
+struct State {
+    changed: Arc<tokio::sync::Notify>,
+    status: &'static str,
+    received: u64,
+    retry_at: Option<Instant>,
+    list_status: Option<&'static str>,
+    frames: VecDeque<Frame>,
+    dropped: usize,
+    epoch: u64,
+    generation: u64,
+    actions: Vec<TriggerableAction>,
+    // Only an active stream has credentials available for action requests.
+    client: Option<(Client, Arc<str>)>,
+    seat: Option<(String, String)>,
+    down: bool,
+    fresh: Option<Instant>,
+    ready: Option<Instant>,
+}
+type Shared = Arc<Mutex<State>>;
+impl State {
+    fn invalidate(&mut self, status: &'static str) {
+        self.dropped += self.frames.len();
+        self.frames.clear();
+        self.status = status;
+        self.client = None;
+        self.actions.clear();
+        self.list_status = None;
+        self.retry_at = None;
+        self.fresh = None;
+        self.seat = None;
+        self.down = false;
+        self.epoch = epoch();
+        self.generation = self.epoch;
+        self.changed.notify_one();
+    }
+    fn push(&mut self, frame: Frame) {
+        // An action RPC can revoke this feed while the reader is already polling a frame.
+        // Cancellation alone cannot prevent that final poll from reaching this lock.
+        if self.status == "unauthenticated" {
+            return;
+        }
+        let mut changed = false;
+        for e in frame.events.iter().flat_map(|x| &x.events) {
+            changed = true;
+            match e.r#type {
+                2 | 6 => self.down = true,
+                1 | 5 => self.down = false,
+                _ => {}
+            }
+        }
+        let seat = frame
+            .actor
+            .as_ref()
+            .and_then(|a| a.state.as_ref())
+            .filter(|a| {
+                a.crew_role == 1 && a.locomotion == 3 && !self.down && frame.turret.is_none()
+            })
+            .filter(|_| {
+                frame
+                    .game
+                    .as_ref()
+                    .is_some_and(|g| g.state == 3 && !g.menu_open)
+            })
+            .and_then(|a| {
+                frame
+                    .vehicle
+                    .as_ref()?
+                    .state
+                    .as_ref()
+                    .filter(|v| !v.class_name.is_empty())
+                    .map(|v| (v.class_name.clone(), a.seat_name.clone()))
+            });
+        if changed || self.seat != seat {
+            self.epoch = epoch();
+            self.seat = seat;
+            self.actions.clear();
+            self.list_status = None;
+        }
+        self.received += 1;
+        self.retry_at = None;
+        self.fresh = Some(Instant::now());
+        self.status = "connected";
+        // Reserve one extra slot for the latest state when all LIMIT queued frames are discrete.
+        self.frames.push_back(frame);
+        self.changed.notify_one();
+        if self.frames.len() > LIMIT {
+            let count = self.frames.len();
+            let ordinary = self.frames.iter().take(count - 1).position(|f| {
+                f.events.as_ref().is_none_or(|e| e.events.is_empty())
+                    && f.actor
+                        .as_ref()
+                        .and_then(|a| a.state.as_ref())
+                        .and_then(|a| a.tracked_contract.as_ref())
+                        .and_then(|c| c.details.as_ref())
+                        .is_none()
+            });
+            if ordinary.is_some() || count > LIMIT + 1 {
+                self.frames.remove(ordinary.unwrap_or(0));
+                self.dropped += 1;
+            }
+        }
+    }
+}
+
+pub struct Feed {
+    state: Shared,
+    task: JoinHandle<()>,
+    armed: bool,
+}
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+impl Feed {
+    pub fn start(addr: SocketAddr, secret: String, armed: bool) -> Self {
+        assert!(addr.ip().is_loopback());
+        let secret: Arc<str> = secret.into();
+        let state = Arc::new(Mutex::new(State {
+            status: "connecting",
+            ..Default::default()
+        }));
+        let task = tokio::spawn(run(addr, secret, armed, state.clone()));
+        Self { state, task, armed }
+    }
+    /// The WebView has one outstanding read. Notify coalesces wakeups, not the queued frames.
+    /// A pending IPC must not keep a replaced connection or its credentials alive.
+    pub async fn next_batch(feed: std::sync::Weak<Self>) -> Option<Batch> {
+        let changed = feed.upgrade()?.state.lock().unwrap().changed.clone();
+        let _ = timeout(Duration::from_millis(180), changed.notified()).await;
+        Some(feed.upgrade()?.drain())
+    }
+    pub fn drain(&self) -> Batch {
+        let mut s = self.state.lock().unwrap();
+        let action_state = if !self.armed {
+            "readonly"
+        } else if s.seat.is_none() {
+            "locked"
+        } else {
+            s.list_status.unwrap_or("loading")
+        };
+        Batch {
+            status: s.status,
+            received: s.received,
+            age_ms: s.fresh.map(|t| t.elapsed().as_millis() as u64),
+            retry_ms: s
+                .retry_at
+                .map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
+            action_state,
+            epoch: s.epoch,
+            generation: s.generation,
+            frames: std::mem::take(&mut s.frames),
+            dropped: std::mem::take(&mut s.dropped),
+            actions: s.actions.clone(),
+            armed: action_state == "ready",
+        }
+    }
+    pub async fn tap(&self, name: &str, hold: u32, epoch: u64) -> Result<i32, &'static str> {
+        let (mut client, secret) = {
+            let mut s = self.state.lock().unwrap();
+            if !self.armed
+                || s.epoch != epoch
+                || s.status != "connected"
+                || s.seat.is_none()
+                || !s
+                    .fresh
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+            {
+                return Err("座位或会话已变更，操作锁定");
+            }
+            if !supported(name)
+                || !s
+                    .actions
+                    .iter()
+                    .any(|a| a.action_name == name && (hold == 0 || (a.holdable && hold <= 10000)))
+            {
+                return Err("当前场景不支持此动作或时长");
+            }
+            let now = Instant::now();
+            if s.ready.is_some_and(|until| until > now) {
+                return Err("限频，请稍后手动重试");
+            }
+            s.ready = Some(now + Duration::from_millis(hold.max(200) as u64));
+            s.client.clone().ok_or("连接已关闭")?
+        };
+        let req = request(
+            TriggerGameActionRequest {
+                action_name: name.into(),
+                hold_ms: (hold > 0).then_some(hold),
+            },
+            &secret,
+        )
+        .map_err(|_| "凭据格式无效")?;
+        // Never retry a trigger, including when the reply is lost.
+        match timeout(RPC, client.trigger_game_action(req)).await {
+            Ok(Ok(r)) => Ok(r.into_inner().status),
+            Ok(Err(e)) if e.code() == Code::Unauthenticated => {
+                self.task.abort();
+                self.state.lock().unwrap().invalidate("unauthenticated");
+                Err("凭据已失效")
+            }
+            _ => Err("回执未知，不会重试"),
+        }
+    }
+}
+// Restrict the live deck to reviewed, labelled actions, then intersect with the server's current list.
+fn supported(name: &str) -> bool {
+    matches!(
+        name,
+        "v_toggle_landing_system"
+            | "v_lights"
+            | "v_light_amplification_toggle"
+            | "v_toggle_all_doors"
+            | "v_lock_all_doors"
+            | "v_unlock_all_doors"
+            | "v_ifcs_vector_decoupling_toggle"
+            | "v_ifcs_speed_limiter_toggle"
+            | "v_ifcs_toggle_gforce_safety"
+            | "v_invoke_ping"
+            | "v_power_toggle_thrusters"
+            | "v_power_toggle_weapons"
+            | "v_power_toggle_shields"
+            | "v_power_toggle"
+    )
+}
+fn request<T>(body: T, secret: &str) -> Result<Request<T>, Code> {
+    let mut req = Request::new(body);
+    if !secret.is_empty() {
+        let mut auth = tonic::metadata::MetadataValue::try_from(format!("Bearer {secret}"))
+            .map_err(|_| Code::Unauthenticated)?;
+        auth.set_sensitive(true);
+        req.metadata_mut().insert("authorization", auth);
+    }
+    Ok(req)
+}
+async fn run(addr: SocketAddr, secret: Arc<str>, armed: bool, state: Shared) {
+    let mut backoff = 1;
+    loop {
+        let started = Instant::now();
+        let result = subscribe(addr, &secret, armed, &state).await;
+        if started.elapsed() > Duration::from_secs(10) {
+            backoff = 1;
+        }
+        let wait = Duration::from_secs(backoff);
+        {
+            let mut s = state.lock().unwrap();
+            if s.status == "unauthenticated" {
+                return;
+            }
+            match result {
+                Err(Code::Unauthenticated | Code::PermissionDenied) => {
+                    s.invalidate("unauthenticated");
+                    return;
+                }
+                Err(Code::Unimplemented | Code::DataLoss | Code::InvalidArgument) => {
+                    s.invalidate("incompatible");
+                    return;
+                }
+                Err(Code::ResourceExhausted) => s.invalidate("limited"),
+                Err(Code::DeadlineExceeded) => s.invalidate("stale"),
+                _ => s.invalidate("disconnected"),
+            }
+            s.retry_at = Some(Instant::now() + wait);
+        }
+        sleep(wait).await;
+        backoff = (backoff * 2).min(16);
+    }
+}
+async fn subscribe(
+    addr: SocketAddr,
+    secret: &Arc<str>,
+    armed: bool,
+    state: &Shared,
+) -> Result<(), Code> {
+    let channel = Endpoint::from_shared(format!("http://{addr}"))
+        .map_err(|_| Code::InvalidArgument)?
+        .connect_timeout(RPC)
+        .connect()
+        .await
+        .map_err(|_| Code::Unavailable)?;
+    let mut client = Client::new(channel);
+    let mut stream = timeout(
+        RPC,
+        client.telemetry_stream(request(TelemetryStreamRequest {}, secret)?),
+    )
+    .await
+    .map_err(|_| Code::DeadlineExceeded)?
+    .map_err(|e| e.code())?
+    .into_inner();
+    if armed {
+        let mut s = state.lock().unwrap();
+        if s.status == "unauthenticated" {
+            return Err(Code::Unauthenticated);
+        }
+        s.client = Some((client.clone(), secret.clone()));
+    }
+    let refresh = tokio::sync::Notify::new();
+    let read = async {
+        let mut seq = None;
+        let mut deadline = tokio::time::Instant::now() + STALE;
+        loop {
+            let frame = timeout_at(deadline, stream.message())
+                .await
+                .map_err(|_| Code::DeadlineExceeded)?
+                .map_err(|e| e.code())?
+                .ok_or(Code::Unavailable)?;
+            // v1 guarantees header + game even in the front end. Actor, ship, debug etc. are optional.
+            frame.game.as_ref().ok_or(Code::DataLoss)?;
+            let n = frame.header.as_ref().ok_or(Code::DataLoss)?.sequence;
+            if seq.is_some_and(|old| old >= n) {
+                continue;
+            }
+            seq = Some(n);
+            deadline = tokio::time::Instant::now() + STALE;
+            let mut s = state.lock().unwrap();
+            let before = s.epoch;
+            s.push(frame);
+            if s.epoch != before && s.seat.is_some() {
+                refresh.notify_one();
+            }
+        }
+    };
+    let list = async {
+        loop {
+            tokio::select! { _=refresh.notified()=>(), _=sleep(Duration::from_secs(3))=>() }
+            let requested = {
+                let s = state.lock().unwrap();
+                if s.seat.is_none() {
+                    continue;
+                }
+                s.epoch
+            };
+            let req = request(ListTriggerableActionsRequest {}, secret)?;
+            let (actions, status) = match timeout(RPC, client.list_triggerable_actions(req)).await {
+                Ok(Ok(r)) => {
+                    let allowed: Vec<_> = r
+                        .into_inner()
+                        .actions
+                        .into_iter()
+                        .filter(|a| supported(&a.action_name))
+                        .collect();
+                    let status = if allowed.is_empty() { "empty" } else { "ready" };
+                    (allowed, status)
+                }
+                Ok(Err(e)) if e.code() == Code::Unauthenticated => {
+                    return Err(Code::Unauthenticated)
+                }
+                _ => (Vec::new(), "failed"),
+            };
+            let mut s = state.lock().unwrap();
+            if s.epoch == requested {
+                s.actions = actions;
+                s.list_status = Some(status);
+                s.changed.notify_one();
+            }
+        }
+    };
+    tokio::select! {result=read=>result,result=list,if armed=>result}
+}

@@ -1,0 +1,91 @@
+//! Test-only official mock for game_link_test.py. No fixed ports, real data or game calls.
+use sc_telemetry_mock::MockServer;
+use sc_telemetry_proto::v1::*;
+use std::{
+    io::{self, BufRead, Write},
+    time::Duration,
+};
+
+fn observation(sequence: u64) -> TelemetryStreamResponse {
+    TelemetryStreamResponse {
+        header: Some(FrameHeader {
+            sequence,
+            game_time_unix_ms: 1_800_000_000_000 + 50 * sequence as i64,
+        }),
+        game: Some(GameFrame {
+            state: 3,
+            ..Default::default()
+        }),
+        actor: Some(ActorFrame {
+            state: Some(ActorState {
+                locomotion: 3,
+                crew_role: 1,
+                seat_name: "Pilot".into(),
+                uec_balance: 9_007_199_254_740_993,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        vehicle: Some(VehicleFrame {
+            state: Some(VehicleState {
+                name: "VEGA MOCK 504".into(),
+                class_name: "VEGA_Test".into(),
+                flight: Some(VehicleFlight {
+                    state: Some(VehicleFlightState {
+                        gear: Some(1),
+                        ..Default::default()
+                    }),
+                    instruments: Some(VehicleFlightInstruments {
+                        speed: 321.,
+                        heading: 269.,
+                        radar_altitude: 372.,
+                        hydrogen_fuel: 0.72,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                shields: Some(VehicleShields {
+                    level: 0.75,
+                    faces: vec![0.6, 0.9],
+                }),
+                ..Default::default()
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
+#[tokio::main]
+async fn main() -> io::Result<()> {
+    let mut lines = io::stdin().lock().lines();
+    let Some(pass) = lines.next().transpose()? else {
+        return Ok(());
+    };
+    assert!(!pass.is_empty());
+    let mock = MockServer::builder()
+        .passphrase(pass)
+        .interval(Duration::from_millis(50))
+        .frames((1..=1800).map(observation))
+        .actions([("v_lights", "flight"), ("unmapped_test", "unknown")])
+        .start()
+        .await;
+    println!("{}", mock.addr().port());
+    io::stdout().flush()?;
+    for line in lines {
+        match line?.as_str() {
+            "expire" => mock.reconfigure(|b| b.passphrase = Some(uuid::Uuid::new_v4().to_string())),
+            "counts" => {
+                let c = mock.counters();
+                println!(
+                    "{} {} {}",
+                    c.stream_opens,
+                    c.list_actions_calls.len(),
+                    c.trigger_calls.len()
+                );
+                io::stdout().flush()?;
+            }
+            _ => break,
+        }
+    }
+    Ok(())
+}

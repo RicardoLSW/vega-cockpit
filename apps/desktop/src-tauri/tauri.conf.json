@@ -1,11 +1,11 @@
 {
   "productName": "VEGA Deck",
-  "version": "0.1.0",
+  "version": "2.1.0",
   "identifier": "local.vega.flightdeck",
   "build": { "frontendDist": "../web" },
   "app": {
     "windows": [{
-      "title": "VEGA · 舰载遥测演练台",
+      "title": "VEGA · 智能辅助座舱",
       "width": 1440,
       "height": 900,
       "resizable": true,
