@@ -111,12 +111,20 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("--latest", self.created[0])
 
     def test_no_replacement_or_older_latest(self):
-        for tag, draft in (("v2.1.10", True), ("v2.1.10", False), ("v2.1.11", False)):
-            self.releases[1:] = [[{"tag_name": tag, "draft": draft, "prerelease": False}]]
+        for tag in ("v2.1.10", "v2.1.11"):
+            self.releases[1:] = [[{"tag_name": tag, "draft": False, "prerelease": False}]]
             publish.release("publish")
+        self.assertFalse(self.created)
+
+    def test_unfinished_release_or_tag_requires_manual_review(self):
+        for draft in (True, False):
+            self.releases[1:] = [[{"tag_name": "v2.1.10", "draft": draft, "prerelease": not draft}]]
+            with self.assertRaisesRegex(RuntimeError, "v2.1.10"):
+                publish.release("publish")
         self.releases = [[]]
         self.tags = [{"ref": "refs/tags/v2.1.10"}]
-        publish.release("publish")
+        with self.assertRaisesRegex(RuntimeError, "v2.1.10"):
+            publish.release("publish")
         self.assertFalse(self.created)
 
     def test_newer_or_rewritten_main_blocks_stale_job(self):
