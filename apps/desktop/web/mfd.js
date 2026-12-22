@@ -32,8 +32,8 @@
       el.rendered = html;
     }
   };
-  const rows = (items) =>
-    `<dl>${items.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
+  const rows = (items, cls = "") =>
+    `<dl class="${cls}">${items.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
   const value = (title, n, unit = "") =>
     `<div class="figure"><small>${esc(title)}</small><strong>${esc(n)}</strong> ${unit ? `<small>${esc(unit)}</small>` : ""}</div>`;
   const meter = (title, n) =>
@@ -272,7 +272,26 @@
   const linkDialog = $("connectionDialog");
   let linkInfo = null,
     activePort = null,
-    awaitingFirstFrame = false;
+    awaitingFirstFrame = false,
+    canRemember = false,
+    login = "off";
+  function loginState(state) {
+    login = state;
+    const manual = state === "off" || state === "unreadable";
+    $("manualLink").hidden = linkDialog.querySelector(".steps").hidden = !manual;
+    $("rememberOption").hidden = !canRemember || state !== "off";
+    $("rememberLink").checked = false;
+    $("savedLink").hidden = state === "off";
+    $("savedStatus").textContent = {
+      saved: "已记住口令和端口，下次启动时只读连接。忘记口令不会断开当前连接。",
+      pending: "收到有效遥测后才会保存口令。",
+      unreadable: "已保存的口令不可用，请忘记后重新设置。",
+    }[state] || "";
+    $("forgetLink").textContent = state === "pending" ? "取消保存" : "忘记口令";
+    $("connect").hidden = state === "pending";
+    $("armed").closest("label").hidden = state === "pending";
+    $("secret").value = "";
+  }
   const actionText = {
     readonly: "只读 · 不发送游戏动作",
     locked: "操控锁定 · 等待有效驾驶席",
@@ -338,6 +357,7 @@
   linkDialog.onclose = () => {
     $("secret").value = "";
     $("armed").checked = false;
+    $("rememberLink").checked = false;
     awaitingFirstFrame = false;
   };
   $("layout").value = pref("layout", "standard");
@@ -513,7 +533,7 @@
       mission,
     mission: mission + navFocus("位置层级 · 非实时星图", "location") + panel("角色与经济", "actor"),
     life:
-      stack(panel("生命体征", "vitals"), panel("移动状态", "actor")) +
+      stack(panel("生命体征", "vitals"), panel("角色信息", "actor")) +
       stack(panel("心率 · BPM", "trend"), mission) +
       panel("周围环境", "environment"),
     deck: `<section class="panel wide"><div class="line"><h2>虚拟操控台</h2><button id="edit">调整顺序</button></div><p id="deckHint"></p><div id="keys"></div></section>`,
@@ -1029,13 +1049,15 @@
       `<h3>${esc(s.path.join("　/　"))}</h3>` +
         rows([
           ["当前管辖", s.jurisdiction],
-          ["停火区", yes(s.safe, "是", "否")],
+          ["禁火区", yes(s.safe, "是", "否")],
           ["犯罪等级", s.crime],
         ]),
     );
     put(
       "actor",
-      (current === "mission" ? Hud.helmet : "") +
+      (current === "mission"
+        ? Hud.helmet
+        : rows([["犯罪等级", s.crime], ["禁火区", yes(s.safe, "是", "否")]], "law")) +
         rows([
           ["身份", s.player],
           ["移动状态", [null, "步行", "舱外活动", "就座"][s.movement]],
@@ -1083,10 +1105,9 @@
     put(
       "environment",
       Hud.helmet +
-        value("外部温度", fmt(s.external, "", 1), "°C") +
+        `<div class="readouts">${value("外部温度 · °C", fmt(s.external, "", 1))}${value("环境辐射率 · 原值", fmt(s.radiation, "", 3))}</div>` +
         rows([
           ["大气", yes(s.breathable, "可呼吸", "不可呼吸")],
-          ["环境辐射率 · 原值", fmt(s.radiation, "", 3)],
           ["重力", fmt(s.gravity, " G", 2)],
           ["气压", fmt(s.pressure, " atm", 2)],
         ]),
@@ -1461,31 +1482,52 @@
     $("url").hidden = !sharing;
     $("url").value = url;
   }
-  async function switchTo(live) {
-    if (swapping || !invoke) return;
+  function connect() {
+    if (swapping || login === "pending") return;
+    const armed = $("armed").checked;
+    if (login === "saved") return switchTo({ mode: "saved", armed });
     const port = $("port").valueAsNumber;
-    if (live && (!Number.isInteger(port) || port < 1024 || port > 65535))
+    if (!Number.isInteger(port) || port < 1024 || port > 65535)
       return linkProblem("请输入 1024–65535 之间的整数端口。");
-    if (live && !/^[\x20-\x7e]{1,128}$/.test($("secret").value.trim())) {
+    const secret = $("secret").value.trim();
+    if (!/^[\x20-\x7e]{1,128}$/.test(secret)) {
       $("secret").value = "";
       return linkProblem("请粘贴游戏遥测口令（1–128 个可打印 ASCII 字符），不是账号密码。");
     }
+    return switchTo({ mode: "manual", secret, port, armed, remember: canRemember && $("rememberLink").checked });
+  }
+  function busyLink(busy) {
+    linkDialog.querySelectorAll("input,button").forEach((el) => (el.disabled = busy));
+  }
+  async function switchTo(request) {
+    if (swapping || !invoke) return;
+    const startup = request.mode === "startup";
+    const live = request.mode !== "disconnect";
     linkProblem();
-    const params = {
-      secret: live ? $("secret").value.trim() : null,
-      port: live ? port : null,
-      armed: live && $("armed").checked,
-    };
-    const fields = linkDialog.querySelectorAll("input,button");
-    fields.forEach((el) => (el.disabled = true));
+    busyLink(true);
     $("secret").value = "";
     $("armed").checked = false;
     swapping = true;
     try {
       await finishRecording();
       if (!linkDialog.open) return;
-      await invoke("source", params);
-      activePort = live ? port : null;
+      let info;
+      try {
+        info = await invoke("source", { request });
+      } catch (error) {
+        if (!startup && request.mode !== "saved") throw error;
+        canRemember = true;
+        loginState("unreadable");
+        return linkProblem("无法使用已保存的口令，可手动连接。请检查本机权限。");
+      }
+      if (startup) {
+        canRemember = !!info.available;
+        loginState(info.port == null ? "off" : "saved");
+        if (info.port == null) return;
+      } else if (request.remember) loginState("pending");
+      else if (login === "pending") loginState("off");
+      activePort = info.port;
+      if (activePort != null) $("port").value = activePort;
       awaitingFirstFrame = live;
       linkInfo = null;
       lastFrame = 0;
@@ -1508,9 +1550,10 @@
     } catch {
       linkProblem("无法切换数据源，请确认当前记录已保存，然后重新启动 VEGA。");
     } finally {
-      params.secret = null;
-      fields.forEach((el) => (el.disabled = false));
+      if (request.mode === "manual") request.secret = null;
+      busyLink(false);
       swapping = false;
+      if (startup && !activePort) $("secret").focus({ preventScroll: true });
     }
   }
   if (invoke) {
@@ -1528,12 +1571,30 @@
     $("secret").onkeydown = (e) => {
       if (e.key === "Enter" && !e.repeat && !e.isComposing) {
         e.preventDefault();
-        switchTo(true);
+        connect();
       }
     };
-    $("connect").onclick = () => switchTo(true);
+    $("connect").onclick = connect;
     $("disconnect").onclick = () => {
-      if (source === "live") switchTo(false);
+      if (source === "live") switchTo({ mode: "disconnect" });
+    };
+    linkDialog.oncancel = (e) => {
+      if (swapping || $("forgetLink").disabled) e.preventDefault();
+    };
+    $("forgetLink").onclick = async () => {
+      busyLink(true);
+      linkProblem();
+      try {
+        await invoke("forget_link");
+        loginState("off");
+        $("armed").checked = false;
+        describeLink();
+      } catch {
+        linkProblem("未能删除本机口令，请检查文件权限后重试。");
+      } finally {
+        busyLink(false);
+        if (login === "off") $("secret").focus({ preventScroll: true });
+      }
     };
     $("share").onclick = async () => {
       try {
@@ -1629,6 +1690,19 @@
         }
         if (status === "connected" && (session.state.time == null || performance.now() - lastFrame > 1600))
           throw Error("stale");
+        if (batch.credential === "saved" && login === "pending") loginState("saved");
+        if (batch.credential === "forgotten" || batch.credential === "cancelled") loginState("off");
+        if (batch.credential === "forget_failed") {
+          loginState("unreadable");
+          linkProblem("口令已失效，但未能自动删除，请手动忘记口令。");
+        }
+        if (batch.credential === "save_failed") {
+          loginState("off");
+          awaitingFirstFrame = false;
+          const message = "游戏已连接，但口令未保存。请检查 Windows 账户和目录权限。";
+          if (linkDialog.open) linkProblem(message);
+          else notice(message);
+        }
         if (awaitingFirstFrame && status === "connected") {
           awaitingFirstFrame = false;
           linkDialog.close();
@@ -1757,6 +1831,9 @@
   }
   if (token) $("platform").textContent = "只读副屏 · 主机关闭共享或停止更新后，本屏自动清除读数。";
   render();
-  if (invoke) openLink();
+  if (invoke) {
+    openLink();
+    switchTo({ mode: "startup" });
+  }
   if (token) schedule(session, 0);
 })();
