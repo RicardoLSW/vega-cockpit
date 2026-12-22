@@ -15,8 +15,8 @@ def moving_hud(page, duration=2400):
     """Profile visible compass changes. The synthetic IPC bridge never contacts a server."""
     page.add_init_script('''
       let since, seq = 0;
-      window.__TAURI_INTERNALS__ = { async invoke(name) {
-        if(name==='source'){since=performance.now();return;}
+      window.__TAURI_INTERNALS__ = { async invoke(name, params) {
+        if(name==='source'){since=performance.now();return {port:params.request.port};}
         if(name!=='frames')throw Error('unexpected command');
         const wait = since + (seq+1)*50 - performance.now();
         if(wait>0) await new Promise(resolve=>setTimeout(resolve,wait));
@@ -76,8 +76,8 @@ def shield_switch(page):
         speak:utterance=>{window.saying=utterance.text; window.spoken.push(utterance.text);},
         cancel:()=>{window.saying=null;}
       }});
-      window.__TAURI_INTERNALS__={async invoke(command){
-        if(command==='source')return;
+      window.__TAURI_INTERNALS__={async invoke(command,params){
+        if(command==='source')return {port:params.request.port};
         if(command!=='frames')throw Error('unexpected IPC');
         const samples=await new Promise(resolve=>{
           next=resolve;
@@ -165,7 +165,7 @@ def test_bridge(page):
       const calls = window.calls = [];
       window.__TAURI_INTERNALS__ = { async invoke(name, params) {
         calls.push(name);
-        if (name==='source') return;
+        if (name==='source') return {port:params.request.port};
         if (name==='archive' && params.mode==='read') return [];
         if (name==='trigger') return 1;
         if (name!=='frames') throw Error('unexpected IPC');
@@ -181,12 +181,157 @@ def test_bridge(page):
           delete state.power.coolers;
         }
         if (frame?.actor?.state && 'tracked' in window) frame.actor.state.tracked_contract=window.tracked;
+        if (window.lawTest && frame?.actor) {
+          frame.actor.state.crime_stat=3;
+          frame.actor.environment.ambient_radiation_rate=0;
+          if (window.noLocation) delete frame.actor.state.location;
+          if (window.noEnvironment) delete frame.actor.environment;
+        }
         window.delivered=fixture.scene;
         return {status:frame?'connected':'disconnected', generation:1,epoch:1,armed:true,
           frames:frame?[frame]:[],received:fixture.t,actions:frame?[{action_name:'v_toggle_landing_system'},
           {action_name:'v_lights'}, {action_name:'unknown'}]:[],action_state:'ready'};
       }};
     })();''')
+
+
+def life_readouts(page):
+    test_bridge(page)
+    page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
+    page.fill('#secret', 'test-only')
+    page.click('#connect')
+    page.click('nav [data-view=life]')
+    expect(page.locator('main.life h2', has_text='角色信息')).to_be_visible()
+    crime = page.locator('#actor dt', has_text='犯罪等级').locator('+ dd')
+    zone = page.locator('#actor dt', has_text='禁火区').locator('+ dd')
+    radiation = page.locator('#environment .figure', has_text='环境辐射率').locator('strong')
+    expect(crime).to_have_text('0')
+    expect(zone).to_have_text('否')
+    expect(radiation).to_have_text('0.020')
+    page.click('nav [data-view=mission]')
+    expect(page.locator('#location dt', has_text='禁火区').locator('+ dd')).to_have_text('否')
+    page.click('nav [data-view=life]')
+    select_frame(page, 'away')
+    expect(zone).to_have_text('是')
+    page.evaluate('window.lawTest = true')
+    expect(crime).to_have_text('3')
+    expect(radiation).to_have_text('0.000')
+    page.evaluate('window.noEnvironment = true')
+    expect(radiation).to_have_text('—')
+    expect(zone).to_have_text('是')
+    page.evaluate('window.noLocation = true; window.noEnvironment = false')
+    expect(radiation).to_have_text('0.000')
+    expect(zone).to_have_text('—')
+    expect(crime).to_have_text('3')
+    for scene in ('menu', 'lost'):
+        select_frame(page, scene)
+        for readout in (crime, zone, radiation):
+            expect(readout).to_have_text('—')
+        select_frame(page, 'normal')
+        expect(crime).to_have_text('3')
+    page.close()
+
+
+def remembered_link(page):
+    # Model the native vault across reloads with just the port. Never store the synthetic input.
+    saved = None
+    commands = []
+
+    def choose(mode, port=None):
+        nonlocal saved
+        if mode == 'verified':
+            saved = port
+            return
+        commands.append(mode)
+        if mode == 'forget':
+            saved = None
+        if mode == 'startup' and saved == 'corrupt':
+            raise ValueError('private diagnostic')
+        return {'available': True, 'port': saved if mode in ('startup', 'saved') else port}
+
+    page.expose_function('choose', choose)
+    page.add_init_script('''
+      let sequence = 0, pending;
+      window.__TAURI_INTERNALS__ = {async invoke(name, params) {
+        if(name==='forget_link') {pending=null; return choose('forget');}
+        if(name==='source') {
+          const {mode, remember, port}=params.request;
+          if(mode==='startup' && Object.keys(params.request).length!==1) throw Error('unsafe startup');
+          pending=remember?port:null;
+          return choose(mode,port);
+        }
+        if(name!=='frames') throw Error('unexpected IPC');
+        await new Promise(resolve=>setTimeout(resolve,50));
+        if(window.rejected) {
+          const credential=window.rejected;
+          if(credential==='forgotten') await choose('verified',null);
+          window.rejected=null;
+          return {status:'unauthenticated',credential,generation:2,epoch:2,actions:[],frames:[]};
+        }
+        const credential=pending ? (window.failSave?'save_failed':'saved') : null;
+        if (credential==='saved') await choose('verified', pending);
+        pending=null;
+        return {status:'connected', generation:1,epoch:1,armed:false,actions:[],action_state:'readonly',
+          credential,received:++sequence,frames:[{game:{state:1},
+            header:{sequence,game_time_unix_ms:1800000000000+sequence*50}}]};
+      }};
+    ''')
+    page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
+    dialog = page.locator('#connectionDialog')
+    expect(page.locator('#rememberLink')).not_to_be_checked()
+    expect(page.locator('#rememberLink')).to_be_visible()
+    assert commands == ['startup']
+    page.fill('#port', '41234')
+    page.fill('#secret', 'synthetic-only')
+    page.check('#rememberLink')
+    page.check('#armed')
+    page.click('#connect')
+    expect(dialog).to_be_hidden()
+    assert not page.evaluate("[document.body.innerText, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].some(x => x.includes('synthetic-only'))")
+    page.reload()
+    expect(page.locator('#source')).to_have_text('游戏已连接')
+    expect(dialog).to_be_hidden()
+    page.click('#linkButton')
+    expect(page.locator('#endpoint')).to_have_text('127.0.0.1:41234')
+    expect(page.locator('#armed')).not_to_be_checked()
+    expect(page.locator('#secret')).to_have_value('')
+    page.click('#disconnect')
+    page.click('#linkButton')
+    page.click('#connect')
+    expect(dialog).to_be_hidden()
+    page.click('#linkButton')
+    page.click('#forgetLink')
+    expect(page.locator('#secret')).to_be_visible()
+    page.reload()
+    expect(dialog).to_be_visible()
+    expect(page.locator('#source')).to_have_text('未连接游戏')
+    assert commands == ['startup', 'manual', 'startup', 'disconnect', 'saved', 'forget', 'startup']
+    page.evaluate('window.failSave=true')
+    page.fill('#secret', 'synthetic-only')
+    page.check('#rememberLink')
+    page.click('#connect')
+    expect(page.locator('#source')).to_have_text('游戏已连接')
+    expect(page.locator('#linkError')).to_contain_text('未保存')
+    assert saved is None
+    for event in ('forgotten', 'forget_failed'):
+        saved = 41234
+        page.reload()
+        expect(page.locator('#source')).to_have_text('游戏已连接')
+        page.click('#linkButton')
+        page.evaluate('(event) => window.rejected = event', event)
+        expect(page.locator('#secret')).to_be_visible()
+        if event == 'forget_failed':
+            expect(page.locator('#linkError')).to_contain_text('未能自动删除')
+            page.click('#forgetLink')
+            expect(page.locator('#forgetLink')).to_be_hidden()
+        assert saved is None
+    saved = 'corrupt'
+    page.reload()
+    expect(page.locator('#linkError')).to_contain_text('手动连接')
+    expect(dialog).not_to_contain_text('private diagnostic')
+    expect(page.locator('#secret')).to_have_value('')
+    expect(page.locator('#source')).to_have_text('未连接游戏')
+    page.close()
 
 
 def exercise_overview(page):
@@ -376,7 +521,7 @@ def exercise(page):
     expect(page.locator('#connectionDialog')).to_be_visible()
     expect(page.locator('#source')).to_have_text('未连接游戏')
     expect(page.locator('#scene, #offline, #mk2Toggle')).to_have_count(0)
-    assert page.evaluate('calls') == []
+    assert page.evaluate('calls') == ['source']  # Native startup lookup only, no game or frames.
     page.fill('#secret', 'test-only')
     page.check('#armed')
     page.click('#connect')
@@ -500,6 +645,8 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
+            life_readouts(browser.new_page())
+            remembered_link(browser.new_page())
             exercise(browser.new_page())
             shield_switch(browser.new_page())
             display = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='no-preference')

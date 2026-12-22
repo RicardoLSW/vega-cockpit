@@ -67,7 +67,7 @@
         </li>
         <li>点击 <strong>Game Telemetry Passphrase</strong> 复制遥测口令，粘贴到下方。不是 RSI 账号密码。</li>
       </ol>
-      <div class="linkFields">
+      <div class="linkFields" id="manualLink">
         <label
           >本机遥测口令<input
             type="password"
@@ -75,11 +75,18 @@
             autocomplete="off"
             autocapitalize="off"
             spellcheck="false"
-            placeholder="仅在本次连接中使用"
+            placeholder="粘贴 Game Telemetry Passphrase"
         /></label>
         <label
           >端口<input type="number" id="port" min="1024" max="65535" step="1" value="2942" inputmode="numeric"
         /></label>
+      </div>
+      <label class="permission" id="rememberOption" hidden>
+        <input type="checkbox" id="rememberLink" autocomplete="off" /> 记住口令和端口，下次启动时只读连接
+        <small>连接成功后由当前 Windows 账户加密保存。请勿在共用账户上勾选。</small>
+      </label>
+      <div id="savedLink" class="line" hidden>
+        <span id="savedStatus"></span><button id="forgetLink">忘记口令</button>
       </div>
       <label class="permission"
         ><input type="checkbox" id="armed" /> 允许本屏手动操作（还需 Game Telemetry Actions → Yes）</label
@@ -89,7 +96,7 @@
         <button id="connect">只读连接游戏</button><button id="disconnect" hidden>断开连接</button>
       </div>
       <p class="linkNote">
-        仅连接本机，不保存口令。确认游戏版本与 SDK
+        仅连接本机。确认游戏版本与 SDK
         条款后再连接。切换连接会结束当前记录与共享。性能数据需单独开启 Game Telemetry Debug Info。
       </p>
     </dialog>

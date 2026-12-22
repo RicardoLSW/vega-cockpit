@@ -1,4 +1,4 @@
-//! Reader and action gate. No dialing until a local user starts a session.
+//! Reader and action gate. Startup never restores an armed session.
 use serde::{Serialize, Serializer};
 use std::{
     collections::VecDeque,
@@ -17,6 +17,7 @@ use tonic::{
     transport::{Channel, Endpoint},
     Code, Request,
 };
+use zeroize::Zeroizing;
 
 fn decimal<T: ToString, S: Serializer>(n: &T, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&n.to_string())
@@ -223,7 +224,7 @@ struct State {
     generation: u64,
     actions: Vec<TriggerableAction>,
     // Only an active stream has credentials available for action requests.
-    client: Option<(Client, Arc<str>)>,
+    client: Option<(Client, Arc<Zeroizing<String>>)>,
     seat: Option<(String, String)>,
     life: LifeLock,
     fresh: Option<Instant>,
@@ -354,7 +355,7 @@ impl Drop for Feed {
 impl Feed {
     pub fn start(addr: SocketAddr, secret: String, armed: bool) -> Self {
         assert!(addr.ip().is_loopback());
-        let secret: Arc<str> = secret.into();
+        let secret = Arc::new(Zeroizing::new(secret));
         let state = Arc::new(Mutex::new(State {
             status: "connecting",
             ..Default::default()
@@ -465,14 +466,15 @@ fn supported(name: &str) -> bool {
 fn request<T>(body: T, secret: &str) -> Result<Request<T>, Code> {
     let mut req = Request::new(body);
     if !secret.is_empty() {
-        let mut auth = tonic::metadata::MetadataValue::try_from(format!("Bearer {secret}"))
+        let bearer = Zeroizing::new(format!("Bearer {secret}"));
+        let mut auth = tonic::metadata::MetadataValue::try_from(bearer.as_str())
             .map_err(|_| Code::Unauthenticated)?;
         auth.set_sensitive(true);
         req.metadata_mut().insert("authorization", auth);
     }
     Ok(req)
 }
-async fn run(addr: SocketAddr, secret: Arc<str>, armed: bool, state: Shared) {
+async fn run(addr: SocketAddr, secret: Arc<Zeroizing<String>>, armed: bool, state: Shared) {
     let mut backoff = 1;
     loop {
         let started = Instant::now();
@@ -507,7 +509,7 @@ async fn run(addr: SocketAddr, secret: Arc<str>, armed: bool, state: Shared) {
 }
 async fn subscribe(
     addr: SocketAddr,
-    secret: &Arc<str>,
+    secret: &Arc<Zeroizing<String>>,
     armed: bool,
     state: &Shared,
 ) -> Result<(), Code> {

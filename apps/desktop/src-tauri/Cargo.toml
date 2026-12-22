@@ -1,6 +1,6 @@
 [package]
 name = "vega-deck"
-version = "2.1.7"
+version = "2.1.8"
 edition = "2021"
 publish = false
 
@@ -32,6 +32,7 @@ sha2 = "0.10"
 time = "0.3"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
 rusqlite = { version = "0.38", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]

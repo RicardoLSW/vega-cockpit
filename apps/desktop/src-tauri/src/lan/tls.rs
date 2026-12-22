@@ -55,55 +55,8 @@ fn generate(ip: Ipv4Addr) -> Result<Identity, rcgen::Error> {
     })
 }
 
-// No plaintext fallback. Windows binds this blob to the current OS user.
 #[cfg(windows)]
-fn dpapi(bytes: &mut [u8], seal: bool) -> Result<Vec<u8>, &'static str> {
-    use std::ptr::{null, null_mut};
-    use windows_sys::Win32::{
-        Foundation::LocalFree,
-        Security::Cryptography::{
-            CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-        },
-    };
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: bytes.len().try_into().map_err(|_| "证书过大")?,
-        pbData: bytes.as_mut_ptr(),
-    };
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: input lives for the entire synchronous call. DPAPI supplies the result buffer;
-    // copy only its reported length and release it with the matching Windows allocator.
-    unsafe {
-        let ok = if seal {
-            CryptProtectData(
-                &input,
-                null(),
-                null(),
-                null(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out,
-            )
-        } else {
-            CryptUnprotectData(
-                &input,
-                null_mut(),
-                null(),
-                null(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out,
-            )
-        };
-        if ok == 0 || out.pbData.is_null() {
-            return Err("无法使用当前 Windows 账户保护或读取本机证书");
-        }
-        let buf = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
-        let copy = buf.to_vec();
-        buf.fill(0);
-        LocalFree(out.pbData.cast());
-        Ok(copy)
-    }
-}
+use crate::credentials::dpapi;
 
 fn identity(ip: Ipv4Addr, dir: &Path) -> Result<Identity, &'static str> {
     let create = || generate(ip).map_err(|_| "生成本机证书失败");
@@ -179,10 +132,9 @@ pub(super) fn prepare(ip: Ipv4Addr, dir: &Path) -> Result<Credentials, &'static 
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    #[cfg(windows)]
     #[test]
     fn protected_leaf_reuses_only_its_own_address() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

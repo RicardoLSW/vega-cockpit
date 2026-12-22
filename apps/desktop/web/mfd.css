@@ -1734,6 +1734,23 @@ dialog p {
 .permission {
   color: var(--dim);
 }
+#rememberOption,
+#rememberOption small {
+  display: block;
+}
+#rememberOption small {
+  margin: 4px 0 0 26px;
+  font-size: 0.8rem;
+}
+#savedLink {
+  background: #092535;
+  padding: 10px 14px;
+  margin-top: 16px;
+  font-size: 0.92rem;
+}
+#forgetLink {
+  flex: none;
+}
 .permission input {
   width: 17px;
   height: 17px;
@@ -1874,9 +1891,39 @@ main.perf {
 #route .figure small {
   margin-bottom: 5px;
 }
-#environment .figure {
+#environment .readouts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-block: 1rem;
   text-align: center;
+}
+#environment .figure + .figure {
+  border-left: 1px solid var(--line);
+}
+#environment .figure strong {
+  font-size: clamp(1.65rem, 2.4vw, 3rem);
+}
+#environment .figure small:first-child {
+  margin-bottom: 0.4rem;
+}
+.life #actor .law {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  background: #0e405582;
+  padding: 0 0.8rem;
+  margin-bottom: 0.4rem;
+}
+.life #actor .law > div {
+  padding-block: 0.5rem;
+  border: none;
+}
+.life #actor .law dd {
+  font-size: 1.2rem;
+}
+.life #actor .law > div + div {
+  border-left: 1px solid var(--line);
+  padding-left: 1rem;
 }
 #contract h3,
 #progress h3 {
@@ -2617,6 +2664,13 @@ main.perf {
   main.engineering,
   .combat > .stack:nth-child(3) {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Keep the environment next to the character, ahead of the chart and mission. */
+  .life > .stack:nth-child(2) {
+    order: 1;
+  }
+  #environment .helmet {
+    display: none;
   }
   .double,
   .core {

@@ -151,7 +151,8 @@ def exercise(page, browser, mock, port, sample):
 
 def run(test=exercise):
     with tempfile.TemporaryDirectory(prefix='vega-mock-', ignore_cleanup_errors=True) as data, sync_playwright() as pw:
-        env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=data,
+        # The isolated WebView profile alone does not isolate Windows app-local credentials.
+        env = dict(os.environ, VEGA_DISABLE_SAVED_LINK='1', WEBVIEW2_USER_DATA_FOLDER=data,
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1')
         with subprocess.Popen([TARGET / 'debug/examples/desktop_fixture.exe'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as mock:
             sample = secrets.token_hex(24)

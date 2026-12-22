@@ -177,7 +177,7 @@ def build(inputs, out):
 
 VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato，也未获其背书或支持。
 
-1. **Windows x64**：解压 `{desktop}`，阅读 `README.md` 后运行 `VEGA.exe`（未签名，需要 WebView2）。只读连接即可使用仪表，启动不自动连接、共享或记录。遥测留在本机和主动配对的只读副屏。
+1. **Windows x64**：解压 `{desktop}`，阅读 `README.md` 后运行 `VEGA.exe`（未签名，需要 WebView2）。默认手动连接。选择记住口令后，下次启动只读连接本机游戏，不自动共享或记录。遥测留在本机和主动配对的只读副屏。
 2. **Stream Deck MK2（15 键，可选）**：先下载 [CIG 官方 StarDeck v1.0.1 插件 ZIP]({STAR_URL})，解压并打开 `StarDeck.streamDeckPlugin`。再解压 `{mk2}`，双击其中的 `.streamDeckProfile` 导入 VEGA 中文键位。配置包不含官方插件程序或图标，静态按键图不是实时状态。
 3. `SHA256SUMS` 可校验两份 ZIP。仪表数据取决于游戏版本、场景和座位。可选黑匣子在本机最多保留 10 条会话记录，可在设置中清除。详见随包说明。
 
