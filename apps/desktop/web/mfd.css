@@ -492,27 +492,26 @@ dd {
   text-shadow: 0 0 15px #5bc4ea44;
 }
 .speedBlock {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 1.1vw;
-  margin: 0 0 6px;
-  position: relative;
-  background: linear-gradient(90deg, #15557155, transparent);
-  padding: 2px 0;
 }
 .speedBlock .figure {
+  grid-column: 2;
   padding: 0;
 }
 .speedBlock .figure strong {
-  font-size: clamp(52px, 4.8vw, 90px);
+  font-size: clamp(38px, min(4vw, 5.6vh), 76px);
 }
 .speedBlock .figure small:first-child {
   letter-spacing: 0.07em;
   color: var(--cyan);
 }
 .speedTape {
-  width: 24%;
-  max-height: 13vh;
+  width: 100%;
+  max-width: 72px;
+  height: clamp(72px, 10vh, 120px);
+  justify-self: end;
   stroke: var(--edge);
 }
 .speedTape text,
@@ -538,30 +537,25 @@ main.flight {
 }
 .rail {
   display: grid;
+  grid-template-rows: auto auto auto minmax(min-content, var(--strip-height));
   border-block: 1px solid var(--edge);
   background: linear-gradient(110deg, #092738f5, #03131ff0 72%);
   clip-path: var(--cut);
 }
 .portRail {
-  grid-template-rows: auto auto minmax(min-content, var(--strip-height));
   border-left: 2px solid var(--edge);
 }
 .starboardRail {
-  grid-template-rows: auto auto auto minmax(min-content, var(--strip-height));
   border-right: 2px solid var(--edge);
 }
 .brief {
   display: flex;
   flex-direction: column;
-  justify-content: space-evenly;
   gap: var(--brief-gap);
   padding: var(--brief-gap) var(--inset) calc(var(--brief-gap) + 3px);
   border-bottom: 1px solid var(--line);
 }
-.rail .brief:not(.instruments) {
-  justify-content: flex-start;
-}
-.brief:not(.instruments) > div {
+.brief > div {
   margin-block: auto;
 }
 @media (min-width: 1001px) {
@@ -585,7 +579,7 @@ main.flight {
   margin-inline: calc(-1 * var(--inset));
   background: linear-gradient(95deg, #15536c7a, transparent);
 }
-.instruments h2,
+.brief h2:not(:has(button)),
 .brief h2 button {
   padding: 0 var(--inset);
 }
@@ -609,10 +603,30 @@ main.flight {
 .brief h2 span {
   font: 1.5rem/1 var(--digits);
 }
-#flight dl {
+#brief-person dl {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--brief-gap) 1.3em;
+  column-gap: 1.5em;
+}
+#brief-person dl > div {
+  padding-block: 0.1em;
+}
+#brief-person dl > div:nth-last-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+#brief-person dd {
+  font: 600 1.08rem/1.3 var(--digits);
+}
+.flight .core {
+  grid-template-rows: auto auto 1fr auto;
+}
+#flight {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1fr;
+  align-items: center;
+  padding: var(--brief-gap) 0;
+  border-block: 1px solid var(--line);
+  background: linear-gradient(90deg, transparent, #0d394ca8, transparent);
 }
 #flight dl > div {
   display: block;
@@ -620,22 +634,17 @@ main.flight {
   border: 0;
 }
 #flight dd {
-  text-align: left;
-  font: 600 1.25rem/1.3 var(--digits);
+  text-align: center;
+  font: 600 1.25rem/1.25 var(--digits);
 }
-#flight .speedBlock {
-  background: none;
+#density,
+#touchdown {
+  display: block;
+  font-size: 0.83rem;
 }
-#flight .speedTape {
-  width: 21%;
-  max-height: clamp(60px, 9.5vh, 123px);
-}
-#flight .figure strong {
-  font-size: clamp(48px, 6.7vh, 86px);
-}
-#fuel {
-  border-top: 1px solid var(--line);
-  padding-top: var(--brief-gap);
+/* The approach projection already enlarges these two readings. */
+.core:has(#approach:not([hidden])) .approachGauge {
+  display: none;
 }
 #fuel .meter {
   display: grid;
@@ -1939,6 +1948,12 @@ main.perf {
 #contract .meter {
   margin-bottom: 1.2em;
 }
+#contract > small {
+  display: block;
+  margin-top: 1.5rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
 @media (min-width: 1001px) {
   main.quantum,
   main.mission {
@@ -2266,12 +2281,6 @@ main.perf {
   .scope {
     min-height: 285px;
   }
-  .speedBlock .figure strong {
-    font-size: 56px;
-  }
-  .speedTape {
-    max-height: 11.7vh;
-  }
   #supply button,
   .annunciator {
     min-height: 39px;
@@ -2331,40 +2340,15 @@ main.perf {
   main.flight {
     --brief-gap: 4px;
   }
-  #flight {
-    display: grid;
-    grid-template-columns: 40% 60%;
-    align-items: center;
+  .flight .scope,
+  #approach {
+    min-height: 235px;
   }
-  #flight dl {
-    grid-template-columns: 1fr;
-    gap: 0;
+  .landingScene {
+    min-height: 120px;
   }
-  #flight dl > div {
-    display: flex;
-    padding-block: 1px;
-    gap: 4px;
-  }
-  #flight dd {
-    font-size: 1.04rem;
-  }
-  #flight dt {
-    font-size: 0.86rem;
-  }
-  #flight .figure strong {
-    font-size: clamp(36px, 3.4vw, 48px);
-  }
-  #flight .speedTape {
-    display: none;
-  }
-  #flight .figure small {
-    display: block;
-  }
-  #flight .speedBlock {
-    margin: 0;
-  }
-  #flight .figure small:first-child {
-    letter-spacing: 0;
+  #brief-person dl > div {
+    padding-block: 0;
   }
   .brief h2,
   .brief h2 button {
@@ -2382,6 +2366,10 @@ main.perf {
   }
 }
 @media (min-width: 1001px) and (max-height: 815px) {
+  main.flight {
+    --brief-gap: 2px;
+    --strip-height: 90px;
+  }
   #alert {
     padding-block: 4px;
   }
@@ -2515,6 +2503,9 @@ main.perf {
   .core {
     grid-column: 2;
     grid-row: 1;
+  }
+  .flight > .core {
+    grid-column: 1 / -1;
   }
   .scope {
     min-height: 340px;
@@ -2705,6 +2696,15 @@ main.perf {
   }
   #brief-mission > span {
     white-space: normal;
+  }
+  .speedTape {
+    display: none;
+  }
+  #flight dd {
+    font-size: 1.05rem;
+  }
+  #flight .figure strong {
+    font-size: clamp(30px, 8vw, 38px);
   }
   .scope,
   .projection {

@@ -22,6 +22,28 @@ test("v1 distinguishes absent subframes, unknown enums, zero and invalid gauges"
   assert.equal(clock(3601), "01:00:01");
   assert.equal(clock(null), "—");
 });
+test("space altitude sentinels are gaps, independent of sea level, speed and touchdown", () => {
+  const d = new FrameFixture(),
+    m = new Session();
+  const floatMax = 3.4028234663852886e38;
+  for (const radar of [1_000_000, -1_000_000, floatMax, Infinity, NaN, null]) {
+    const raw = d.next();
+    Object.assign(raw.vehicle.state.flight.instruments, { radar_altitude: radar, altitude: -15, speed: 1e6 });
+    m.accept(raw);
+    assert.equal(m.state.radar, null);
+    assert.equal(m.history.at(-1).radar, null);
+    assert.equal(m.state.altitude, -15);
+    assert.equal(m.state.speed, 1e6);
+  }
+  for (const radar of [999_999, 0]) {
+    const raw = d.next();
+    Object.assign(raw.vehicle.state.flight.instruments, { radar_altitude: radar, altitude: floatMax });
+    m.accept(raw);
+    assert.equal(m.state.radar, radar);
+    assert.equal(m.state.altitude, null);
+    assert.equal(m.state.landed, false);
+  }
+});
 test("only supported face layouts, matching labels, loadout and power", () => {
   for (const [n, expected] of [
     [1, ["全向"]],

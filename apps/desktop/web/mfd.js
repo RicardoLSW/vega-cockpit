@@ -22,6 +22,7 @@
     if (node && node.textContent !== content) node.textContent = content;
   }
   const pct = (v) => fmt(v, "%");
+  const balance = (uec) => (uec == null ? null : `${uec} UEC`);
   const yes = (v, on = "开启", off = "关闭") => (v == null ? "—" : v ? on : off);
   const local = (ms) =>
     Number.isFinite(ms) ? new Date(ms).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
@@ -210,7 +211,7 @@
       <section class="profile"><h3>${icon("person")}个人档案</h3>
         <strong>${esc(s.player)}</strong><p>${esc(s.seat || [null, "步行", "舱外活动", "就座"][s.movement])}</p>
         ${rows([
-          ["余额", s.uec == null ? null : s.uec + " UEC"],
+          ["余额", balance(s.uec)],
           ["犯罪等级", s.crime],
         ])}
         <h3>${icon("life")}生命体征</h3>${meter("生命值", s.health)}${meter("血氧", s.oxygen)}${rows([["心率", fmt(s.heart, " BPM")]])}
@@ -413,7 +414,20 @@
     previousHaptic = level;
   }
   const gearText = [null, "收起", "放下中", "已放下", "收起中"];
-  const ship = `<section class="core" aria-label="战术投影"><div id="bearing" aria-label="航向"></div><div class="scope">${$("airframe").innerHTML}<div id="faces"></div><span id="shipTitle"></span></div><div id="approach" hidden aria-label="进近仪表"></div><div id="health"></div><button id="projectionToggle" hidden></button></section>`;
+  const gauges = `<div id="flight" role="group" aria-label="飞行仪表">
+    <dl><div class="approachGauge"><dt>雷达高度</dt><dd id="radar"></dd></div>
+      <div><dt>海拔高度</dt><dd id="altitude"></dd></div></dl>
+    <div class="speedBlock">${Hud.speedTape}<div class="figure"><small>飞行速度　VEL</small>
+      <strong id="velocity"></strong> <small id="speedUnit">m/s</small>
+      <small id="density"></small><small class="good" hidden id="touchdown">已接地 · 飞行计时停止</small></div></div>
+    <dl><div class="approachGauge"><dt>垂直速度</dt><dd id="vertical"></dd></div>
+      <div><dt>实时过载</dt><dd id="loadFactor"></dd></div></dl>
+  </div>`;
+  const ship = (instruments = "") => `<section class="core" aria-label="战术投影">
+    <div id="bearing" aria-label="航向"></div>${instruments}
+    <div class="scope">${$("airframe").innerHTML}<div id="faces"></div><span id="shipTitle"></span></div>
+    <div id="approach" hidden aria-label="进近仪表"></div><div id="health"></div>
+    <button id="projectionToggle" hidden></button></section>`;
   let inspectShields = false;
   const powerMap = `<section class="schematic"><div id="busHeader"></div><div class="projection">${Hud.blueprint()}</div><div id="systemDetail"></div></section>`;
   let selectedSystem = "powerplants";
@@ -515,13 +529,14 @@
   const layouts = {
     flight:
       `<div class="rail portRail">
-      <section class="brief instruments"><h2>${icon("flight")}飞行仪表<small id="density"></small><small class="good" hidden id="touchdown">已接地 · 飞行计时停止</small></h2>
-        <div id="flight"></div><div id="fuel"></div></section>
-      ${brief("engineering")}${brief("perf")}</div>` +
-      ship +
+      <section class="brief fuelBrief"><h2>${icon("fuel")}燃料与加力</h2><div id="fuel"></div></section>
+      ${brief("engineering")}
+      <section class="brief personBrief"><h2>${icon("person")}角色与环境</h2><div id="brief-person"></div></section>
+      ${brief("perf")}</div>` +
+      ship(gauges) +
       `<div class="rail starboardRail">${brief("combat")}${brief("quantum")}${brief("mission")}${brief("life")}</div>
        <div class="quick wide" id="switches">${deckLink}<div id="switchStates"></div>${customButton}</div>`,
-    combat: stack(defence, combat) + ship + stack(panel("舰体变化 · %", "trend"), activity),
+    combat: stack(defence, combat) + ship() + stack(panel("舰体变化 · %", "trend"), activity),
     engineering:
       panel("系统供电", "supply") +
       powerMap +
@@ -580,12 +595,6 @@
     stopMotion();
     if (name === "flight" || name === "combat") put("bearing", Hud.compass);
     if (name === "flight") {
-      put(
-        "flight",
-        `<div class="speedBlock">${Hud.speedTape}<div class="figure"><small>飞行速度　VEL</small><strong id="velocity"></strong> <small id="speedUnit">m/s</small></div></div>
-        <dl><div><dt>雷达高度</dt><dd id="radar"></dd></div><div><dt>垂直速度</dt><dd id="vertical"></dd></div>
-        <div><dt>海拔高度</dt><dd id="altitude"></dd></div><div><dt>实时过载</dt><dd id="loadFactor"></dd></div></dl>`,
-      );
       inspectShields = false;
       $("projectionToggle").onclick = () => {
         inspectShields = !inspectShields;
@@ -625,7 +634,7 @@
     put(
       "approach",
       `<div class="landingReadouts">
-      <div><small>雷达高度　RAD ALT</small><strong id="landingRadar"></strong> <span>m</span></div>
+      <div><small>雷达高度　RAD ALT</small><strong id="landingRadar"></strong>${radar == null ? "" : " <span>m</span>"}</div>
       <div class="${danger}"><small>垂直速度　V/S</small><strong id="landingVertical"></strong> <span>m/s</span></div>
     </div><div class="landingScene">${Hud.approach(radar, s.gear, s.sinkWarning)}</div>
     <div class="landingState ${danger}"><b>${icon("gear")}起落架 · ${gearText[s.gear] ?? "—"}</b><span>LANDING</span><strong>${condition}</strong></div>`,
@@ -855,6 +864,17 @@
         ["延迟 ms", fmt(d?.network?.ping_ms)],
       ]),
     );
+    put(
+      "brief-person",
+      rows([
+        ["饱食度", pct(s.food)],
+        ["水分", pct(s.water)],
+        ["犯罪等级", s.crime],
+        ["禁火区", yes(s.safe, "是", "否")],
+        ["环境辐射率", fmt(s.radiation, "", 3)],
+        ["余额", balance(s.uec)],
+      ]),
+    );
     text("tag-life", `体温 ${fmt(s.temperature, " °C", 1)}`);
     put(
       "brief-life",
@@ -1027,23 +1047,21 @@
   const pctOf = (x) => (Number.isFinite(x) ? pct(x * 100) : "—");
   function navigation(s) {
     const c = s.contract;
-    put(
-      "contract",
-      c
-        ? `<h3>${esc(c.title)}</h3><p>${esc(c.current_objective?.text)}</p>` +
-            (current !== "life" && c.objectives_total > 0
-              ? meter("可见目标进度", pctNumber(c.objectives_completed, c.objectives_total))
-              : "") +
-            rows([
-              ["委托人", c.giver_name],
-              ["可见目标", `${c.objectives_completed} / ${c.objectives_total}`],
-              [
-                "距截止",
-                c.ends_at_unix_ms == null ? "—" : clock(Math.max(0, (c.ends_at_unix_ms - s.time) / 1000)),
-              ],
-            ])
-        : `<p>${contractHint(s)}</p>`,
-    );
+    const details = c
+      ? `<h3>${esc(c.title)}</h3><p>${esc(c.current_objective?.text)}</p>` +
+        (current !== "life" && c.objectives_total > 0
+          ? meter("可见目标进度", pctNumber(c.objectives_completed, c.objectives_total))
+          : "") +
+        rows([
+          ["委托人", c.giver_name],
+          ["可见目标", `${c.objectives_completed} / ${c.objectives_total}`],
+          ["距截止", c.ends_at_unix_ms == null ? "—" : clock(Math.max(0, (c.ends_at_unix_ms - s.time) / 1000))],
+        ])
+      : `<p>${contractHint(s)}</p>`;
+    const scope = current === "mission"
+      ? `<small>游戏遥测仅提供当前追踪任务。请在游戏内查看全部已接任务，切换追踪后这里会自动同步。</small>`
+      : "";
+    put("contract", details + scope);
     put(
       "location",
       `<h3>${esc(s.path.join("　/　"))}</h3>` +
@@ -1063,7 +1081,7 @@
           ["移动状态", [null, "步行", "舱外活动", "就座"][s.movement]],
           ["座位", s.seat],
           ["职责", [null, "驾驶员", "炮手", "船员"][s.role]],
-          ["余额", s.uec == null ? null : s.uec + " UEC"],
+          ["余额", balance(s.uec)],
         ]),
     );
     put(
@@ -1353,11 +1371,12 @@
         ? rows([
             ["时间", local(point.time)],
             ["速度", fmt(point.speed, " m/s")],
-            ["雷达高度", fmt(point.radar, " m", 1)],
+            // Older recordings may still contain the SDK's in-space placeholder.
+            ["雷达高度", fmt(Vega.altitudeMeters(point.radar), " m", 1)],
             ["垂直速度", fmt(point.vertical, " m/s", 1)],
             ["起落架", gearText[point.gear]],
             ["接地状态", yes(point.landed, "已接地", "未接地")],
-            ["海拔", fmt(point.altitude, " m")],
+            ["海拔", fmt(Vega.altitudeMeters(point.altitude), " m")],
             ["护盾", pct(point.shield)],
             ["过载", fmt(point.g, " G", 1)],
             ["告警", point.alarms.join(" · ")],

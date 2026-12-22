@@ -2,6 +2,8 @@
 // SDK sc-5.0.4 · snake_case is the serde representation of the generated v1 messages.
 const Vega = (() => {
   const num = (x) => (Number.isFinite(x) ? x : null);
+  // sc-5.0.4 fields.toml: alt and radar_alt use the same space sentinel, including FLT_MAX.
+  const altitudeMeters = (x) => (Number.isFinite(x) && Math.abs(x) < 1_000_000 ? x : null);
   const pct = (x) => (num(x) !== null && x >= 0 && x <= 1 ? x * 100 : null);
   const gauge = (g) => (g?.max > 0 && num(g.current) !== null ? pct(g.current / g.max) : null);
   const warning = (x) => (x === 1 ? false : [3, 4, 5, 6].includes(x) ? true : null);
@@ -58,8 +60,8 @@ const Vega = (() => {
       gear: f?.state?.gear,
       speed: num(i?.speed),
       heading: num(i?.heading),
-      altitude: num(i?.altitude),
-      radar: num(i?.radar_altitude),
+      altitude: altitudeMeters(i?.altitude),
+      radar: altitudeMeters(i?.radar_altitude),
       vertical: num(i?.vertical_speed_indicator),
       density: num(i?.atmospheric_density),
       g: num(i?.g_meter?.current),
@@ -455,6 +457,6 @@ const Vega = (() => {
       this.alarms = active;
     }
   }
-  return { Session, normalize, arrange, allowed, clock };
+  return { Session, normalize, altitudeMeters, arrange, allowed, clock };
 })();
 if (typeof module !== "undefined") module.exports = Vega;
