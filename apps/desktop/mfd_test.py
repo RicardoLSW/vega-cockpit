@@ -368,13 +368,19 @@ def cockpit_readouts(page):
     for width, height in [(1280, 720), (768, 1024), (390, 844)]:
         page.set_viewport_size({'width': width, 'height': height})
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        expect(status).to_be_visible()
+        expect(readings.last).to_be_visible()
+        expect(core.locator('#velocity')).to_be_visible()
         assert readings.last.evaluate('el => el.scrollWidth <= el.clientWidth'), width
+        if width >= 1280:
+            expect(status).to_be_in_viewport(ratio=1)
     page.evaluate("window.actorTest = 'partial'")
     expect(readings).to_have_text(['—', '25%', '—', '—', '—', '—'])
     page.evaluate('window.actorTest = null; window.lawTest = true')
     select_frame(page, 'away')
     expect(readings).to_have_text(['78%', '64%', '3', '是', '0.000', '182740 UEC'])
-    expect(core.locator('#velocity')).to_have_text('—')
+    for field in ('velocity', 'radar', 'altitude', 'vertical', 'loadFactor'):
+        expect(core.locator(f'#{field}')).to_have_text('—')
     page.evaluate('window.lawTest = false')
     for scene in ('menu', 'lost'):
         select_frame(page, scene)
