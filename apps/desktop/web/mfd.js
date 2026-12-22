@@ -634,7 +634,7 @@
     put(
       "approach",
       `<div class="landingReadouts">
-      <div><small>雷达高度　RAD ALT</small><strong id="landingRadar"></strong> <span>m</span></div>
+      <div><small>雷达高度　RAD ALT</small><strong id="landingRadar"></strong>${radar == null ? "" : " <span>m</span>"}</div>
       <div class="${danger}"><small>垂直速度　V/S</small><strong id="landingVertical"></strong> <span>m/s</span></div>
     </div><div class="landingScene">${Hud.approach(radar, s.gear, s.sinkWarning)}</div>
     <div class="landingState ${danger}"><b>${icon("gear")}起落架 · ${gearText[s.gear] ?? "—"}</b><span>LANDING</span><strong>${condition}</strong></div>`,
@@ -1371,11 +1371,12 @@
         ? rows([
             ["时间", local(point.time)],
             ["速度", fmt(point.speed, " m/s")],
-            ["雷达高度", fmt(point.radar, " m", 1)],
+            // Older recordings may still contain the SDK's in-space placeholder.
+            ["雷达高度", fmt(Vega.altitudeMeters(point.radar), " m", 1)],
             ["垂直速度", fmt(point.vertical, " m/s", 1)],
             ["起落架", gearText[point.gear]],
             ["接地状态", yes(point.landed, "已接地", "未接地")],
-            ["海拔", fmt(point.altitude, " m")],
+            ["海拔", fmt(Vega.altitudeMeters(point.altitude), " m")],
             ["护盾", pct(point.shield)],
             ["过载", fmt(point.g, " G", 1)],
             ["告警", point.alarms.join(" · ")],
