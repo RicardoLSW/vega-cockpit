@@ -1,15 +1,18 @@
 :root {
   color-scheme: dark;
-  --bg: #030b12;
-  --glass: #081b25;
-  --ink: #ebfcff;
-  --dim: #a6cbd8;
-  --cyan: #74f4ff;
-  --line: #6ce6ff47;
-  --edge: #82eefe96;
-  --series: #20a4ce;
-  --amber: #ffbf76;
-  --danger: #ff887d;
+  --mast: clamp(64px, 8.2dvh, 96px);
+  --status-height: 34px;
+  --bg: #070e16;
+  --glass: #101d29;
+  --ink: #f1f6fa;
+  --dim: #a3b9cc;
+  --cyan: #82dfff;
+  --line: #86b1d237;
+  --edge: #598199;
+  --series: #26a5ce;
+  --amber: #ffbd70;
+  --good: #7be1bd;
+  --danger: #ff9489;
   --pad: clamp(14px, 1.3vw, 24px);
   --gap: clamp(10px, 1.05vw, 20px);
   --digits: "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif;
@@ -38,27 +41,18 @@ body {
   min-height: 100dvh;
   max-width: 2280px;
   overflow-wrap: anywhere;
-  padding: 0 clamp(14px, 2vw, 46px) env(safe-area-inset-bottom);
+  --gutter: clamp(12px, 1.2vw, 28px);
+  padding: env(safe-area-inset-top) max(var(--gutter), env(safe-area-inset-right))
+    env(safe-area-inset-bottom) max(var(--gutter), env(safe-area-inset-left));
   isolation: isolate;
 }
-body::before,
-body::after {
+body::before {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: -2;
-  pointer-events: none;
-}
-body::before {
-  background:
-    linear-gradient(#03101ac2, transparent 28%, #04121d33 52%, #010812ee 100%),
-    url(orbit.webp) center/cover;
-}
-body::after {
   z-index: -1;
-  background:
-    radial-gradient(ellipse at center, #061d2c30 22%, #03202d1a 58%, #01070dd9 99%),
-    repeating-linear-gradient(#64dfee06 0 1px, transparent 1px 4px);
+  pointer-events: none;
+  background: linear-gradient(#070e16 2%, #08122266 45%, #070e16 96%), url(orbit.webp) center/cover;
 }
 button,
 input,
@@ -74,7 +68,7 @@ input[readonly] {
   appearance: none;
   border: 1px solid var(--line);
   border-radius: 0;
-  background: #0d334777;
+  background: #142332;
   min-height: 40px;
   cursor: pointer;
   padding: 6px 13px;
@@ -94,7 +88,7 @@ button {
 }
 button:hover:not(:disabled),
 select:hover {
-  background-color: #17627a99;
+  background-color: #213b50;
   border-color: var(--cyan);
   color: white;
 }
@@ -108,7 +102,7 @@ button:active:not(:disabled) {
 button[aria-pressed="true"],
 button.picked {
   color: var(--cyan);
-  background-color: #14647b52;
+  background-color: #173347;
   border-color: var(--edge);
 }
 :focus-visible {
@@ -143,26 +137,23 @@ h2,
   gap: 12px;
 }
 header {
-  min-height: clamp(64px, 8.2dvh, 96px);
+  min-height: var(--mast);
   gap: 1.6vw;
   position: relative;
   margin-bottom: var(--gap);
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(90deg, #0d3d5245, transparent 50%, #10597029);
 }
-header::after {
-  content: "";
-  position: absolute;
-  bottom: -2px;
-  left: 0;
-  height: 3px;
-  width: 11%;
-  background: var(--cyan);
-  box-shadow: 0 0 14px #44d9ff80;
+#stationName {
+  margin: 0;
+  font-size: 1.14rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
 }
 .brand {
+  white-space: nowrap;
   font:
-    900 italic clamp(22px, 2vw, 36px)/1 "Arial Black",
+    900 italic clamp(20px, 1.65vw, 30px)/1 "Arial Black",
     sans-serif;
   letter-spacing: 0.13em;
   gap: 7px;
@@ -170,7 +161,6 @@ header::after {
 }
 .brand svg {
   width: 1.35em;
-  filter: drop-shadow(0 0 5px #81f5ff5e);
 }
 .identity {
   flex: 1;
@@ -185,10 +175,11 @@ header::after {
   text-overflow: ellipsis;
 }
 .identity b {
-  font-size: 1.15rem;
+  font-size: 1.04rem;
   letter-spacing: 0.04em;
 }
 .identity span {
+  flex: none;
   color: var(--amber);
   font: 600 0.9rem var(--tech);
   letter-spacing: 0.08em;
@@ -196,17 +187,19 @@ header::after {
   background: #61381745;
   padding: 3px 8px;
 }
-.identity small::before {
-  content: "⌖";
-  margin-right: 6px;
-  color: var(--cyan);
+.identity .glyph {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: -0.25em;
+  width: 1.15em;
+  height: 1.15em;
 }
 .tools {
   margin-left: auto;
   gap: 7px;
 }
 #source {
-  color: var(--cyan);
+  color: var(--good);
   font-size: 0.89rem;
   margin-right: 0.6rem;
 }
@@ -216,8 +209,7 @@ header::after {
   width: 7px;
   height: 7px;
   background: currentColor;
-  box-shadow: 0 0 9px currentColor;
-  transform: rotate(45deg);
+  border-radius: 50%;
   margin: 0 9px 2px 2px;
 }
 #openWrist,
@@ -228,10 +220,13 @@ header::after {
   justify-content: center;
   gap: 6px;
 }
-#openWrist {
-  background: linear-gradient(115deg, #27667780, #10314650);
-  color: var(--ink);
-  border-color: var(--edge);
+.tools button {
+  background: transparent;
+  border-color: transparent;
+}
+.tools #follow[aria-pressed="false"] {
+  color: var(--amber);
+  border-color: #ffbb725c;
 }
 #openWrist .glyph {
   color: var(--cyan);
@@ -249,7 +244,7 @@ nav,
 nav {
   position: relative;
   margin-top: var(--gap);
-  background: linear-gradient(90deg, transparent, #0c425966, transparent);
+  background: #0e1a26;
   border-block: 1px solid var(--line);
 }
 nav button,
@@ -263,7 +258,7 @@ nav button,
   padding: 6px 3px;
   white-space: nowrap;
   position: relative;
-  background: #0b2a3866;
+  background: transparent;
   color: var(--dim);
   font-size: 0.94rem;
 }
@@ -278,17 +273,16 @@ nav button small {
   color: #78aabf;
 }
 nav button[aria-current] {
-  color: var(--ink);
-  background: linear-gradient(0deg, #14586cb5, #0f465c7a);
-  box-shadow:
-    inset 0 -3px var(--cyan),
-    inset 0 1px #8ff8ff8c;
-  clip-path: var(--cut);
+  color: var(--amber);
+  background: #332920;
+  box-shadow: inset 0 -3px currentColor;
 }
-nav button[aria-current] .glyph,
+nav button[aria-current]:hover {
+  color: var(--amber);
+  background-color: #463729;
+}
 nav button[aria-current] small {
-  color: var(--cyan);
-  filter: drop-shadow(0 0 5px #66edff75);
+  color: inherit;
 }
 nav .glyph {
   width: 1.7em;
@@ -297,16 +291,26 @@ nav .glyph {
 #alert,
 #toast {
   padding: 0.5rem 1rem;
-  background: linear-gradient(90deg, #49202bd9, #251320ca);
-  border-left: 3px solid currentColor;
+  background: #401e26;
+  border-left: 4px solid currentColor;
   color: var(--danger);
   font-weight: bold;
   margin-bottom: var(--gap);
 }
+#alert {
+  position: sticky;
+  top: env(safe-area-inset-top);
+  z-index: 2;
+}
 #alert::before {
-  content: "▲  ALERT　/　";
-  font: 600 0.92rem var(--tech);
-  letter-spacing: 0.08em;
+  content: "▲  告警";
+  display: inline-block;
+  padding: 2px 9px;
+  margin-right: 12px;
+  font-size: 0.9rem;
+  letter-spacing: 0.06em;
+  color: #260a10;
+  background: var(--danger);
 }
 #toast {
   position: fixed;
@@ -320,7 +324,7 @@ nav .glyph {
   z-index: 4;
 }
 footer {
-  min-height: 34px;
+  min-height: var(--status-height);
   color: #92bbce;
   font-size: 0.79rem;
   letter-spacing: 0.05em;
@@ -373,27 +377,12 @@ main.engineering {
   position: relative;
   isolation: isolate;
   padding: var(--pad);
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+.wristPane {
   clip-path: var(--cut);
-  background: linear-gradient(130deg, var(--edge), #27738b55 15%, #41bedc8f 90%, var(--edge));
-}
-.panel::before,
-.quick::before,
-.wristPane::before {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  clip-path: inherit;
-  background: linear-gradient(118deg, #062434ed, #031522ed 72%, #092638eb);
-  z-index: -1;
-}
-.panel::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 16%;
-  height: 2px;
-  background: var(--edge);
+  border-block-color: var(--cyan);
 }
 .panel {
   display: flex;
@@ -425,16 +414,15 @@ h2 {
 }
 h2::before {
   content: "";
-  width: 12px;
-  height: 1em;
-  background: repeating-linear-gradient(90deg, var(--cyan) 0 3px, transparent 3px 6px);
-  transform: skew(-24deg);
+  width: 4px;
+  height: 0.95em;
+  background: var(--cyan);
   flex: none;
 }
 .code {
   margin-left: auto;
   font: normal 0.8rem var(--tech);
-  color: #84bdcd;
+  color: var(--dim);
   letter-spacing: 0.14em;
 }
 h3 {
@@ -489,7 +477,6 @@ dd {
 .where strong {
   font: 500 clamp(38px, 3.7vw, 78px)/1.05 var(--digits);
   color: var(--ink);
-  text-shadow: 0 0 15px #5bc4ea44;
 }
 .speedBlock {
   display: grid;
@@ -501,7 +488,8 @@ dd {
   padding: 0;
 }
 .speedBlock .figure strong {
-  font-size: clamp(38px, min(4vw, 5.6vh), 76px);
+  font-size: clamp(44px, min(5vw, 7.6vh), 90px);
+  letter-spacing: -0.025em;
 }
 .speedBlock .figure small:first-child {
   letter-spacing: 0.07em;
@@ -533,20 +521,13 @@ main.flight {
   --inset: clamp(9px, 1.1vw, 19px);
   --brief-gap: clamp(4px, 0.57vh, 10px);
   --strip-height: clamp(98px, 13.5vh, 160px);
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.72fr) minmax(0, 1fr);
 }
 .rail {
   display: grid;
-  grid-template-rows: auto auto auto minmax(min-content, var(--strip-height));
-  border-block: 1px solid var(--edge);
-  background: linear-gradient(110deg, #092738f5, #03131ff0 72%);
-  clip-path: var(--cut);
-}
-.portRail {
-  border-left: 2px solid var(--edge);
-}
-.starboardRail {
-  border-right: 2px solid var(--edge);
+  grid-template-rows: repeat(3, 1fr) minmax(min-content, var(--strip-height));
+  background: var(--glass);
+  border: 1px solid var(--line);
 }
 .brief {
   display: flex;
@@ -556,9 +537,24 @@ main.flight {
   border-bottom: 1px solid var(--line);
 }
 .brief > div {
-  margin-block: auto;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: space-evenly;
+}
+#brief-person dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 1.5em;
 }
 @media (min-width: 1001px) {
+  #brief-person,
+  #brief-engineering {
+    align-content: stretch;
+  }
+  #brief-person dl {
+    align-items: center;
+  }
   .brief:last-child {
     border: 0;
   }
@@ -577,7 +573,7 @@ main.flight {
 }
 .brief h2 {
   margin-inline: calc(-1 * var(--inset));
-  background: linear-gradient(95deg, #15536c7a, transparent);
+  color: var(--ink);
 }
 .brief h2:not(:has(button)),
 .brief h2 button {
@@ -603,11 +599,6 @@ main.flight {
 .brief h2 span {
   font: 1.5rem/1 var(--digits);
 }
-#brief-person dl {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 1.5em;
-}
 #brief-person dl > div {
   padding-block: 0.1em;
 }
@@ -626,7 +617,7 @@ main.flight {
   align-items: center;
   padding: var(--brief-gap) 0;
   border-block: 1px solid var(--line);
-  background: linear-gradient(90deg, transparent, #0d394ca8, transparent);
+  background: #0d1c2bbf;
 }
 #flight dl > div {
   display: block;
@@ -635,7 +626,7 @@ main.flight {
 }
 #flight dd {
   text-align: center;
-  font: 600 1.25rem/1.25 var(--digits);
+  font: 600 clamp(1.25rem, 1.62vw, 1.6rem)/1.2 var(--digits);
 }
 #density,
 #touchdown {
@@ -677,19 +668,18 @@ main.flight {
 }
 #brief-engineering {
   gap: 5px;
-  flex: 1;
 }
 [data-power] {
   display: flex;
   align-items: center;
   gap: 0.5em;
-  background: #11415770;
+  background: #192a39;
   padding: 4px 0 4px 0.55em;
   font-size: 0.9rem;
   white-space: nowrap;
 }
 [data-power] b {
-  color: var(--cyan);
+  color: var(--good);
   width: 1em;
   text-align: center;
 }
@@ -728,7 +718,7 @@ main.flight {
 }
 .threats span {
   text-align: center;
-  background: #123548;
+  background: #192a39;
   color: var(--dim);
   white-space: nowrap;
   padding-block: 5px;
@@ -766,7 +756,6 @@ main.flight {
   font-size: 1rem;
 }
 #brief-mission {
-  display: grid;
   gap: var(--brief-gap);
 }
 #brief-mission > b {
@@ -797,14 +786,16 @@ progress {
   height: 9px;
   margin-top: 7px;
   border: 0;
-  background: #284355;
-  mask: repeating-linear-gradient(90deg, black 0 calc(4% - 2px), transparent calc(4% - 2px) 4%);
+  background: #2b4051;
+  border-radius: 0 3px 3px 0;
+  overflow: hidden;
 }
 progress::-webkit-progress-bar {
-  background: #284355;
+  background: #2b4051;
 }
 progress::-webkit-progress-value {
-  background: linear-gradient(90deg, #1683aa, #63eff4);
+  background: var(--series);
+  border-radius: 0 3px 3px 0;
 }
 progress::-moz-progress-bar {
   background: var(--cyan);
@@ -813,7 +804,7 @@ progress::-moz-progress-bar {
   margin-top: 0.9rem;
 }
 #fuel .meter:nth-child(3) progress::-webkit-progress-value {
-  background: linear-gradient(90deg, #b47539, var(--amber));
+  background: var(--amber);
 }
 /* The central scope floats without a card or bezel. */
 .core,
@@ -830,7 +821,7 @@ progress::-moz-progress-bar {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: radial-gradient(ellipse at center, #09435c8a, #02131bd4 56%, #04131a4f 73%, transparent);
+  background: radial-gradient(ellipse, #18375070, #070e16ad 65%, transparent);
   pointer-events: none;
 }
 #bearing {
@@ -843,6 +834,7 @@ progress::-moz-progress-bar {
 }
 #bearing b {
   font: 600 clamp(19px, 1.65vw, 32px)/1.1 var(--digits);
+  color: var(--amber);
   letter-spacing: 0.04em;
 }
 #bearing small {
@@ -875,6 +867,7 @@ progress::-moz-progress-bar {
 .scope > svg {
   inset: 5% 0;
   height: 90%;
+  color: #83bedb;
 }
 .scope::before,
 .projection::before {
@@ -1006,54 +999,41 @@ progress::-moz-progress-bar {
 .scope.noShip > svg {
   opacity: 0.14;
 }
-#half,
-#hullShape {
-  color: var(--cyan);
-  stroke-linejoin: round;
+/* Dim only the engineering airframe layers, keeping circuit labels and leaders legible. */
+.projection > svg > use {
+  filter: saturate(0.65) brightness(0.65);
 }
-#half path[fill],
-#hullShape > path[fill]:not([fill="none"]) {
-  fill: #14607b;
-  stroke: #80faff;
-  stroke-width: 0.95;
+.reticle {
+  color: #91c6d9;
 }
-#half path:nth-child(3n) {
-  fill: #103448;
-}
-#half path[fill="url(#alloy)"] {
-  fill: #267f97;
-  stroke: #abffff;
-  stroke-width: 1.2;
-}
-#half path[fill="url(#glass)"],
-#hullShape > path[fill="url(#glass)"] {
-  fill: #061e2a;
-  stroke: #e2ffff;
-}
-#half path[fill="url(#grate)"] {
-  fill: url(#grate);
-}
-#half path[fill="url(#jet)"],
-#hullShape path[fill="url(#jet)"] {
-  fill: url(#jet);
-  stroke: none;
-}
-#half path[stroke]:not([stroke="none"]) {
-  stroke: #a1fdff;
-}
-#hullShape {
-  filter: drop-shadow(0 0 4px #2ee5ff80);
+.scope.noShip #shipTitle {
+  display: block;
+  bottom: 50%;
+  right: 0;
+  left: 0;
+  max-width: none;
+  background: var(--bg);
+  padding: 6px;
+  font-size: 1rem;
 }
 .shieldArc {
   stroke: currentColor;
+  stroke-width: 10;
   color: var(--cyan);
-  filter: drop-shadow(0 0 4px #30dfff8a);
+}
+.shieldTrack {
+  stroke: #33495b;
+}
+.shieldArc.danger .shieldTrack {
+  stroke: currentColor;
+  stroke-dasharray: 2 4;
+  opacity: 0.7;
 }
 .face {
   position: absolute;
   padding: 4px 8px;
-  color: #bbe9f3;
-  background: #061f2bd9;
+  color: var(--dim);
+  background: #0a1622eb;
   line-height: 1.2;
   min-width: 70px;
   letter-spacing: 0.04em;
@@ -1096,6 +1076,10 @@ progress::-moz-progress-bar {
   position: absolute;
   bottom: 2.5%;
   right: 1%;
+  white-space: nowrap;
+  max-width: 33%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.8rem;
   letter-spacing: 0.05em;
   color: var(--dim);
@@ -1109,7 +1093,7 @@ progress::-moz-progress-bar {
 #health .meter {
   margin: 0;
   padding: 9px 13px;
-  background: linear-gradient(90deg, #103449bf, #021827ab);
+  background: #0d1c2bbf;
   border-top: 1px solid var(--edge);
 }
 #health .meter b {
@@ -1121,17 +1105,20 @@ progress::-moz-progress-bar {
 #health progress::-webkit-progress-value {
   background: var(--cyan);
 }
+#health .meter:first-child progress::-webkit-progress-value {
+  background: #c6d8e6;
+}
 .warning {
   color: var(--cyan);
   min-height: 46px;
   font-size: 1rem;
-  background: linear-gradient(90deg, #114758e8, #14506922);
+  background: #192a39;
   padding: 8px 12px;
   border-left: 2px solid currentColor;
   gap: 10px;
 }
 .warning.danger {
-  background: linear-gradient(90deg, #742e32aa, #57242122);
+  background: #49212c;
 }
 .stores {
   gap: 10px;
@@ -1142,7 +1129,7 @@ progress::-moz-progress-bar {
   grid-template-columns: auto 1fr;
   align-items: center;
   padding: 10px 6px;
-  background: #14446463;
+  background: #192a39;
   border: 1px solid var(--line);
   text-align: center;
 }
@@ -1197,9 +1184,6 @@ progress::-moz-progress-bar {
   gap: 0;
   padding: 10px 0;
 }
-.quick::before {
-  background: #03141fef;
-}
 .consoleLink {
   display: grid;
   place-content: center;
@@ -1228,8 +1212,8 @@ progress::-moz-progress-bar {
   width: 1.8em;
   height: 1.8em;
 }
-.quick [data-active="true"] .glyph {
-  filter: drop-shadow(0 0 6px #00ccee80);
+.quick [data-active="true"] b {
+  color: var(--cyan);
 }
 .quick b {
   font-size: 0.94rem;
@@ -1265,9 +1249,9 @@ progress::-moz-progress-bar {
 }
 #supply button[aria-pressed="true"] {
   color: var(--ink);
-  background: linear-gradient(90deg, #1679949e, #17516742);
-  border-color: var(--edge);
-  border-left: 3px solid var(--cyan);
+  background: #352b21;
+  border-color: #ffbd7066;
+  border-left: 3px solid var(--amber);
 }
 #supply button:hover {
   background-color: #184663;
@@ -1278,7 +1262,10 @@ progress::-moz-progress-bar {
   font: normal 0.85rem var(--tech);
 }
 #supply .glyph {
-  color: var(--cyan);
+  color: var(--dim);
+}
+#supply button[aria-pressed="true"] .glyph {
+  color: var(--amber);
 }
 #supply small,
 .annunciator small {
@@ -1292,11 +1279,10 @@ progress::-moz-progress-bar {
   height: 7px;
   margin: 0 8px 1px 0;
   background: currentColor;
-  box-shadow: 0 0 6px currentColor;
 }
 #supply [data-state="on"] small,
 .annunciator.good small {
-  color: var(--cyan);
+  color: var(--good);
 }
 .annunciator {
   border-bottom: 1px solid #507d9455;
@@ -1354,9 +1340,6 @@ progress::-moz-progress-bar {
   background-size: 23px 23px;
   background-image:
     linear-gradient(#56dffc40 1px, transparent 1px), linear-gradient(90deg, #56dffc40 1px, transparent 1px);
-}
-.projection #hullShape {
-  filter: none;
 }
 .orbits {
   fill: none;
@@ -1430,8 +1413,25 @@ progress::-moz-progress-bar {
 /* Secondary stations and dialogs */
 #keys {
   grid-template-columns: repeat(4, 1fr);
-  grid-auto-rows: minmax(105px, 1fr);
+  grid-auto-rows: minmax(118px, 1fr);
   flex: 1;
+}
+#keys > p {
+  grid-column: 1 / -1;
+  place-self: center;
+}
+@media (min-width: 681px) {
+  #keys:not(:has(.key:nth-child(4))) {
+    grid-template-columns: repeat(auto-fit, minmax(26%, 1fr));
+    grid-auto-rows: minmax(150px, 38dvh);
+    align-content: center;
+    width: min(100%, 940px);
+    margin-inline: auto;
+  }
+  .key:only-child {
+    width: min(100%, 460px);
+    justify-self: center;
+  }
 }
 .key {
   display: flex;
@@ -1451,12 +1451,6 @@ progress::-moz-progress-bar {
   font-size: 0.94rem;
   margin-top: 6px;
   color: var(--cyan);
-}
-#route .figure {
-  margin-top: 25px;
-}
-#route strong {
-  font: 500 clamp(42px, 5vw, 92px) var(--digits);
 }
 .plot {
   width: 100%;
@@ -1651,23 +1645,46 @@ dialog p {
     min-height: 40px;
   }
 }
-#linkButton,
+#linkButton {
+  border-color: var(--line);
+}
 #connect {
   border-color: var(--cyan);
-  color: var(--cyan);
-  background-color: #14566a88;
+  color: var(--bg);
+  background: var(--cyan);
   font-weight: 600;
 }
+#connect:hover:not(:disabled) {
+  background: #b4edff;
+}
+#connect:focus-visible {
+  outline-color: var(--bg);
+}
 #connectionDialog {
-  width: min(610px, 96%);
+  width: min(560px, 96%);
   max-height: 95dvh;
   padding: clamp(16px, 2.1vw, 28px);
-  background: linear-gradient(135deg, #092a3c, #04131e 68%);
-  box-shadow: 0 18px 60px #000b;
   border-top: 3px solid var(--cyan);
 }
 #connectionDialog::backdrop {
-  background: #01080edb;
+  background: linear-gradient(#070e16c9, #070e16b0), url(orbit.webp) center/cover;
+}
+@media (min-width: 840px) {
+  #connectionDialog[open]:has(.steps:not([hidden])) {
+    display: grid;
+    width: min(900px, 95%);
+    grid-template-columns: 0.85fr 1.3fr;
+    column-gap: 2rem;
+  }
+  #connectionDialog > .line:first-child,
+  .linkReadout {
+    grid-column: 1 / -1;
+  }
+  .steps {
+    grid-area: 3 / 1 / span 7;
+    padding-right: 2rem;
+    border-right: 1px solid var(--line);
+  }
 }
 #dismissLink {
   font-size: 1.35rem;
@@ -1703,14 +1720,20 @@ dialog p {
   font-size: 0.86rem;
   color: var(--cyan);
 }
-.steps {
-  padding-left: 1.6rem;
-  font-size: 0.92rem;
-  color: var(--dim);
+.steps h3 {
+  border-top: none;
+  padding: 0;
   margin: 15px 0 0;
 }
+.steps ol {
+  margin: 0;
+  padding-left: 1.5rem;
+  font-size: 0.92rem;
+  color: var(--dim);
+  line-height: 1.6;
+}
 .steps li {
-  margin-top: 8px;
+  margin-top: 0.8rem;
   padding-inline-start: 4px;
 }
 .steps li::marker {
@@ -1789,14 +1812,6 @@ dialog p {
   }
 }
 @media (max-width: 680px) {
-  .tools:has(#linkButton:not([hidden])) #source {
-    grid-column: 1/3;
-    grid-row: 1;
-  }
-  .tools #linkButton {
-    grid-column: 3/5;
-    grid-row: 1;
-  }
   #connectionDialog .code {
     display: none;
   }
@@ -1821,7 +1836,7 @@ main.perf {
 }
 .perf .figure {
   margin: 2vh 0;
-  background: linear-gradient(100deg, #17547988, transparent);
+  background: #192a39;
   padding: 1.5rem;
   border-inline-start: 3px solid var(--cyan);
 }
@@ -1884,21 +1899,55 @@ main.perf {
   letter-spacing: 0.08em;
 }
 .navFocus dl {
-  background: linear-gradient(90deg, #05192480, #16435680, #05192480);
+  background: #0d1c2bd9;
   padding: 8px 14px;
   border-top: 1px solid var(--edge);
 }
 .navFocus dd {
   font-size: 1.1rem;
 }
+.quantum .navFocus > svg {
+  color: var(--cyan);
+  width: 100%;
+}
+.quantum .navFocus:has(.untargeted) :is(.destination, .vector) {
+  visibility: hidden;
+}
+.endpoints {
+  display: flex;
+  justify-content: space-between;
+}
+.endpoints > div {
+  width: 37%;
+}
+.endpoints b {
+  display: block;
+  font-size: clamp(1.25rem, 1.85vw, 2rem);
+  font-weight: 500;
+  line-height: 1.4;
+  max-height: 2.8em;
+  overflow: auto;
+  scrollbar-width: thin;
+}
 #route .figure {
-  margin-top: 0;
+  margin-block: clamp(20px, 5vh, 64px);
+  padding: 0;
 }
 #route strong {
-  font-size: clamp(3rem, 4.1vw, 5em);
+  font-size: clamp(3.2rem, 6.2vw, 7rem);
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 #route .figure small {
-  margin-bottom: 5px;
+  color: var(--amber);
+  letter-spacing: 0.18em;
+  margin-bottom: 6px;
+}
+#route dd {
+  font: 600 1.35rem var(--digits);
+}
+#progress h3 {
+  margin-top: 0;
 }
 #environment .readouts {
   display: grid;
@@ -1919,7 +1968,7 @@ main.perf {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
-  background: #0e405582;
+  background: #192a39;
   padding: 0 0.8rem;
   margin-bottom: 0.4rem;
 }
@@ -1941,7 +1990,7 @@ main.perf {
 :is(.quantum, .mission) #contract p {
   padding: 1rem;
   border-left: 2px solid var(--cyan);
-  background: #0e405582;
+  background: #192a39;
   color: var(--ink);
   margin: 1.5rem 0 2rem;
 }
@@ -1968,6 +2017,12 @@ main.perf {
     align-self: center;
     min-height: 68%;
   }
+  /* A long contract must not push the jump countdown off the display. */
+  .quantum #contract {
+    max-height: 60dvh;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
 }
 /* Personal projector */
 #wrist {
@@ -1993,7 +2048,7 @@ main.perf {
 .wristPane {
   width: min(1220px, 100%);
   padding: clamp(16px, 2.4vw, 38px);
-  background: linear-gradient(105deg, #89faffba, #03608f6b 30%, #0589b483 68%, #b1ffffa6);
+  background: radial-gradient(ellipse at 50% 110%, #11364c, var(--glass) 70%);
   --cut: polygon(
     0 36px,
     36px 0,
@@ -2005,12 +2060,6 @@ main.perf {
     0 calc(100% - 30px)
   );
   z-index: 1;
-}
-.wristPane::before {
-  background:
-    repeating-linear-gradient(#64dfee09 0 1px, transparent 1px 4px),
-    radial-gradient(ellipse at 50% 110%, #24c8ff80, transparent 60%),
-    linear-gradient(100deg, #032337ee, #043653b8 50%, #02283dee);
 }
 .wristHead {
   border-bottom: 1px solid var(--edge);
@@ -2185,10 +2234,64 @@ main.perf {
     grid-row: 1;
   }
 }
-@media (max-width: 1320px) {
+/* Give wide displays a bank of station keys instead of two stacked bottom bars.
+   Flex accommodates both the nine local stations and the seven read-only LAN stations. */
+@media (min-width: 1151px) and (min-height: 640px) {
+  body {
+    display: grid;
+    grid-template-columns: clamp(86px, 6.9vw, 116px) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+    column-gap: var(--gap);
+  }
+  header,
+  footer {
+    grid-column: 1 / -1;
+  }
+  #alert {
+    grid-area: 2 / 2;
+  }
+  main {
+    grid-area: 3 / 2;
+  }
+  nav {
+    grid-area: 2 / 1 / 4;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin-top: 0;
+    border: 1px solid var(--line);
+    position: sticky;
+    top: var(--gap);
+    max-height: calc(100dvh - var(--mast) - var(--gap) - var(--status-height));
+  }
+  nav button {
+    flex: 1;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 0.86rem;
+  }
+  nav button + button {
+    border-top: 1px solid var(--line);
+  }
+  nav button[aria-current] {
+    box-shadow: inset 3px 0 currentColor;
+  }
+  nav button small {
+    top: 5px;
+    right: 5px;
+    font-size: 10px;
+  }
+  nav .glyph {
+    width: 1.9em;
+    height: 1.9em;
+  }
+}
+@media (max-width: 1150px), (max-height: 639px) {
   nav button small {
     display: none;
   }
+}
+@media (max-width: 1320px) {
   .tools {
     gap: 5px;
   }
@@ -2241,9 +2344,8 @@ main.perf {
     --gap: 10px;
     --pad: 14px;
     font-size: 15px;
-  }
-  header {
-    min-height: 60px;
+    --mast: 60px;
+    --status-height: 28px;
   }
   nav button {
     min-height: 54px;
@@ -2288,17 +2390,12 @@ main.perf {
   #shipTitle {
     font-size: 0.75rem;
   }
-  footer {
-    min-height: 28px;
-  }
 }
 @media (max-height: 780px) and (min-width: 1001px) {
   :root {
     --gap: 8px;
     --pad: 11px;
-  }
-  header {
-    min-height: 53px;
+    --mast: 53px;
   }
   nav button {
     min-height: 48px;
@@ -2309,6 +2406,18 @@ main.perf {
   .panel > h2 {
     margin-bottom: 7px;
     padding-bottom: 6px;
+  }
+  #point dl {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    column-gap: 1em;
+  }
+  #point dl > div {
+    display: block;
+    padding-block: 2px;
+  }
+  #point dd {
+    text-align: left;
   }
   .weapon {
     padding-top: 5px;
@@ -2426,6 +2535,9 @@ main.perf {
   }
 }
 @media (max-width: 1000px) {
+  :root {
+    scroll-padding-block: 60px calc(76px + env(safe-area-inset-bottom));
+  }
   header {
     flex-wrap: wrap;
     padding: 12px 0;
@@ -2450,7 +2562,7 @@ main.perf {
     position: sticky;
     bottom: 0;
     padding-block: 4px;
-    background: #041621fa;
+    background: var(--bg);
     z-index: 3;
   }
   nav button {
@@ -2468,7 +2580,7 @@ main.perf {
     display: contents;
   }
   .brief {
-    background: #061d2bed;
+    background: var(--glass);
     border: 1px solid var(--line);
     padding: 10px 14px 14px;
     --inset: 14px;
@@ -2478,20 +2590,27 @@ main.perf {
   .brief h2 button {
     min-height: 40px;
   }
-  .combatBrief,
-  .engineeringBrief {
+  /* Keep the threat summary immediately after the flight instruments. */
+  .combatBrief {
+    order: 0;
+  }
+  .fuelBrief {
     order: 1;
   }
   .quantumBrief,
   .missionBrief {
     order: 2;
   }
-  .lifeBrief,
-  .perfBrief {
+  .engineeringBrief,
+  .lifeBrief {
     order: 3;
   }
-  #switches {
+  .personBrief,
+  .perfBrief {
     order: 4;
+  }
+  #switches {
+    order: 5;
   }
   main.engineering > .schematic {
     grid-row: 1;
@@ -2599,8 +2718,8 @@ main.perf {
     font-size: 15px;
   }
   body {
-    padding-inline: 11px;
-    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+    --gutter: 11px;
+    padding-bottom: calc(68px + env(safe-area-inset-bottom));
   }
   .identity {
     gap: 6px;
@@ -2611,24 +2730,49 @@ main.perf {
   .identity b {
     font-size: 0.97rem;
   }
+  header {
+    display: grid;
+    grid-template-columns: 1fr 1.3fr 1fr 44px 44px;
+    gap: 7px 4px;
+    padding-block: 10px 6px;
+  }
+  #stationName {
+    display: none;
+  }
   .brand {
-    font-size: 19px;
+    font-size: clamp(13px, 3.8vw, 19px);
     padding-left: 0;
+    gap: 4px;
+  }
+  .brand svg {
+    flex: none;
   }
   .tools {
-    display: grid;
-    grid-template-columns: 1fr 1fr 42px 42px;
-    gap: 5px;
+    display: contents;
+  }
+  .identity {
+    grid-column: 2 / 4;
+    justify-content: center;
+  }
+  .identity span {
+    padding: 2px 5px;
+    font-size: 0.8rem;
   }
   .tools #source {
-    grid-column: 1/-1;
+    grid-column: 4 / 6;
     grid-row: 1;
-    overflow-wrap: normal;
+    margin: 0;
+    font-size: 0.8rem;
+    text-align: right;
   }
-  #follow,
-  #openWrist {
-    padding-inline: 3px;
-    font-size: 0.85rem;
+  .tools:has(#linkButton[hidden]) #follow {
+    grid-column: span 2;
+  }
+  .tools button,
+  .tools:has(#linkButton:not([hidden])) button {
+    padding-inline: 1px;
+    font-size: clamp(12px, 3.3vw, 14px);
+    border-color: var(--line);
   }
   button,
   select {
@@ -2643,6 +2787,7 @@ main.perf {
     grid-template-columns: repeat(9, minmax(78px, 1fr));
     overflow: auto;
     scrollbar-width: none;
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
     padding-bottom: calc(4px + env(safe-area-inset-bottom));
   }
   nav button {
@@ -2656,9 +2801,25 @@ main.perf {
   .combat > .stack:nth-child(3) {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* Keep the environment next to the character, ahead of the chart and mission. */
-  .life > .stack:nth-child(2) {
+  /* On the handheld, read shields before the weapons list and air before account details. */
+  .combat > .stack:first-child,
+  .life > .stack:first-child {
+    display: contents;
+  }
+  .life > .stack:first-child > .panel:last-child {
     order: 1;
+  }
+  .life > .stack:nth-child(2) {
+    order: 2;
+  }
+  .quantum .navFocus {
+    padding: 5px 0;
+  }
+  .quantum .navFocus > svg {
+    max-height: 150px;
+  }
+  #route .figure {
+    margin-block: 18px;
   }
   #environment .helmet {
     display: none;
@@ -2673,6 +2834,66 @@ main.perf {
   }
   .combat > .core {
     grid-row: 2;
+  }
+  .combat .scope {
+    aspect-ratio: auto;
+    height: clamp(240px, 35dvh, 350px);
+  }
+  .combat .panel:has(#defence) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+  }
+  .combat .panel:has(#defence) h2 {
+    font-size: 1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .combat .panel:has(#defence) .code {
+    display: none;
+  }
+  #defence {
+    display: contents;
+  }
+  .warning {
+    font-size: 0.9rem;
+    min-height: 30px;
+    padding: 5px 8px;
+  }
+  #defence dl {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.7fr;
+  }
+  #defence dl > div {
+    display: block;
+    text-align: center;
+    padding: 0;
+    border: 0;
+  }
+  #defence dd {
+    text-align: center;
+    font-size: 0.94rem;
+  }
+  .stores {
+    grid-column: 1 / -1;
+    margin-top: 0;
+  }
+  .stores > * {
+    grid-template-columns: auto 1fr auto;
+    padding: 6px 11px;
+  }
+  .stores .glyph {
+    display: block;
+    margin: 0;
+    width: 1.3rem;
+    height: 1.3rem;
+  }
+  .stores strong {
+    font-size: 1.6rem;
   }
   .quick {
     grid-template-columns: 1fr auto;
@@ -2729,6 +2950,8 @@ main.perf {
   }
   #keys {
     grid-template-columns: 1fr 1fr;
+    grid-auto-rows: minmax(135px, auto);
+    align-content: start;
   }
   .key button:first-child {
     font-size: 1rem;
@@ -2865,6 +3088,67 @@ main.perf {
   .projector {
     bottom: -2vh;
     width: 125vw;
+  }
+}
+@media (max-width: 360px) {
+  .brand {
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  header {
+    grid-template-columns: 56px 1fr 58px 44px 44px;
+  }
+  #openWrist .glyph {
+    display: none;
+  }
+}
+/* Phone landscape: place flight data beside the scope, not a screen above it. */
+@media (min-width: 681px) and (max-width: 1000px) and (max-height: 520px) {
+  header {
+    flex-wrap: nowrap;
+    min-height: 50px;
+    padding: 4px 0;
+  }
+  #stationName,
+  .identity small,
+  .brand b,
+  .speedTape {
+    display: none;
+  }
+  .identity {
+    justify-content: flex-start;
+    padding: 0;
+  }
+  .tools {
+    width: auto;
+    flex: none;
+  }
+  nav button {
+    min-height: 48px;
+    padding: 3px 0;
+  }
+  .flight > .core {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    gap: 0 var(--gap);
+  }
+  .flight .scope,
+  #approach {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    min-height: clamp(210px, 63dvh, 320px);
+  }
+  .landingScene {
+    min-height: 100px;
+  }
+  #projectionToggle {
+    right: calc(50% + var(--gap) / 2);
+  }
+  #flight dd {
+    font-size: 1.06rem;
+  }
+  #flight .figure strong {
+    font-size: 36px;
   }
 }
 @media (forced-colors: active) {

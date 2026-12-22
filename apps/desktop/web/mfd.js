@@ -433,8 +433,10 @@
   let selectedSystem = "powerplants";
   const phases = [null, "已关闭", "待机", "启动与校准", "航行中", "冷却"];
   const mission = panel("当前追踪任务", "contract");
-  const navFocus = (title, target) =>
-    `<section class="navFocus"><h2>${title}</h2>${Hud.globe.replaceAll("azimuth", "navAzimuth")}<div id="${target}"></div></section>`;
+  const locationFocus = `<section class="navFocus"><h2>位置层级 · 非实时星图</h2>
+    ${Hud.globe.replaceAll("azimuth", "navAzimuth")}<div id="location"></div></section>`;
+  const transit = `<section class="navFocus" aria-label="量子航程">
+    ${$("transit").innerHTML}<div id="route"><div id="endpoints" class="endpoints"></div><div id="arrival"></div></div></section>`;
   const combat = panel("武器编组", "weapons");
   const defence = panel("自卫系统", "defence");
   const activity = panel("战斗时间轴", "events");
@@ -532,9 +534,9 @@
       <section class="brief fuelBrief"><h2>${icon("fuel")}燃料与加力</h2><div id="fuel"></div></section>
       ${brief("engineering")}
       <section class="brief personBrief"><h2>${icon("person")}角色与环境</h2><div id="brief-person"></div></section>
-      ${brief("perf")}</div>` +
+      ${brief("life")}</div>` +
       ship(gauges) +
-      `<div class="rail starboardRail">${brief("combat")}${brief("quantum")}${brief("mission")}${brief("life")}</div>
+      `<div class="rail starboardRail">${brief("combat")}${brief("quantum")}${brief("mission")}${brief("perf")}</div>
        <div class="quick wide" id="switches">${deckLink}<div id="switchStates"></div>${customButton}</div>`,
     combat: stack(defence, combat) + ship() + stack(panel("舰体变化 · %", "trend"), activity),
     engineering:
@@ -542,11 +544,8 @@
       powerMap +
       panel("告警指示灯", "lights") +
       panel("六轴反馈 · 阻力 / 阻尼", "axes", "wide"),
-    quantum:
-      stack(panel("量子引擎", "progress"), panel("航段信息", "leg")) +
-      navFocus("量子航程 · 计划抵达", "route") +
-      mission,
-    mission: mission + navFocus("位置层级 · 非实时星图", "location") + panel("角色与经济", "actor"),
+    quantum: stack(panel("量子引擎", "progress"), panel("航段信息", "leg")) + transit + mission,
+    mission: mission + locationFocus + panel("角色与经济", "actor"),
     life:
       stack(panel("生命体征", "vitals"), panel("角色信息", "actor")) +
       stack(panel("心率 · BPM", "trend"), mission) +
@@ -563,20 +562,27 @@
       `<section class="panel"><h2>飞行回放 · 速度 m/s</h2><div id="trend"></div><input type="range" id="cursor" min="0" value="0" aria-label="回放时间"><div id="point"></div></section>` +
       panel("事件日志", "events"),
   };
+  function revealStation() {
+    // The selected key may be outside the bottom strip after rotating a tablet or phone.
+    const active = nav.querySelector("[aria-current]");
+    if (active && nav.scrollWidth > nav.clientWidth)
+      nav.scrollLeft = active.offsetLeft - nav.offsetLeft + (active.clientWidth - nav.clientWidth) / 2;
+  }
+  window.addEventListener("resize", revealStation);
   function station(name) {
     if (name === current) return;
     current = name;
     editing = false;
     first = null;
     replay = null;
+    text("stationName", views[name]);
     $("station").className = name;
     $("station").innerHTML = layouts[name];
     for (const btn of nav.children) {
       if (btn.dataset.view === name) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     }
-    const active = nav.querySelector("[aria-current]");
-    nav.scrollLeft = active.offsetLeft - nav.offsetLeft + (active.clientWidth - nav.clientWidth) / 2;
+    revealStation();
     if (!$("wrist").open) window.scrollTo(0, 0);
     if (name === "engineering") {
       $("supply").innerHTML = Object.entries(powerNames)
@@ -653,9 +659,12 @@
       $("approach").mode = null;
       put("approach", "");
     }
-    $("shipTitle").textContent = s.ship
-      ? `${s.seat || "座位未知"}　/　${{ 1: "全向盾", 2: "双面盾", 4: "四面盾" }[s.faces.length] || "护盾未知"}`
-      : "无可用舰船数据";
+    text(
+      "shipTitle",
+      s.ship
+        ? `${s.seat || "座位未知"} · ${{ 1: "全向盾", 2: "双面盾", 4: "四面盾" }[s.faces.length] || "护盾未知"}`
+        : "无可用舰船数据",
+    );
     $("faces").parentElement.classList.toggle("noShip", !s.ship);
     const n = s.faces.length;
     const angles = n === 4 ? [-90, 90, 180, 0] : [-90, 90];
@@ -668,12 +677,11 @@
             a = angles[j] - half,
             b = angles[j] + half;
           const path = `M${polar(a)} A161 161 0 ${n === 1 ? 1 : 0} 1 ${polar(b)}`;
-          return (
-            `<path d="${path}" stroke="#1a4557" stroke-width="9"/>` +
-            (v == null
-              ? ""
-              : `<g class="shieldArc ${low ? "danger" : ""}"><path d="${path}" pathLength="100" stroke-dasharray="${v} 100" stroke-width="9" opacity=".4"/><path d="${path}" pathLength="100" stroke-dasharray="${v} 100" stroke-width="2.5" transform="scale(1.017)"/></g>`)
-          );
+          // The whole sector stays marked on a low face, including when its fill reaches zero.
+          return `<g class="shieldArc ${low ? "danger" : ""}">
+            <path class="shieldTrack" d="${path}"/>
+            ${v == null ? "" : `<path d="${path}" pathLength="100" stroke-dasharray="${v} 100"/>`}
+          </g>`;
         })
         .join(""),
     );
@@ -682,7 +690,7 @@
       s.faces
         .map(
           ({ name, value: v, low }, j) =>
-            `<span class="face f${j} ${low ? "danger" : ""}">${name}盾 <b>${pct(v)}</b></span>`,
+            `<span class="face f${j} ${low ? "danger" : ""}">${low ? "! " : ""}${name}盾 <b>${pct(v)}</b></span>`,
         )
         .join(""),
     );
@@ -1090,10 +1098,16 @@
         meter("引擎启动", s.spool) +
         meter("目标校准", s.calibration),
     );
+    // Keep long, scrollable names mounted while the time and distance count down.
+    $("endpoints")?.classList.toggle("untargeted", !s.destination);
     put(
-      "route",
-      `<h3>${esc(s.path.at(-1))}　→　${esc(s.destination)}</h3>` +
-        value("剩余时间", clock(s.eta)) +
+      "endpoints",
+      `<div><small>当前位置</small><b>${esc(s.path.at(-1))}</b></div>
+       <div><small>目的地</small><b>${esc(s.destination)}</b></div>`,
+    );
+    put(
+      "arrival",
+      value("抵达倒计时", clock(s.eta)) +
         rows([
           ["剩余距离", s.remaining == null ? null : fmt(s.remaining / 1000, " km")],
           ["预计抵达 · 本地", s.eta == null ? null : local(s.time + s.eta * 1000)],
@@ -1418,9 +1432,12 @@
       $("manageDevices").disabled = !ready && !devices?.active;
       $("record").disabled = $("purge").disabled || (!ready && !recording);
     }
+    const mode = s.mode || [null, "步行", "舱外活动", "就座"][s.movement] || [null, "主菜单", "加载中", "游戏中"][s.game];
     put(
       "identity",
-      `<b>${esc(s.ship || s.player)}</b><span>${esc(s.mode || [null, "步行", "舱外活动", "就座"][s.movement] || [null, "主菜单", "加载中", "游戏中"][s.game])}</span><small>${esc(s.path.at(-1))}</small>`,
+      (s.ship || s.player ? `<b>${esc(s.ship || s.player)}</b>` : "") +
+        (mode ? `<span>${esc(mode)}</span>` : "") +
+        (s.path.length ? `<small>${icon("location")}${esc(s.path.at(-1))}</small>` : ""),
     );
     $("alert").hidden = !session.alarms.length;
     const alerts = session.alarms.join("　/　");

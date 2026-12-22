@@ -415,6 +415,48 @@ def cockpit_readouts(page):
     page.close()
 
 
+def station_layout(page):
+    """Desktop selector leaves room for instruments; mobile puts time-critical data first."""
+    test_bridge(page)
+    page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
+    page.fill('#secret', 'test-only')
+    page.click('#connect')
+    expect(page.locator('main.flight')).to_be_visible()
+    for width, height in [(1280, 720), (1440, 900)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        nav = page.locator('nav').bounding_box()
+        assert nav['x'] + nav['width'] <= page.locator('main').bounding_box()['x']
+        expect(page.locator('nav button').last).to_be_in_viewport(ratio=1)
+        expect(page.locator('#switches')).to_be_in_viewport(ratio=1)
+    page.keyboard.press('9')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    expect(page.locator('nav [data-view=log]')).to_be_in_viewport(ratio=0.99)
+    page.keyboard.press('0')
+    expect(page.locator('#follow')).to_have_attribute('aria-pressed', 'true')
+
+    def above_navigation(selector):
+        # Intersection with the viewport alone does not exclude the fixed bottom strip.
+        expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+        page.wait_for_function('''selector => document.querySelector(selector).getBoundingClientRect().bottom
+            <= document.querySelector('nav').getBoundingClientRect().top''', arg=selector)
+
+    select_frame(page, 'damage')
+    expect(page.locator('main.combat .face.danger')).to_contain_text('后盾')
+    above_navigation('.stores')
+    above_navigation('.face.danger')
+    page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+    expect(page.locator('#alert')).to_be_in_viewport(ratio=1)
+    select_frame(page, 'travel')
+    expect(page.locator('#route')).to_contain_text('奥丽森')
+    above_navigation('#route .figure')
+    page.keyboard.press('4')
+    select_frame(page, 'lost')
+    expect(page.locator('#route')).not_to_contain_text('奥丽森')
+    expect(page.locator('#route .figure strong')).to_have_text('—')
+    assert 'trigger' not in page.evaluate('calls')
+    page.close()
+
+
 def exercise_overview(page):
     page.click('nav [data-view=flight]')  # Pin the overview through combat and quantum transitions.
     cockpit = page.locator('main.flight')
@@ -729,6 +771,7 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
+            station_layout(browser.new_page())
             cockpit_readouts(browser.new_page())
             life_readouts(browser.new_page())
             remembered_link(browser.new_page())
