@@ -181,6 +181,19 @@ def test_bridge(page):
           delete state.power.coolers;
         }
         if (frame?.actor?.state && 'tracked' in window) frame.actor.state.tracked_contract=window.tracked;
+        if (window.actorTest && frame?.actor) {
+          const {state, vitals} = frame.actor;
+          state.uec_balance = '9223372036854775807';
+          vitals.hunger = {current: 0, max: 40};
+          vitals.thirst = {current: 1, max: 4};
+          if (window.actorTest === 'partial') {
+            delete state.crime_stat;
+            delete state.uec_balance;
+            delete state.location;
+            delete frame.actor.environment;
+            vitals.hunger.max = 0;
+          }
+        }
         if (window.lawTest && frame?.actor) {
           frame.actor.state.crime_stat=3;
           frame.actor.environment.ambient_radiation_rate=0;
@@ -334,6 +347,54 @@ def remembered_link(page):
     page.close()
 
 
+def cockpit_readouts(page):
+    test_bridge(page)
+    page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
+    page.fill('#secret', 'test-only')
+    page.click('#connect')
+    page.click('nav [data-view=flight]')
+    core = page.locator('main.flight .core')
+    for field in ('bearing', 'velocity', 'radar', 'altitude', 'vertical', 'loadFactor', 'density', 'health'):
+        expect(core.locator(f'#{field}')).to_be_visible()
+    expect(core.locator('#faces .face').first).to_be_visible()
+    expect(core.locator('#density')).to_contain_text('0.18 kg/m³')
+    status = page.locator('#brief-person')
+    expect(status.locator('dt')).to_have_text(['饱食度', '水分', '犯罪等级', '禁火区', '环境辐射率', '余额'])
+    readings = status.locator('dd')
+    normal = ['78%', '64%', '0', '否', '0.020', '182740 UEC']
+    expect(readings).to_have_text(normal)
+    page.evaluate("window.actorTest = 'limits'")
+    expect(readings).to_have_text(['0%', '25%', '0', '否', '0.020', '9223372036854775807 UEC'])
+    for width, height in [(1280, 720), (768, 1024), (390, 844)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        assert readings.last.evaluate('el => el.scrollWidth <= el.clientWidth'), width
+    page.evaluate("window.actorTest = 'partial'")
+    expect(readings).to_have_text(['—', '25%', '—', '—', '—', '—'])
+    page.evaluate('window.actorTest = null; window.lawTest = true')
+    select_frame(page, 'away')
+    expect(readings).to_have_text(['78%', '64%', '3', '是', '0.000', '182740 UEC'])
+    expect(core.locator('#velocity')).to_have_text('—')
+    page.evaluate('window.lawTest = false')
+    for scene in ('menu', 'lost'):
+        select_frame(page, scene)
+        expect(readings).to_have_text(['—'] * 6)
+        select_frame(page, 'normal')
+        expect(readings).to_have_text(normal)
+    page.set_viewport_size({'width': 1280, 'height': 720})
+    select_frame(page, 'landing')
+    expect(core.locator('#landingRadar')).to_be_visible()
+    expect(core.locator('#velocity')).to_be_visible()
+    expect(core.locator('#radar')).to_be_hidden()
+    assert page.evaluate('document.documentElement.scrollHeight <= innerHeight')
+    page.click('#projectionToggle')
+    expect(core.locator('#radar')).to_be_visible()
+    expect(core.locator('#faces .face').first).to_be_visible()
+    page.click('nav [data-view=combat]')
+    expect(page.locator('#flight, #brief-person')).to_have_count(0)
+    page.close()
+
+
 def exercise_overview(page):
     page.click('nav [data-view=flight]')  # Pin the overview through combat and quantum transitions.
     cockpit = page.locator('main.flight')
@@ -411,8 +472,11 @@ def tracked_mission(page):
     page.wait_for_function('(before) => fixture.t >= before + 2', arg=frame)
     page.click('[data-open=mission]')
     expect(page.locator('#contract')).to_contain_text('航标检修')
+    expect(page.locator('main.mission')).to_contain_text('仅提供当前追踪任务')
     page.evaluate('window.tracked = null')
     expect(page.locator('#contract')).to_contain_text('未追踪任务')
+    expect(page.locator('main.mission')).not_to_contain_text('航标检修')
+    expect(page.locator('main.mission')).to_contain_text('全部已接任务')
     page.click('nav [data-view=flight]')
     expect(brief).not_to_contain_text('航标检修')
     expect(brief).to_contain_text('未追踪任务')
@@ -645,6 +709,7 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
+            cockpit_readouts(browser.new_page())
             life_readouts(browser.new_page())
             remembered_link(browser.new_page())
             exercise(browser.new_page())
