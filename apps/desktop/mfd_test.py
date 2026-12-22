@@ -428,6 +428,17 @@ def station_layout(page):
         assert nav['x'] + nav['width'] <= page.locator('main').bounding_box()['x']
         expect(page.locator('nav button').last).to_be_in_viewport(ratio=1)
         expect(page.locator('#switches')).to_be_in_viewport(ratio=1)
+    # The normal fixture has four faces. Rotation must not collapse their labels onto the ship.
+    expect(page.locator('#faces .face')).to_have_count(4)
+    expect(page.locator('#arcs .shieldArc')).to_have_count(4)
+    for width, height in [(390, 844), (844, 390), (768, 1024)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        page.wait_for_function('''() => {
+            const box = selector => document.querySelector(selector).getBoundingClientRect();
+            const ship = box('.shipMark');
+            return box('.f0').bottom < ship.top && box('.f1').top > ship.bottom &&
+                   box('.f2').right < ship.left && box('.f3').left > ship.right;
+        }''')
     page.keyboard.press('9')
     page.set_viewport_size({'width': 390, 'height': 844})
     expect(page.locator('nav [data-view=log]')).to_be_in_viewport(ratio=0.99)
@@ -500,11 +511,20 @@ def exercise_overview(page):
     select_frame(page, 'partial')
     expect(page.locator('#speedUnit')).to_have_text('m/s')
     expect(page.locator('.flightRoute b').last).to_have_text('目的地 —')
+    # Missing QT fuel is not an empty tank. The other two live dials remain independent.
+    fuel = page.locator('#fuel .fuelDial')
+    expect(fuel).to_have_count(3)
+    quantum = fuel.filter(has_text='量子燃料')
+    expect(quantum.locator('b')).to_have_text('—')
+    expect(quantum.locator('path')).to_have_count(0)
+    for label in ('氢燃料', '加力储备'):
+        expect(fuel.filter(has_text=label).locator('path').first).to_be_visible()
     expect(page.locator('#brief-perf strong')).to_have_text(['—', '—', '—'])
     expect(page.locator('#brief-combat .threats span')).to_have_text(['导弹 —', '受击 —', '接近 —'])
     select_frame(page, 'lost')
     expect(cockpit).to_be_visible()
     expect(cockpit).not_to_contain_text('医疗物资')
+    expect(cockpit.locator('.fuelDial path, .shieldArc, .face')).to_have_count(0)
     expect(cockpit.locator('[data-power][data-state=unknown]')).to_have_count(9)
     expect(page.locator('#brief-life')).not_to_contain_text('98%')
     select_frame(page, 'normal')
@@ -732,8 +752,11 @@ def exercise(page):
         select_frame(page, scene)
         expect(page.locator('#faces .face')).to_have_count(count)
     page.click('nav [data-view=deck]')
+    expect(page.locator('#keys button[data-action] > svg.glyph')).to_have_count(2)
+    expect(page.locator('[data-action=v_toggle_landing_system] small')).to_have_text('收起')
     page.click('#edit')
     page.click('[data-action=v_lights]')
+    expect(page.locator('#keys .picked')).to_have_attribute('data-action', 'v_lights')
     page.click('[data-action=v_toggle_landing_system]')
     page.click('#edit')
     expect(page.locator('#keys button').first).to_have_attribute('data-action', 'v_lights')

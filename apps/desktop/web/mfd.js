@@ -415,17 +415,24 @@
   }
   const gearText = [null, "收起", "放下中", "已放下", "收起中"];
   const gauges = `<div id="flight" role="group" aria-label="飞行仪表">
-    <dl><div class="approachGauge"><dt>雷达高度</dt><dd id="radar"></dd></div>
-      <div><dt>海拔高度</dt><dd id="altitude"></dd></div></dl>
-    <div class="speedBlock">${Hud.speedTape}<div class="figure"><small>飞行速度　VEL</small>
-      <strong id="velocity"></strong> <small id="speedUnit">m/s</small>
+    <dl><div class="approachGauge"><dt><b>R-ALT</b> 雷达高度</dt><dd id="radar"></dd></div>
+      <div><dt><b>ALT</b> 海拔高度</dt><dd id="altitude"></dd></div></dl>
+    <div class="speedBlock">${Hud.speedTape}<div class="figure">
+      <small><b>SPD</b> 速度 <span id="speedUnit">m/s</span></small>
+      <strong id="velocity"></strong>
       <small id="density"></small><small class="good" hidden id="touchdown">已接地 · 飞行计时停止</small></div></div>
-    <dl><div class="approachGauge"><dt>垂直速度</dt><dd id="vertical"></dd></div>
-      <div><dt>实时过载</dt><dd id="loadFactor"></dd></div></dl>
+    <dl><div class="approachGauge"><dt><b>V/S</b> 垂直速度</dt><dd id="vertical"></dd></div>
+      <div><dt><b>G</b> 实时过载</dt><dd id="loadFactor"></dd></div></dl>
   </div>`;
   const ship = (instruments = "") => `<section class="core" aria-label="战术投影">
     <div id="bearing" aria-label="航向"></div>${instruments}
-    <div class="scope">${$("airframe").innerHTML}<div id="faces"></div><span id="shipTitle"></span></div>
+    <div class="scope">
+      <svg viewBox="-200 -200 400 400" aria-hidden="true">
+        <g id="arcs" fill="none"></g>
+        <path class="shipMark" d="M0-53 9-33 13-8 25 2 28-17 33-8 34 10 43 18 43 28 17 21 13 35 21 43 21 48 0 42 -21 48 -21 43 -13 35 -17 21 -43 28 -43 18 -34 10 -33-8 -28-17 -25 2 -13-8 -9-33Z"/>
+      </svg>
+      <div id="faces"></div><span id="shipTitle"></span>
+    </div>
     <div id="approach" hidden aria-label="进近仪表"></div><div id="health"></div>
     <button id="projectionToggle" hidden></button></section>`;
   let inspectShields = false;
@@ -520,8 +527,9 @@
   };
   const customButton = `<button class="customize" data-custom="deck" aria-haspopup="dialog" aria-label="自定义操控台状态栏" title="自定义操控台状态栏">${icon("settings")}</button>`;
   // Keep navigation controls mounted when only telemetry changes, including keyboard focus.
+  const stationCodes = { engineering: "PWR", life: "VITAL", combat: "DEF", quantum: "QD", mission: "MSN", perf: "PERF" };
   const brief = (key) => `<section class="brief ${key}Brief">
-    <h2><button data-open="${key}" aria-label="打开${views[key]}">${icon(key)}${views[key]}
+    <h2><button data-open="${key}" aria-label="打开${views[key]}"><b>${stationCodes[key]}</b>${views[key]}
       <small id="tag-${key}"></small><span aria-hidden="true">›</span></button></h2>
     <div id="brief-${key}"></div></section>`;
   const deckLink =
@@ -531,9 +539,9 @@
   const layouts = {
     flight:
       `<div class="rail portRail">
-      <section class="brief fuelBrief"><h2>${icon("fuel")}燃料与加力</h2><div id="fuel"></div></section>
+      <section class="brief fuelBrief"><h2><b>FUEL</b>燃料与加力</h2><div id="fuel"></div></section>
       ${brief("engineering")}
-      <section class="brief personBrief"><h2>${icon("person")}角色与环境</h2><div id="brief-person"></div></section>
+      <section class="brief personBrief"><h2><b>PILOT</b>角色与环境</h2><div id="brief-person"></div></section>
       ${brief("life")}</div>` +
       ship(gauges) +
       `<div class="rail starboardRail">${brief("combat")}${brief("quantum")}${brief("mission")}${brief("perf")}</div>
@@ -665,7 +673,6 @@
         ? `${s.seat || "座位未知"} · ${{ 1: "全向盾", 2: "双面盾", 4: "四面盾" }[s.faces.length] || "护盾未知"}`
         : "无可用舰船数据",
     );
-    $("faces").parentElement.classList.toggle("noShip", !s.ship);
     const n = s.faces.length;
     const angles = n === 4 ? [-90, 90, 180, 0] : [-90, 90];
     const polar = (a) => [161 * Math.cos((a * Math.PI) / 180), 161 * Math.sin((a * Math.PI) / 180)].join(" ");
@@ -852,7 +859,7 @@
       `<div class="threats">${threats
         .map(
           ([name, active, warning]) =>
-            `<span class="${active ? "danger" : ""}">${active ? `! ${warning}` : `${name} ${active === false ? "无警报" : "—"}`}</span>`,
+            `<span class="${active ? "danger" : active === false ? "clear" : ""}">${active ? `! ${warning}` : `${name} ${active === false ? "无警报" : "—"}`}</span>`,
         )
         .join("")}</div>` +
         trio([
@@ -934,6 +941,17 @@
         : `<span>${contractHint(s)}</span>`,
     );
   }
+  // All three resources have a measured ratio. Leave the scale blank for an absent reading.
+  function fuelDial(label, value) {
+    const reading = Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+    const arc = 'd="M15.36 70 A40 40 0 1 1 84.64 70" pathLength="100"';
+    return `<div class="fuelDial" title="${label} ${pct(reading)}">
+      <svg viewBox="0 0 100 78" aria-hidden="true" fill="none" stroke-width="11">
+        ${reading == null ? "" : `<path ${arc} stroke="var(--track)"/>
+          <path ${arc} stroke="var(--series)" stroke-dasharray="${reading} 100"/>
+          <path ${arc} stroke="var(--glass)" stroke-dasharray="1 9" stroke-dashoffset=".5" stroke-width="13"/>`}
+      </svg><b>${pct(reading)}</b><small>${label}</small></div>`;
+  }
   function instruments(s) {
     systemsBrief(s);
     routeBrief(s);
@@ -942,9 +960,9 @@
     $("density").hidden = !$("touchdown").hidden;
     put(
       "fuel",
-      meter("氢燃料", s.hydrogen) +
-        meter("量子燃料", s.quantum) +
-        meter("加力储备", s.boost) +
+      fuelDial("氢燃料", s.hydrogen) +
+        fuelDial("量子燃料", s.quantum) +
+        fuelDial("加力储备", s.boost) +
         `<small class="line">氢续航 · 估算 <b>${clock(s.endurance)}</b></small>`,
     );
     if (source !== "mirror") {
@@ -1228,9 +1246,20 @@
         .map((name) => {
           const [label, k] = buttons[name];
           const v = s.switches[k] ?? s.power[k];
-          const text = k === "ping" ? "单次" : yes(v);
           const hold = actions.find((a) => a.action_name === name).holdable;
-          return `<div class="key" data-active="${v === true}"><button data-action="${esc(name)}" ${!editing && !can(name) ? "disabled" : ""} class="${first === name ? "picked" : ""}">${icon(k)}<b>${esc(label)}</b><small>${text}</small></button>${!editing && hold ? `<button data-action="${esc(name)}" data-hold="800" ${can(name, 800) ? "" : "disabled"}>保持 0.8 秒</button>` : ""}</div>`;
+          // Lock/unlock are distinct commands sharing one feedback field, not two toggles.
+          const toggle = k !== "ping" && k !== "lock";
+          let feedback = yes(v);
+          if (k === "gear") feedback = gearText[s.gear] ?? "—";
+          if (k === "lock") feedback = yes(v, "当前已锁", "当前已解锁");
+          if (k === "ping") feedback = "单次";
+          const light = toggle && typeof v === "boolean" ? `<i class="indicator" aria-hidden="true"></i>` : "";
+          return `<div class="key" data-active="${toggle && v === true}">
+            <button data-action="${esc(name)}" ${!editing && !can(name) ? "disabled" : ""} class="${first === name ? "picked" : ""}">
+              ${icon(name === "v_unlock_all_doors" ? "unlock" : k)}<b>${esc(label)}</b><small>${light}${feedback}</small>
+            </button>
+            ${!editing && hold ? `<button data-action="${esc(name)}" data-hold="800" ${can(name, 800) ? "" : "disabled"}>保持 0.8 秒</button>` : ""}
+          </div>`;
         })
         .join("") || "<p>无可用动作</p>",
     );

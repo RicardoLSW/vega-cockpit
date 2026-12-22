@@ -18,6 +18,7 @@ const Hud = (() => {
     gear: "M12 3v12M6 3h12M4 9h16m-13 0-3 8m13-8 3 8M2 17h4v4H2Zm16 0h4v4h-4ZM10 15h4v5h-4Z",
     doors: "M3 20V4h18v16ZM12 4v16M5 12h4m6 0h4",
     lock: "M5 10h14v11H5Zm3 0V7a4 4 0 0 1 8 0v3m-4 4v3",
+    unlock: "M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0M12 14v3",
     lights: "M4 6h6l3 4v4l-3 4H4L2 9ZM16 8l5-3m-5 7h6m-6 4 5 3",
     cruise: "M2 17a10 10 0 1 1 20 0M12 15l6-9M4 14h2m2-6 1 2m3-5v3M7 20h10",
     coupled: "M8 8l3-3a5 5 0 0 1 8 8l-3 3m0-8-8 8m0-8-3 3a5 5 0 0 0 8 8l3-3",
@@ -134,8 +135,6 @@ const Hud = (() => {
   function blueprint() {
     const machine = document.getElementById("airframe").content.querySelector("svg").cloneNode(true);
     machine.setAttribute("viewBox", "-270 -195 540 390");
-    machine.querySelector(".reticle").remove();
-    machine.querySelector("#arcs").remove();
     const hull = machine.querySelector("#hullShape");
     machine.querySelector("defs").append(hull);
     const rings = ticks(4, (i) => `<ellipse rx="${110 + i * 41}" ry="${60 + i * 23}" cy="19"/>`);

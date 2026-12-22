@@ -2,20 +2,27 @@
   color-scheme: dark;
   --mast: clamp(64px, 8.2dvh, 96px);
   --status-height: 34px;
-  --bg: #070e16;
-  --glass: #101d29;
-  --ink: #f1f6fa;
-  --dim: #a3b9cc;
-  --cyan: #82dfff;
-  --line: #86b1d237;
-  --edge: #598199;
-  --series: #26a5ce;
-  --amber: #ffbd70;
-  --good: #7be1bd;
-  --danger: #ff9489;
+  /* StarDeck: black key faces, blue instruments, separate warning and drive channels. */
+  --bg: #101216;
+  --glass: #020305;
+  --ink: #f2f7ff;
+  --dim: #a0bbd9;
+  --cyan: #69b6ff;
+  --series: #449ce9;
+  --track: #172a42;
+  --line: #263a51;
+  --edge: #427fba;
+  --frame: #234e79;
+  --amber: #ffba4a;
+  --good: #47e4b2;
+  --danger: #ff8477;
+  --drive: #c6a4ff;
+  --key-radius: 12px;
+  --key-gap: clamp(6px, 0.75dvh, 10px);
+  --label: "Bahnschrift Condensed", "DIN Condensed", "Arial Narrow", var(--digits);
   --pad: clamp(14px, 1.3vw, 24px);
   --gap: clamp(10px, 1.05vw, 20px);
-  --digits: "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif;
+  --digits: "Bahnschrift SemiCondensed", "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif;
   --tech: Consolas, "SFMono-Regular", monospace;
   --cut: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
   font:
@@ -46,14 +53,6 @@ body {
     env(safe-area-inset-bottom) max(var(--gutter), env(safe-area-inset-left));
   isolation: isolate;
 }
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(#070e16 2%, #08122266 45%, #070e16 96%), url(orbit.webp) center/cover;
-}
 button,
 input,
 select {
@@ -67,8 +66,8 @@ input[type="password"],
 input[readonly] {
   appearance: none;
   border: 1px solid var(--line);
-  border-radius: 0;
-  background: #142332;
+  border-radius: 6px;
+  background: #0a1421;
   min-height: 40px;
   cursor: pointer;
   padding: 6px 13px;
@@ -88,7 +87,7 @@ button {
 }
 button:hover:not(:disabled),
 select:hover {
-  background-color: #213b50;
+  background-color: #142a42;
   border-color: var(--cyan);
   color: white;
 }
@@ -97,12 +96,12 @@ button:disabled {
   cursor: not-allowed;
 }
 button:active:not(:disabled) {
-  background-color: #1f8ca6aa;
+  background-color: #234e79;
 }
 button[aria-pressed="true"],
 button.picked {
   color: var(--cyan);
-  background-color: #173347;
+  background-color: #102238;
   border-color: var(--edge);
 }
 :focus-visible {
@@ -244,8 +243,7 @@ nav,
 nav {
   position: relative;
   margin-top: var(--gap);
-  background: #0e1a26;
-  border-block: 1px solid var(--line);
+  background: var(--bg);
 }
 nav button,
 #apps button {
@@ -258,8 +256,9 @@ nav button,
   padding: 6px 3px;
   white-space: nowrap;
   position: relative;
-  background: transparent;
-  color: var(--dim);
+  background: var(--glass);
+  border-radius: var(--key-radius);
+  color: var(--ink);
   font-size: 0.94rem;
 }
 nav button b {
@@ -270,16 +269,13 @@ nav button small {
   top: 3px;
   right: 6px;
   font: 11px var(--tech);
-  color: #78aabf;
+  color: var(--dim);
 }
-nav button[aria-current] {
-  color: var(--amber);
-  background: #332920;
-  box-shadow: inset 0 -3px currentColor;
-}
+nav button[aria-current],
 nav button[aria-current]:hover {
-  color: var(--amber);
-  background-color: #463729;
+  color: var(--cyan);
+  background: #041121;
+  box-shadow: inset 0 0 0 3px var(--series);
 }
 nav button[aria-current] small {
   color: inherit;
@@ -372,13 +368,13 @@ main.engineering {
   grid-column: 1/-1;
 }
 .panel,
-.quick,
 .wristPane {
   position: relative;
   isolation: isolate;
   padding: var(--pad);
   background: var(--glass);
-  border: 1px solid var(--line);
+  border: 1px solid #222931;
+  border-radius: var(--key-radius);
 }
 .wristPane {
   clip-path: var(--cut);
@@ -387,6 +383,7 @@ main.engineering {
 .panel {
   display: flex;
   flex-direction: column;
+  border-inline: 2px solid var(--frame);
 }
 .panel.line {
   flex-direction: row;
@@ -421,9 +418,9 @@ h2::before {
 }
 .code {
   margin-left: auto;
-  font: normal 0.8rem var(--tech);
+  font: 700 1.16rem/1 var(--label);
   color: var(--dim);
-  letter-spacing: 0.14em;
+  letter-spacing: 0.03em;
 }
 h3 {
   font-size: 1.4rem;
@@ -480,31 +477,29 @@ dd {
 }
 .speedBlock {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
 }
 .speedBlock .figure {
   grid-column: 2;
-  padding: 0;
+  padding: 8px 0;
 }
-.speedBlock .figure strong {
-  font-size: clamp(44px, min(5vw, 7.6vh), 90px);
-  letter-spacing: -0.025em;
-}
-.speedBlock .figure small:first-child {
-  letter-spacing: 0.07em;
-  color: var(--cyan);
+#velocity {
+  display: block;
+  font-size: clamp(42px, min(4.8vw, 7.8vh), 90px);
+  letter-spacing: -0.02em;
+  margin-block: 0.05em;
 }
 .speedTape {
   width: 100%;
-  max-width: 72px;
-  height: clamp(72px, 10vh, 120px);
+  max-width: 65px;
+  height: clamp(72px, 12vh, 128px);
   justify-self: end;
-  stroke: var(--edge);
+  stroke: var(--series);
 }
 .speedTape text,
 .tape text {
-  fill: #abd9e5;
+  fill: var(--dim);
   font: 12px var(--tech);
   stroke: none;
   text-anchor: end;
@@ -516,7 +511,7 @@ dd {
   justify-content: space-around;
   flex: 1;
 }
-/* Two continuous instrument rails leave the central projection unobstructed. */
+/* The side banks follow the wide touch strips; primary readings use individual keys. */
 main.flight {
   --inset: clamp(9px, 1.1vw, 19px);
   --brief-gap: clamp(4px, 0.57vh, 10px);
@@ -526,15 +521,23 @@ main.flight {
 .rail {
   display: grid;
   grid-template-rows: repeat(3, 1fr) minmax(min-content, var(--strip-height));
-  background: var(--glass);
-  border: 1px solid var(--line);
+  gap: var(--key-gap);
 }
 .brief {
   display: flex;
   flex-direction: column;
   gap: var(--brief-gap);
   padding: var(--brief-gap) var(--inset) calc(var(--brief-gap) + 3px);
-  border-bottom: 1px solid var(--line);
+  background: var(--glass);
+  border-radius: var(--key-radius);
+  border-inline: 2px solid var(--frame);
+}
+.quantumBrief,
+.quantum .panel:has(#progress) {
+  border-inline-color: #7251a6;
+}
+.brief:has(.danger, [data-state="off"]) {
+  border-inline-color: var(--danger);
 }
 .brief > div {
   flex: 1;
@@ -555,25 +558,22 @@ main.flight {
   #brief-person dl {
     align-items: center;
   }
-  .brief:last-child {
-    border: 0;
-  }
 }
 .brief h2::before {
   display: none;
 }
 .brief h2,
 .brief h2 button {
-  font-size: 1.02rem;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  gap: 9px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  gap: 7px;
   white-space: nowrap;
   min-height: 32px;
 }
 .brief h2 {
   margin-inline: calc(-1 * var(--inset));
-  color: var(--ink);
+  color: var(--dim);
 }
 .brief h2:not(:has(button)),
 .brief h2 button {
@@ -592,12 +592,21 @@ main.flight {
   font-weight: 500;
   letter-spacing: 0;
 }
-.brief h2 .glyph,
-.brief h2 span {
-  color: var(--cyan);
+.brief h2 b,
+#flight dt b,
+.speedBlock small b {
+  color: var(--dim);
+  font: 700 1.34rem/1 var(--label);
+  letter-spacing: 0.02em;
 }
 .brief h2 span {
   font: 1.5rem/1 var(--digits);
+  color: var(--cyan);
+}
+.quantumBrief h2 :is(b, span),
+#tag-quantum,
+#progress h3 {
+  color: var(--drive);
 }
 #brief-person dl > div {
   padding-block: 0.1em;
@@ -613,20 +622,42 @@ main.flight {
 }
 #flight {
   display: grid;
-  grid-template-columns: 1fr 1.6fr 1fr;
-  align-items: center;
-  padding: var(--brief-gap) 0;
-  border-block: 1px solid var(--line);
-  background: #0d1c2bbf;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: var(--key-gap);
+}
+#flight dl {
+  display: grid;
+  gap: var(--key-gap);
+}
+#flight dl > div,
+.speedBlock,
+#bearing,
+.scope,
+#health .meter,
+#approach {
+  background: var(--glass);
+  border-radius: var(--key-radius);
+  box-shadow: inset 0 0 0 3px var(--frame);
 }
 #flight dl > div {
-  display: block;
-  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 1px;
+  padding: clamp(6px, 0.95vh, 12px) 3px;
   border: 0;
+}
+#flight dt,
+.speedBlock small:first-child {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
 }
 #flight dd {
   text-align: center;
-  font: 600 clamp(1.25rem, 1.62vw, 1.6rem)/1.2 var(--digits);
+  font: 600 clamp(1.35rem, 1.96vw, 2.25rem)/1.08 var(--digits);
 }
 #density,
 #touchdown {
@@ -637,28 +668,33 @@ main.flight {
 .core:has(#approach:not([hidden])) .approachGauge {
   display: none;
 }
-#fuel .meter {
+#fuel {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  text-align: center;
+}
+.fuelDial {
   display: grid;
-  grid-template-columns: 5em 1fr 3.5em;
+  justify-items: center;
   align-items: center;
-  margin: 0;
-  line-height: 1.6;
 }
-#fuel .line {
-  display: contents;
+.fuelDial svg,
+.fuelDial b {
+  grid-area: 1 / 1;
 }
-#fuel progress {
-  grid-area: 1 / 2;
-  height: 7px;
-  margin: 0;
+.fuelDial svg {
+  width: 100%;
+  height: clamp(54px, 9.2vh, 110px);
 }
-#fuel b {
-  grid-column: 3;
-  text-align: right;
+.fuelDial b {
+  font: 600 clamp(18px, min(1.65vw, 2.65vh), 30px)/1 var(--digits);
+  padding-top: 0.85em;
 }
-#fuel small.line {
-  display: flex;
-  margin-top: 3px;
+#fuel > small {
+  grid-column: 1 / -1;
+  margin-top: var(--brief-gap);
+}
+#fuel > small b {
+  color: var(--ink);
 }
 #brief-engineering,
 .trio,
@@ -673,7 +709,8 @@ main.flight {
   display: flex;
   align-items: center;
   gap: 0.5em;
-  background: #192a39;
+  background: #071411;
+  border-radius: 5px;
   padding: 4px 0 4px 0.55em;
   font-size: 0.9rem;
   white-space: nowrap;
@@ -705,7 +742,7 @@ main.flight {
   border-inline-start: 1px solid var(--line);
 }
 .trio strong {
-  font: 600 clamp(19px, 1.65vw, 31px)/1.3 var(--digits);
+  font: 600 clamp(23px, 2.15vw, 38px)/1.15 var(--digits);
   white-space: nowrap;
 }
 .trio small,
@@ -718,10 +755,20 @@ main.flight {
 }
 .threats span {
   text-align: center;
-  background: #192a39;
+  background: #0a1421;
   color: var(--dim);
   white-space: nowrap;
   padding-block: 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.threats .clear {
+  color: var(--good);
+  background: transparent;
+  border-color: #175746;
+}
+.threats .danger {
+  border-color: var(--danger);
 }
 .flightRoute,
 .routeDetail {
@@ -786,12 +833,12 @@ progress {
   height: 9px;
   margin-top: 7px;
   border: 0;
-  background: #2b4051;
+  background: var(--track);
   border-radius: 0 3px 3px 0;
   overflow: hidden;
 }
 progress::-webkit-progress-bar {
-  background: #2b4051;
+  background: var(--track);
 }
 progress::-webkit-progress-value {
   background: var(--series);
@@ -800,13 +847,9 @@ progress::-webkit-progress-value {
 progress::-moz-progress-bar {
   background: var(--cyan);
 }
-#fuel > small {
-  margin-top: 0.9rem;
+.meter progress {
+  mask-image: repeating-linear-gradient(90deg, black 0 calc(5% - 2px), transparent calc(5% - 2px) 5%);
 }
-#fuel .meter:nth-child(3) progress::-webkit-progress-value {
-  background: var(--amber);
-}
-/* The central scope floats without a card or bezel. */
 .core,
 .schematic {
   position: relative;
@@ -815,36 +858,34 @@ progress::-moz-progress-bar {
   isolation: isolate;
   text-align: center;
 }
-.core::before,
-.schematic::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: radial-gradient(ellipse, #18375070, #070e16ad 65%, transparent);
-  pointer-events: none;
+.core {
+  gap: var(--key-gap);
 }
 #bearing {
   position: relative;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  color: var(--cyan);
-  height: clamp(60px, 7.6vh, 84px);
+  padding: 0 12px;
+  height: clamp(50px, 7.5vh, 84px);
 }
 #bearing b {
-  font: 600 clamp(19px, 1.65vw, 32px)/1.1 var(--digits);
-  color: var(--amber);
-  letter-spacing: 0.04em;
+  grid-area: 1 / 1;
+  font: 600 clamp(22px, 1.9vw, 35px)/1 var(--digits);
+  padding: 3px 8px;
+  border: 1px solid var(--series);
+  background: #081320;
+  border-radius: 4px;
 }
 #bearing small {
-  font: 0.7em var(--tech);
-  color: var(--cyan);
+  font: 700 0.78em var(--label);
+  color: var(--dim);
 }
 .tape {
-  height: 60%;
+  grid-area: 1 / 2;
+  height: 80%;
   width: 100%;
-  stroke: #8ad9e9;
+  stroke: var(--series);
   mask-image: linear-gradient(to right, transparent, black 10% 90%, transparent);
 }
 .tape text {
@@ -864,12 +905,6 @@ progress::-moz-progress-bar {
   position: absolute;
   inset: 0;
 }
-.scope > svg {
-  inset: 5% 0;
-  height: 90%;
-  color: #83bedb;
-}
-.scope::before,
 .projection::before {
   content: "";
   position: absolute;
@@ -893,13 +928,14 @@ progress::-moz-progress-bar {
   top: 0;
   right: 0;
   z-index: 1;
+  height: clamp(50px, 7.5vh, 84px);
   font-size: 0.82rem;
-  background: #062334f0;
+  background: var(--glass);
   padding: 4px 10px;
   border-color: var(--edge);
 }
-.core:has(#projectionToggle:not([hidden])) .tape {
-  width: calc(100% - 172px);
+.core:has(#projectionToggle:not([hidden])) #bearing {
+  margin-right: 86px;
 }
 .landingReadouts {
   display: grid;
@@ -909,12 +945,10 @@ progress::-moz-progress-bar {
 }
 .landingReadouts > div {
   padding: 7px;
-  background: linear-gradient(#0f41597d, transparent);
-  border-top: 1px solid var(--edge);
+  border-bottom: 1px solid var(--line);
 }
 .landingReadouts strong {
   font: 500 clamp(32px, 3.4vw, 66px)/1 var(--digits);
-  text-shadow: 0 0 16px #65d8ff66;
 }
 .landingReadouts small {
   display: block;
@@ -936,7 +970,7 @@ progress::-moz-progress-bar {
   inset: 0;
 }
 .landingScene .shuttle {
-  filter: drop-shadow(0 0 5px #00e5ff88);
+  color: var(--series);
 }
 .landingScene .datum {
   stroke: var(--series);
@@ -951,8 +985,9 @@ progress::-moz-progress-bar {
   align-items: center;
   gap: 6px;
   padding: 9px 12px;
-  background: linear-gradient(90deg, #114055bd, #0e3348a3);
-  border-inline: 2px solid var(--cyan);
+  margin: 4px;
+  background: #081320;
+  border-radius: 8px;
   font-size: 0.92rem;
 }
 .landingState b {
@@ -984,8 +1019,8 @@ progress::-moz-progress-bar {
   .landingReadouts span {
     font-size: 0.76rem;
   }
-  .core:has(#projectionToggle:not([hidden])) .tape {
-    width: calc(100% - 128px);
+  .core:has(#projectionToggle:not([hidden])) #bearing {
+    margin-right: 76px;
   }
   #projectionToggle {
     padding-inline: 5px;
@@ -996,123 +1031,107 @@ progress::-moz-progress-bar {
     min-height: clamp(315px, 88vw, 440px);
   }
 }
-.scope.noShip > svg {
-  opacity: 0.14;
+/* Read directions inside the actual ring, even in an unusually wide or tall cell. */
+#faces {
+  position: absolute;
+  inset: 0;
+  /* Measure the final absolute box, not an auto-sized grid track during rotation. */
+  container-type: size;
 }
-/* Dim only the engineering airframe layers, keeping circuit labels and leaders legible. */
-.projection > svg > use {
-  filter: saturate(0.65) brightness(0.65);
+.shipMark {
+  fill: var(--series);
 }
-.reticle {
-  color: #91c6d9;
-}
-.scope.noShip #shipTitle {
-  display: block;
-  bottom: 50%;
-  right: 0;
-  left: 0;
-  max-width: none;
-  background: var(--bg);
-  padding: 6px;
-  font-size: 1rem;
+.scope:has(#faces:empty) svg {
+  opacity: 0.2;
 }
 .shieldArc {
   stroke: currentColor;
-  stroke-width: 10;
-  color: var(--cyan);
+  stroke-width: 23;
+  color: var(--series);
 }
 .shieldTrack {
-  stroke: #33495b;
+  stroke: var(--track);
+}
+.scope:has(.danger) {
+  box-shadow: inset 0 0 0 3px var(--amber);
 }
 .shieldArc.danger .shieldTrack {
   stroke: currentColor;
-  stroke-dasharray: 2 4;
-  opacity: 0.7;
+  stroke-dasharray: 3 6;
+  opacity: 0.65;
 }
 .face {
   position: absolute;
-  padding: 4px 8px;
+  transform: translate(-50%, -50%);
   color: var(--dim);
-  background: #0a1622eb;
-  line-height: 1.2;
-  min-width: 70px;
-  letter-spacing: 0.04em;
-  font-size: 0.88rem;
+  font-size: clamp(12px, 4.4cqmin, 18px);
+  line-height: 1.12;
+  white-space: nowrap;
 }
 .face b {
-  font: 600 clamp(19px, 1.6vw, 32px)/1.15 var(--digits);
+  font: 600 clamp(17px, 8.3cqmin, 42px)/1.05 var(--digits);
   color: var(--ink);
 }
-.f0,
-.f1 {
+#faces .face.danger,
+#faces .face.danger b,
+#arcs .shieldArc.danger {
+  color: var(--amber);
+}
+.f0, .f1 {
   left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
-.f0 {
-  top: 1%;
-  border-bottom: 1px solid var(--edge);
-}
-.f1 {
-  bottom: 1%;
-  border-top: 1px solid var(--edge);
-}
-.f2,
-.f3 {
+.f2, .f3 {
   top: 50%;
-  transform: translateY(-50%);
 }
-.f2 {
-  left: 1%;
-  border-right: 1px solid var(--edge);
-}
-.f3 {
-  right: 1%;
-  border-left: 1px solid var(--edge);
-}
+.f0 { top: calc(50% - 26cqmin); }
+.f1 { top: calc(50% + 26cqmin); }
+.f2 { left: calc(50% - 26cqmin); }
+.f3 { left: calc(50% + 26cqmin); }
 #shipTitle {
   position: absolute;
-  bottom: 2.5%;
-  right: 1%;
-  white-space: nowrap;
-  max-width: 33%;
+  top: 12px;
+  right: 14px;
+  max-width: 30%;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 0.8rem;
-  letter-spacing: 0.05em;
+  font-size: 0.86rem;
   color: var(--dim);
+}
+.scope:has(#faces:empty) #shipTitle {
+  display: block;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+  max-width: none;
+  background: var(--glass);
+  padding: 6px;
+  font-size: 1rem;
 }
 #health,
 .stores {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.4vw;
-  margin-top: 14px;
+  gap: var(--key-gap);
 }
 #health .meter {
   margin: 0;
-  padding: 9px 13px;
-  background: #0d1c2bbf;
-  border-top: 1px solid var(--edge);
+  padding: 9px 15px 12px;
 }
 #health .meter b {
-  font-size: 1.45rem;
+  font-size: 1.65rem;
 }
 #health progress {
-  height: 6px;
+  height: 10px;
+  margin-top: 4px;
 }
-#health progress::-webkit-progress-value {
-  background: var(--cyan);
-}
-#health .meter:first-child progress::-webkit-progress-value {
-  background: #c6d8e6;
+/* Tone down the engineering airframe behind its live circuit pins. */
+.projection > svg > use {
+  filter: grayscale(1) brightness(0.6);
 }
 .warning {
   color: var(--cyan);
   min-height: 46px;
   font-size: 1rem;
-  background: #192a39;
+  background: #0a1421;
   padding: 8px 12px;
   border-left: 2px solid currentColor;
   gap: 10px;
@@ -1129,7 +1148,7 @@ progress::-moz-progress-bar {
   grid-template-columns: auto 1fr;
   align-items: center;
   padding: 10px 6px;
-  background: #192a39;
+  background: #0a1421;
   border: 1px solid var(--line);
   text-align: center;
 }
@@ -1167,7 +1186,7 @@ progress::-moz-progress-bar {
 .weapon[data-ready="true"] .glyph,
 .good,
 .quick [data-active="true"] .glyph {
-  color: var(--cyan);
+  color: var(--good);
 }
 .weapon small {
   margin-top: 2px;
@@ -1180,9 +1199,8 @@ progress::-moz-progress-bar {
   gap: 0;
 }
 .quick {
-  grid-template-columns: minmax(102px, 10%) 1fr auto;
-  gap: 0;
-  padding: 10px 0;
+  grid-template-columns: minmax(102px, 10%) minmax(0, 1fr) auto;
+  gap: var(--key-gap);
 }
 .consoleLink {
   display: grid;
@@ -1192,7 +1210,12 @@ progress::-moz-progress-bar {
   font-size: 1rem;
   color: var(--cyan);
   border: 0;
-  border-right: 1px solid var(--edge);
+  background: var(--glass);
+  border-radius: var(--key-radius);
+  box-shadow: inset 0 0 0 2px var(--edge);
+}
+#switchStates {
+  gap: var(--key-gap);
 }
 #switchStates > div,
 #axes > div {
@@ -1203,17 +1226,26 @@ progress::-moz-progress-bar {
 }
 #switchStates > div {
   grid-template-columns: auto auto;
-  column-gap: 0.7vw;
+  column-gap: 0.65vw;
   align-items: center;
+  padding: 7px 4px;
+  border: none;
+  background: var(--glass);
+  border-radius: var(--key-radius);
+  text-align: center;
 }
 .quick .glyph {
   grid-row: 1/3;
-  color: #7396a3;
+  color: var(--dim);
   width: 1.8em;
   height: 1.8em;
 }
 .quick [data-active="true"] b {
-  color: var(--cyan);
+  color: var(--good);
+}
+#switchStates [data-active="true"] {
+  box-shadow: inset 0 -3px #28b691;
+  background: #041511;
 }
 .quick b {
   font-size: 0.94rem;
@@ -1244,7 +1276,7 @@ progress::-moz-progress-bar {
   text-align: left;
 }
 #supply button {
-  background: #13405a3b;
+  background: #080f18;
   border: 1px solid transparent;
 }
 #supply button[aria-pressed="true"] {
@@ -1372,7 +1404,6 @@ progress::-moz-progress-bar {
 #busMap .selected {
   color: var(--amber);
   stroke-width: 2;
-  filter: drop-shadow(0 0 4px #ffa94f99);
 }
 #busMap [data-state="off"] {
   color: var(--danger);
@@ -1390,7 +1421,7 @@ progress::-moz-progress-bar {
 #systemDetail .line {
   justify-content: flex-start;
   font-size: 1.1rem;
-  background: linear-gradient(90deg, #975b1d35, transparent);
+  background: var(--glass);
   color: var(--amber);
   padding: 10px;
   border-left: 2px solid var(--amber);
@@ -1422,15 +1453,14 @@ progress::-moz-progress-bar {
 }
 @media (min-width: 681px) {
   #keys:not(:has(.key:nth-child(4))) {
-    grid-template-columns: repeat(auto-fit, minmax(26%, 1fr));
-    grid-auto-rows: minmax(150px, 38dvh);
-    align-content: center;
-    width: min(100%, 940px);
-    margin-inline: auto;
+    --key-size: clamp(150px, min(28vw, 36dvh), 300px);
+    grid-template-columns: repeat(auto-fit, var(--key-size));
+    grid-auto-rows: var(--key-size);
+    place-content: center;
   }
-  .key:only-child {
-    width: min(100%, 460px);
-    justify-self: center;
+  #keys:not(:has(.key:nth-child(4))) .key button:first-child {
+    font-size: clamp(19px, min(3vw, 3.8dvh), 30px);
+    border-radius: 9%;
   }
 }
 .key {
@@ -1440,17 +1470,53 @@ progress::-moz-progress-bar {
 }
 .key button:first-child {
   flex: 1;
+  position: relative;
   font-size: 1.16rem;
-  clip-path: var(--cut);
+  background: var(--glass);
+  color: var(--ink);
+  border: 3px solid var(--frame);
+  border-radius: var(--key-radius);
 }
 .key .glyph {
-  margin: 0 auto 5px;
+  width: 2.1em;
+  height: 2.1em;
+  margin: 0 auto 6px;
   color: var(--cyan);
 }
 .key small {
-  font-size: 0.94rem;
-  margin-top: 6px;
-  color: var(--cyan);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  font-size: 0.86em;
+  margin-top: 5px;
+  color: var(--dim);
+}
+.indicator {
+  width: 0.72em;
+  height: 0.72em;
+  border-radius: 50%;
+  background: var(--track);
+  border: 1px solid var(--edge);
+}
+.key[data-active="true"] .indicator {
+  background: var(--good);
+  border-color: var(--good);
+}
+.key[data-active="true"] button:first-child {
+  border-color: var(--good);
+  background: #041511;
+}
+.key[data-active="true"] :is(.glyph, small) {
+  color: var(--good);
+}
+.key button:first-child:hover:not(:disabled) {
+  background: #142a42;
+}
+.key button:first-child:active:not(:disabled),
+.key button:first-child.picked {
+  border-color: var(--amber);
+  background: #332309;
 }
 .plot {
   width: 100%;
@@ -1664,10 +1730,11 @@ dialog p {
   width: min(560px, 96%);
   max-height: 95dvh;
   padding: clamp(16px, 2.1vw, 28px);
-  border-top: 3px solid var(--cyan);
+  border: 3px solid var(--frame);
+  border-radius: var(--key-radius);
 }
 #connectionDialog::backdrop {
-  background: linear-gradient(#070e16c9, #070e16b0), url(orbit.webp) center/cover;
+  background: #080b10fa;
 }
 @media (min-width: 840px) {
   #connectionDialog[open]:has(.steps:not([hidden])) {
@@ -1696,7 +1763,7 @@ dialog p {
 .linkReadout {
   padding: 13px 15px;
   margin: 16px 0 12px;
-  background: #092535;
+  background: #091523;
   border-inline-start: 2px solid var(--edge);
 }
 #linkState {
@@ -1775,7 +1842,7 @@ dialog p {
   font-size: 0.8rem;
 }
 #savedLink {
-  background: #092535;
+  background: #091523;
   padding: 10px 14px;
   margin-top: 16px;
   font-size: 0.92rem;
@@ -1836,7 +1903,7 @@ main.perf {
 }
 .perf .figure {
   margin: 2vh 0;
-  background: #192a39;
+  background: #0a1421;
   padding: 1.5rem;
   border-inline-start: 3px solid var(--cyan);
 }
@@ -1851,18 +1918,6 @@ main.perf {
 }
 #diagnostic p {
   margin: 0;
-}
-.key .glyph {
-  width: 1.7em;
-  height: 1.7em;
-}
-.key[data-active="true"] button:first-child {
-  background: linear-gradient(115deg, #14657c99, #0c384999);
-  border-color: var(--edge);
-  box-shadow: inset 4px 0 var(--cyan);
-}
-.key[data-active="true"] .glyph {
-  filter: drop-shadow(0 0 5px #4cdcfb84);
 }
 .helmet {
   margin: auto;
@@ -1880,7 +1935,9 @@ main.perf {
   justify-content: center;
   align-items: center;
   padding: 1.4vw;
-  background: radial-gradient(ellipse, #001a2be0 10%, #00131faf 59%, transparent 80%);
+  background: var(--glass);
+  border-radius: var(--key-radius);
+  box-shadow: inset 0 0 0 3px var(--frame);
 }
 .navFocus h2 {
   color: var(--cyan);
@@ -1899,15 +1956,19 @@ main.perf {
   letter-spacing: 0.08em;
 }
 .navFocus dl {
-  background: #0d1c2bd9;
+  background: transparent;
   padding: 8px 14px;
   border-top: 1px solid var(--edge);
 }
 .navFocus dd {
   font-size: 1.1rem;
 }
+.quantum .navFocus {
+  box-shadow: inset 0 0 0 3px #7956ac;
+  --edge: #7956ac;
+}
 .quantum .navFocus > svg {
-  color: var(--cyan);
+  color: var(--drive);
   width: 100%;
 }
 .quantum .navFocus:has(.untargeted) :is(.destination, .vector) {
@@ -1939,7 +2000,7 @@ main.perf {
   letter-spacing: 0.02em;
 }
 #route .figure small {
-  color: var(--amber);
+  color: var(--drive);
   letter-spacing: 0.18em;
   margin-bottom: 6px;
 }
@@ -1968,7 +2029,7 @@ main.perf {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
-  background: #192a39;
+  background: #0a1421;
   padding: 0 0.8rem;
   margin-bottom: 0.4rem;
 }
@@ -1983,14 +2044,13 @@ main.perf {
   border-left: 1px solid var(--line);
   padding-left: 1rem;
 }
-#contract h3,
-#progress h3 {
+#contract h3 {
   color: var(--ink);
 }
 :is(.quantum, .mission) #contract p {
   padding: 1rem;
   border-left: 2px solid var(--cyan);
-  background: #192a39;
+  background: #0a1421;
   color: var(--ink);
   margin: 1.5rem 0 2rem;
 }
@@ -2257,9 +2317,8 @@ main.perf {
     grid-area: 2 / 1 / 4;
     display: flex;
     flex-direction: column;
-    gap: 0;
+    gap: var(--key-gap);
     margin-top: 0;
-    border: 1px solid var(--line);
     position: sticky;
     top: var(--gap);
     max-height: calc(100dvh - var(--mast) - var(--gap) - var(--status-height));
@@ -2269,12 +2328,6 @@ main.perf {
     flex-direction: column;
     gap: 5px;
     font-size: 0.86rem;
-  }
-  nav button + button {
-    border-top: 1px solid var(--line);
-  }
-  nav button[aria-current] {
-    box-shadow: inset 3px 0 currentColor;
   }
   nav button small {
     top: 5px;
@@ -2374,9 +2427,6 @@ main.perf {
   .stores strong {
     font-size: 1.7rem;
   }
-  .quick {
-    padding: 9px 0;
-  }
   .meter + .meter {
     margin-top: 0.6rem;
   }
@@ -2426,9 +2476,6 @@ main.perf {
   .stores button small:last-child {
     margin-top: 0;
   }
-  .quick {
-    padding: 7px 0;
-  }
   #axes small {
     margin-bottom: 1px;
   }
@@ -2441,9 +2488,6 @@ main.perf {
     height: 7px;
     margin-top: 4px;
   }
-  #health {
-    margin-top: 6px;
-  }
 }
 @media (min-width: 1001px) and (max-height: 890px) {
   main.flight {
@@ -2451,7 +2495,7 @@ main.perf {
   }
   .flight .scope,
   #approach {
-    min-height: 235px;
+    min-height: 220px;
   }
   .landingScene {
     min-height: 120px;
@@ -2464,14 +2508,14 @@ main.perf {
     min-height: 28px;
   }
   .trio strong {
-    font-size: 1.3rem;
+    font-size: 1.55rem;
   }
   .threats span,
   [data-power] {
     padding-block: 3px;
   }
-  #fuel .meter {
-    line-height: 1.42;
+  .fuelDial svg {
+    height: clamp(48px, 7.6vh, 66px);
   }
 }
 @media (min-width: 1001px) and (max-height: 815px) {
@@ -2580,8 +2624,6 @@ main.perf {
     display: contents;
   }
   .brief {
-    background: var(--glass);
-    border: 1px solid var(--line);
     padding: 10px 14px 14px;
     --inset: 14px;
     --brief-gap: 10px;
@@ -2671,7 +2713,7 @@ main.perf {
   #switchStates,
   #axes {
     --columns: 4;
-    row-gap: 16px;
+    row-gap: var(--key-gap);
   }
   #switchStates > div:nth-child(4n),
   #axes > div:nth-child(4n) {
@@ -2682,14 +2724,6 @@ main.perf {
   }
   .key button:first-child {
     font-size: 1rem;
-  }
-  .face {
-    font-size: 0.8rem;
-    min-width: 0;
-    padding: 4px;
-  }
-  .face b {
-    font-size: 1.2rem;
   }
   #wrist[open] {
     padding-inline: 2vw;
@@ -2813,7 +2847,7 @@ main.perf {
     order: 2;
   }
   .quantum .navFocus {
-    padding: 5px 0;
+    padding: 12px;
   }
   .quantum .navFocus > svg {
     max-height: 150px;
@@ -2896,7 +2930,7 @@ main.perf {
     font-size: 1.6rem;
   }
   .quick {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
   }
   #switchStates {
@@ -2912,8 +2946,6 @@ main.perf {
     align-items: center;
     justify-content: space-between;
     padding-inline: 14px;
-    border-right: none;
-    border-bottom: 1px solid var(--line);
   }
   #brief-mission > span {
     white-space: normal;
@@ -2922,9 +2954,9 @@ main.perf {
     display: none;
   }
   #flight dd {
-    font-size: 1.05rem;
+    font-size: clamp(1.1rem, 4.8vw, 1.5rem);
   }
-  #flight .figure strong {
+  #velocity {
     font-size: clamp(30px, 8vw, 38px);
   }
   .scope,
@@ -3090,6 +3122,17 @@ main.perf {
     width: 125vw;
   }
 }
+@media (max-width: 440px), (min-width: 681px) and (max-width: 900px) and (max-height: 520px) {
+  #flight dt b {
+    display: none;
+  }
+  #flight dt {
+    font-size: 0.84rem;
+  }
+  #flight dd {
+    font-size: clamp(1.04rem, 4.75vw, 1.26rem);
+  }
+}
 @media (max-width: 360px) {
   .brand {
     font-size: 11px;
@@ -3130,7 +3173,7 @@ main.perf {
   .flight > .core {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: auto 1fr auto;
-    gap: 0 var(--gap);
+    gap: var(--key-gap) var(--gap);
   }
   .flight .scope,
   #approach {
@@ -3145,9 +3188,9 @@ main.perf {
     right: calc(50% + var(--gap) / 2);
   }
   #flight dd {
-    font-size: 1.06rem;
+    font-size: 1.18rem;
   }
-  #flight .figure strong {
+  #velocity {
     font-size: 36px;
   }
 }
