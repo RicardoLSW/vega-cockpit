@@ -180,6 +180,7 @@ def test_bridge(page):
           frame.game.debug.network.ping_ms=0;
           delete state.power.coolers;
         }
+        if (frame?.vehicle && 'radarTest' in window) frame.vehicle.state.flight.instruments.radar_altitude=window.radarTest;
         if (frame?.actor?.state && 'tracked' in window) frame.actor.state.tracked_contract=window.tracked;
         if (window.actorTest && frame?.actor) {
           const {state, vitals} = frame.actor;
@@ -388,8 +389,16 @@ def cockpit_readouts(page):
         select_frame(page, 'normal')
         expect(readings).to_have_text(normal)
     page.set_viewport_size({'width': 1280, 'height': 720})
+    page.evaluate('window.radarTest = 3.4028235e38')
+    expect(core.locator('#radar')).to_have_text('—')
+    expect(core.locator('#altitude')).not_to_have_text('—')
     select_frame(page, 'landing')
-    expect(core.locator('#landingRadar')).to_be_visible()
+    expect(core.locator('#landingRadar')).to_have_text('—')
+    expect(core.locator('#altMark')).to_have_count(0)
+    expect(core.locator('#approach')).to_contain_text('雷达高度未知')
+    page.evaluate('window.radarTest = 12.5')
+    expect(core.locator('#landingRadar')).to_have_text('12.5')
+    expect(core.locator('#altMark')).to_be_attached()
     expect(core.locator('#velocity')).to_be_visible()
     expect(core.locator('#radar')).to_be_hidden()
     assert page.evaluate('document.documentElement.scrollHeight <= innerHeight')
