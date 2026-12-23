@@ -1,45 +1,39 @@
 "use strict";
 // Geometry for the local display only. The drawings never invoke a game action.
 const Hud = (() => {
+  // CIG artwork is embedded once with its license in index.html. Local paths cover gaps in the set.
+  const symbols = new Set(
+    Array.from(globalThis.document?.querySelectorAll("#scIcons symbol") ?? [], (el) => el.id),
+  );
   const paths = {
-    flight: "M12 2 2 19l10-5 10 5Z M12 8v6m0 4v4",
-    combat: "M12 2 21 6v6l-4 6-5 4-5-4-4-6V6Z M6.5 8l5.5-2 5.5 2M12 9v9",
+    clock: "M12 7v6l4 2M12 3a9 9 0 1 0 .1 0Z",
+    credits: "M4 6h16v13H4zM4 9h16m-5 4h5v3h-5zM6 6l10-3 1 3",
+    server: "M3 4h18v6H3zM3 14h18v6H3zM6 7h1m-1 10h1",
+    vertical: "M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5",
+    altitude: "M2 20h20M4 16l5-7 4 5 2-2 5 4M16 3v6m-3-3 3-3 3 3",
+    radar: "M3 20h18M12 3v13m-5-5 5 5 5-5M5 4h14",
+    pressure: "M3 18a10 10 0 1 1 18 0M12 14l5-6M8 20h8",
+    impact: "M12 2l2 6 7-2-4 6 5 4-7 1-3 5-3-5-7-1 5-4-4-6 7 2Z",
     engineering: "M7 2h10l5 10-5 10H7L2 12Z M12 7l4.5 2.5v5L12 17l-4.5-2.5v-5ZM12 3v4m-9 5h4m10 0h4m-9 5v4",
-    quantum: "M4 14A8.5 8.5 0 0 1 18 5M20 10A8.5 8.5 0 0 1 6 19M2 20l8-11 12-5-8 11Z M10 13l4-2",
     mission: "M5 4h4V2h6v2h4v17H5ZM9 4v2h6V4M9 11h6m-6 4h4",
     life: "M2 12h5l2-6 4 13 3-9 2 2h4M4 8V4h4m8 0h4v4M4 16v4h4m8 0h4v-4",
     deck: "M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z",
     perf: "M3 18V6M7 15l4-5 4 3 6-8M3 20h18",
     log: "M3 6h18v4H3ZM5 10v10h14V10M9 14h6M6 3h12",
-    wrist: "M8 2h8l1 4H7Zm0 20h8l1-4H7ZM5 6h14v12H5ZM9 12l3-3 3 3-3 3Z",
     settings: "M3 6h4m4 0h10M3 12h12m4 0h2M3 18h6m4 0h8M7 4h4v4H7zm8 6h4v4h-4zm-6 6h4v4H9Z",
-    limit: "M2 15a10 10 0 0 1 20 0M12 15l4-9m-12 9h16M6 20h12",
-    ping: "M11 13h2M8 16a6 6 0 1 1 8 0M5 19a10 10 0 1 1 14 0M12 14v8",
-    gear: "M12 3v12M6 3h12M4 9h16m-13 0-3 8m13-8 3 8M2 17h4v4H2Zm16 0h4v4h-4ZM10 15h4v5h-4Z",
-    doors: "M3 20V4h18v16ZM12 4v16M5 12h4m6 0h4",
-    lock: "M5 10h14v11H5Zm3 0V7a4 4 0 0 1 8 0v3m-4 4v3",
-    lights: "M4 6h6l3 4v4l-3 4H4L2 9ZM16 8l5-3m-5 7h6m-6 4 5 3",
-    cruise: "M2 17a10 10 0 1 1 20 0M12 15l6-9M4 14h2m2-6 1 2m3-5v3M7 20h10",
-    coupled: "M8 8l3-3a5 5 0 0 1 8 8l-3 3m0-8-8 8m0-8-3 3a5 5 0 0 0 8 8l3-3",
-    night: "M2 12q10-14 20 0-10 14-20 0ZM13 8a4 4 0 1 0 3 6q-5 0-3-6Z",
-    gsafe: "M5 5h14l2 6-9 11-9-11ZM15 9h-6v5h6v-2h-3",
-    powerplants: "M5 5h5l-2 7h5l-2 9 9-13h-6l2-6H9Z",
-    engines: "M5 3h14l-2 10H7ZM5 7h14m-7 9v6m-4-6-1 4m9-4 1 4",
-    weapons: "M2 11h4l2-4h8v3h6v4h-8l-4 4H6l1-4H2ZM9 11h4m5-5v4",
     coolers: "M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3m-6 16 3-3 3 3M3 11l4-2-1-4m12 14-1-4 4-2",
     life_support: "M10 4v11q-1 5-7 4V12L7 6h3zm4 0v11q1 5 7 4V12l-4-6h-3z",
-    gravity_generators: "M3 9h18M12 2v15M7 12l5 5 5-5M4 21h16",
     sensors: "M2 12a10 10 0 0 1 20 0M6 12a6 6 0 1 1 12 0M12 11l4 9H8Z",
     shield_generators: "M3 6l9-4 9 4v7l-9 9-9-9Zm9 0v11M7 11h10",
     shield_emitters: "M2 9q10-11 20 0M5 12q7-8 14 0M8 15q4-5 8 0m-4 1v6M8 22h8",
-    decoy: "M12 8v8m-4-4h8M3 12H1m22 0h-2M12 3V1m0 22v-2M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3",
     noise: "M2 9v6m4-9v12m4-16v20m4-14v8m4-11v14m4-10v6",
     fuel: "M4 21V3h11v18M2 21h15M7 6h5v4H7Zm8 6h3v5q3 3 3-1V8l-3-3",
-    location: "M12 22 5 13A8 8 0 1 1 19 13ZM9 9a3 3 0 1 1 6 0 3 3 0 1 1-6 0",
-    person: "M9 3h6l3 4-1 6-5 3-5-3-1-6ZM7 8h10M3 22v-3l6-3m6 0 6 3v3",
   };
-  const icon = (name) =>
-    `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.flight}"/></svg>`;
+  function icon(name) {
+    if (symbols.has(`sc-${name}`))
+      return `<svg class="glyph scIcon" aria-hidden="true"><use href="#sc-${name}"/></svg>`;
+    return `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] ?? paths.deck}"/></svg>`;
+  }
   const ticks = (count, fn) => Array.from({ length: count }, (_, j) => fn(j)).join("");
   // Translate existing strips; regenerate marks only at tile boundaries, never for every frame.
   const compass = `<svg class="tape" viewBox="0 0 600 44" aria-hidden="true"><g id="headingTicks"></g><path d="M2 32H598" opacity=".5"/><path d="M293 38h14l-7-9Z" fill="var(--amber)" stroke="none"/></svg><b><small>HDG</small> <span id="degrees"></span></b>`;
@@ -134,8 +128,6 @@ const Hud = (() => {
   function blueprint() {
     const machine = document.getElementById("airframe").content.querySelector("svg").cloneNode(true);
     machine.setAttribute("viewBox", "-270 -195 540 390");
-    machine.querySelector(".reticle").remove();
-    machine.querySelector("#arcs").remove();
     const hull = machine.querySelector("#hullShape");
     machine.querySelector("defs").append(hull);
     const rings = ticks(4, (i) => `<ellipse rx="${110 + i * 41}" ry="${60 + i * 23}" cy="19"/>`);

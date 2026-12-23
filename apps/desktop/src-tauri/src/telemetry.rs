@@ -1,7 +1,7 @@
 //! Reader and action gate. Startup never restores an armed session.
 use serde::{Serialize, Serializer};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     net::SocketAddr,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -194,7 +194,10 @@ pub struct Batch {
     pub status: &'static str,
     pub epoch: u64,
     pub generation: u64,
-    pub actions: Vec<TriggerableAction>,
+    // A new snapshot replaces the entire list. Ordinary telemetry batches omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<TriggerableAction>>,
+    pub list_state: &'static str,
     pub frames: VecDeque<Frame>,
     pub dropped: usize,
     pub armed: bool,
@@ -223,6 +226,7 @@ struct State {
     epoch: u64,
     generation: u64,
     actions: Vec<TriggerableAction>,
+    list_pending: bool,
     // Only an active stream has credentials available for action requests.
     client: Option<(Client, Arc<Zeroizing<String>>)>,
     seat: Option<(String, String)>,
@@ -232,13 +236,17 @@ struct State {
 }
 type Shared = Arc<Mutex<State>>;
 impl State {
+    fn clear_actions(&mut self) {
+        self.actions.clear();
+        self.list_status = None;
+        self.list_pending = false;
+    }
     fn invalidate(&mut self, status: &'static str) {
         self.dropped += self.frames.len();
         self.frames.clear();
         self.status = status;
         self.client = None;
-        self.actions.clear();
-        self.list_status = None;
+        self.clear_actions();
         self.retry_at = None;
         self.fresh = None;
         self.seat = None;
@@ -313,8 +321,7 @@ impl State {
         if changed || self.seat != seat {
             self.epoch = epoch();
             self.seat = seat;
-            self.actions.clear();
-            self.list_status = None;
+            self.clear_actions();
         }
         self.received += 1;
         self.retry_at = None;
@@ -372,12 +379,13 @@ impl Feed {
     }
     pub fn drain(&self) -> Batch {
         let mut s = self.state.lock().unwrap();
+        let list_state = s.list_status.unwrap_or("loading");
         let action_state = if !self.armed {
             "readonly"
         } else if s.seat.is_none() {
             "locked"
         } else {
-            s.list_status.unwrap_or("loading")
+            list_state
         };
         Batch {
             status: s.status,
@@ -391,7 +399,8 @@ impl Feed {
             generation: s.generation,
             frames: std::mem::take(&mut s.frames),
             dropped: std::mem::take(&mut s.dropped),
-            actions: s.actions.clone(),
+            list_state,
+            actions: std::mem::take(&mut s.list_pending).then(|| s.actions.clone()),
             armed: action_state == "ready",
         }
     }
@@ -408,7 +417,8 @@ impl Feed {
             {
                 return Err("座位或会话已变更，操作锁定");
             }
-            if !supported(name)
+            if protected(name)
+                || s.list_status != Some("ready")
                 || !s
                     .actions
                     .iter()
@@ -443,25 +453,25 @@ impl Feed {
         }
     }
 }
-// Restrict the live deck to reviewed, labelled actions, then intersect with the server's current list.
-fn supported(name: &str) -> bool {
+// These commands require the dedicated safety flow in the game. Listing them is not consent.
+fn protected(name: &str) -> bool {
     matches!(
-        name,
-        "v_toggle_landing_system"
-            | "v_lights"
-            | "v_light_amplification_toggle"
-            | "v_toggle_all_doors"
-            | "v_lock_all_doors"
-            | "v_unlock_all_doors"
-            | "v_ifcs_vector_decoupling_toggle"
-            | "v_ifcs_speed_limiter_toggle"
-            | "v_ifcs_toggle_gforce_safety"
-            | "v_invoke_ping"
-            | "v_power_toggle_thrusters"
-            | "v_power_toggle_weapons"
-            | "v_power_toggle_shields"
-            | "v_power_toggle"
+        name.to_ascii_lowercase().as_str(),
+        "v_eject" | "v_emergency_exit" | "v_self_destruct" | "v_jettison_volatile_cargo"
     )
+}
+
+// The game, not the translation table, owns action identity, order and hold support.
+fn live_actions(actions: Vec<TriggerableAction>) -> Vec<TriggerableAction> {
+    let mut seen = HashSet::new();
+    actions
+        .into_iter()
+        .filter(|a| {
+            !a.action_name.is_empty()
+                && a.action_name.bytes().all(|b| b.is_ascii_graphic())
+                && seen.insert(a.action_name.clone())
+        })
+        .collect()
 }
 fn request<T>(body: T, secret: &str) -> Result<Request<T>, Code> {
     let mut req = Request::new(body);
@@ -554,9 +564,10 @@ async fn subscribe(
             seq = Some(n);
             deadline = tokio::time::Instant::now() + STALE;
             let mut s = state.lock().unwrap();
+            let first_frame = s.fresh.is_none();
             let before = s.epoch;
             s.push(frame);
-            if s.epoch != before && s.seat.is_some() {
+            if first_frame || s.epoch != before {
                 refresh.notify_one();
             }
         }
@@ -566,7 +577,8 @@ async fn subscribe(
             tokio::select! { _=refresh.notified()=>(), _=sleep(Duration::from_secs(3))=>() }
             let requested = {
                 let s = state.lock().unwrap();
-                if s.seat.is_none() {
+                // Discovery is read-only. Never request a list before the first authenticated frame.
+                if s.status != "connected" || s.fresh.is_none() {
                     continue;
                 }
                 s.epoch
@@ -574,12 +586,7 @@ async fn subscribe(
             let req = request(ListTriggerableActionsRequest {}, secret)?;
             let (actions, status) = match timeout(RPC, client.list_triggerable_actions(req)).await {
                 Ok(Ok(r)) => {
-                    let allowed: Vec<_> = r
-                        .into_inner()
-                        .actions
-                        .into_iter()
-                        .filter(|a| supported(&a.action_name))
-                        .collect();
+                    let allowed = live_actions(r.into_inner().actions);
                     let status = if allowed.is_empty() { "empty" } else { "ready" };
                     (allowed, status)
                 }
@@ -590,11 +597,17 @@ async fn subscribe(
             };
             let mut s = state.lock().unwrap();
             if s.epoch == requested {
+                // Invalidate in-flight UI selections when the game changes the roster in place.
+                if s.list_status.is_some() && s.actions != actions {
+                    s.epoch = epoch();
+                }
                 s.actions = actions;
+                // One snapshot per discovery, not per frame. A later refresh also repairs a lost IPC reply.
+                s.list_pending = true;
                 s.list_status = Some(status);
                 s.changed.notify_one();
             }
         }
     };
-    tokio::select! {result=read=>result,result=list,if armed=>result}
+    tokio::select! {result=read=>result,result=list=>result}
 }

@@ -38,7 +38,15 @@ fn frame(n: u64) -> TelemetryStreamResponse {
 async fn mock_delivers_ordered_events_and_only_deliberate_actions() {
     let server = MockServer::builder()
         .frames((1..100).map(frame))
-        .actions([("v_lights", "flight")])
+        .actions([
+            ("v_lights", "flight"),
+            ("v_atc_request", "comms"),
+            ("next_patch_action", "future"),
+            ("v_self_destruct", "ship"),
+            ("v_emergency_exit", "seat"),
+            ("v_lights", "duplicate"),
+            ("", "invalid"),
+        ])
         .start()
         .await;
     let feed = std::sync::Arc::new(Feed::start(server.addr(), String::new(), true));
@@ -58,19 +66,39 @@ async fn mock_delivers_ordered_events_and_only_deliberate_actions() {
     assert_eq!(json["frames"][0]["events"]["events"][0]["type"], 3);
     assert_eq!(json["frames"][0]["header"]["sequence"], "1");
     assert_eq!(json["frames"][0]["actor"]["state"]["uec_balance"], "0");
+    assert_eq!(json["list_state"], "ready");
+    assert_eq!(json["actions"][1]["action_name"], "v_atc_request");
+    let actions = batch.actions.as_ref().unwrap();
+    assert_eq!(actions.len(), 5);
+    assert_eq!(actions[0].category, "flight");
+    assert_eq!(actions[1].action_name, "v_atc_request");
+    assert_eq!(actions[2].category, "future");
+    assert_eq!(actions[3].action_name, "v_self_destruct");
+    assert!(
+        feed.drain().actions.is_none(),
+        "ordinary frames need no list"
+    );
     assert!(server.counters().trigger_calls.is_empty());
     assert!(feed.tap("v_lights", 0, batch.epoch + 1).await.is_err());
-    for (name, hold) in [("other", 0), ("v_lights", 500)] {
+    for (name, hold) in [
+        ("other", 0),
+        ("v_lights", 500),
+        ("v_self_destruct", 0),
+        ("v_emergency_exit", 0),
+    ] {
         assert!(feed.tap(name, hold, batch.epoch).await.is_err());
     }
-    assert_eq!(feed.tap("v_lights", 0, batch.epoch).await.unwrap(), 1);
+    assert_eq!(
+        feed.tap("next_patch_action", 0, batch.epoch).await.unwrap(),
+        1
+    );
     assert!(feed.tap("v_lights", 0, batch.epoch).await.is_err());
     assert_eq!(server.counters().trigger_calls.len(), 1);
     drop(feed);
     server.shutdown().await;
 }
 #[tokio::test]
-async fn reconnect_rotates_generation_and_readonly_never_lists_or_triggers() {
+async fn reconnect_rotates_generation_and_readonly_lists_but_never_triggers() {
     let server = MockServer::builder()
         .frames([frame(1)])
         .abort()
@@ -81,14 +109,22 @@ async fn reconnect_rotates_generation_and_readonly_never_lists_or_triggers() {
     server.reconfigure(|b| {
         b.frames = (1..100).map(frame).collect();
         b.after_frames = sc_telemetry_mock::AfterFrames::Freeze;
+        b.list_actions = sc_telemetry_mock::ListActions::Ok(vec![TriggerableAction {
+            action_name: "v_lights".into(),
+            category: "flight".into(),
+            holdable: true,
+        }]);
     });
     server.wait_for_frames_sent(5, Duration::from_secs(5)).await;
     let b = feed.drain();
     assert_ne!(b.generation, 0);
     assert!(!b.armed);
     assert_eq!(b.status, "connected");
+    assert_eq!(b.action_state, "readonly");
+    assert_eq!(b.list_state, "ready");
+    assert!(b.actions.unwrap()[0].holdable);
     assert!(feed.tap("v_lights", 0, b.epoch).await.is_err());
-    assert!(server.counters().list_actions_calls.is_empty());
+    assert!(!server.counters().list_actions_calls.is_empty());
     assert!(server.counters().trigger_calls.is_empty());
 }
 #[tokio::test]
@@ -109,13 +145,64 @@ async fn main_menu_without_actor_is_connected_but_cannot_act() {
     let b = feed.drain();
     assert_eq!(b.status, "connected");
     assert_eq!(b.action_state, "locked");
+    assert_eq!(b.list_state, "empty");
     assert!(
         !b.armed
             && b.frames
                 .iter()
                 .all(|f| f.actor.is_none() && f.vehicle.is_none())
     );
-    assert!(server.counters().list_actions_calls.is_empty());
+    assert!(!server.counters().list_actions_calls.is_empty());
+}
+
+#[tokio::test]
+async fn live_roster_change_revokes_old_keys_and_holds_without_reconnecting() {
+    let server = MockServer::builder()
+        .frames((1..=400).map(frame))
+        .actions([("v_lights", "flight"), ("v_atc_request", "comms")])
+        .start()
+        .await;
+    let feed = std::sync::Arc::new(Feed::start(server.addr(), String::new(), true));
+    let snapshot = || async {
+        tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                let b = Feed::next_batch(std::sync::Arc::downgrade(&feed))
+                    .await
+                    .unwrap();
+                if b.actions.is_some() {
+                    break b;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let initial = snapshot().await;
+    assert_eq!(initial.actions.unwrap().len(), 2);
+    server.reconfigure(|b| {
+        b.list_actions = sc_telemetry_mock::ListActions::Ok(vec![TriggerableAction {
+            action_name: "v_atc_request".into(),
+            category: "comms".into(),
+            holdable: true,
+        }]);
+    });
+    let updated = snapshot().await;
+    assert_eq!(updated.generation, initial.generation);
+    assert_ne!(updated.epoch, initial.epoch);
+    assert_eq!(updated.actions.unwrap().len(), 1);
+    assert!(feed.tap("v_atc_request", 0, initial.epoch).await.is_err());
+    assert!(feed.tap("v_lights", 0, updated.epoch).await.is_err());
+    assert!(server.counters().trigger_calls.is_empty());
+    assert_eq!(
+        feed.tap("v_atc_request", 800, updated.epoch).await.unwrap(),
+        1
+    );
+    server.reconfigure(|b| b.list_actions = sc_telemetry_mock::ListActions::Ok(vec![]));
+    let empty = snapshot().await;
+    assert_eq!(empty.list_state, "empty");
+    assert!(!empty.armed && empty.actions.unwrap().is_empty());
+    assert!(feed.tap("v_atc_request", 0, empty.epoch).await.is_err());
+    assert_eq!(server.counters().trigger_calls.len(), 1);
 }
 
 #[tokio::test]

@@ -8,12 +8,24 @@ const { join } = require("node:path");
 const { createHash } = require("node:crypto");
 const catalog = require("../../packages/action-catalog/catalog.json");
 
-test("desktop embeds only reviewed button metadata, not MK2 simulation or sample frames", () => {
+test("desktop embeds labels and feedback, never live actions, simulation or sample frames", () => {
   const html = readFileSync(join(__dirname, "web", "index.html"), "utf8");
   const embedded = html.match(/<script id="catalog" type="application\/json">([\s\S]+?)<\/script>/);
   assert.ok(embedded);
-  const buttons = JSON.parse(embedded[1]);
-  assert.equal(Object.keys(buttons).length, 14);
+  const { feedback: buttons, labels, protected: protectedIds } = JSON.parse(embedded[1]);
+  assert.deepEqual(Object.keys(labels), [
+    ...Object.keys(catalog.actions),
+    ...Object.keys(catalog.desktopLabels),
+  ]);
+  assert.deepEqual(
+    new Set(protectedIds),
+    new Set([
+      "v_emergency_exit",
+      ...Object.keys(catalog.actions).filter((id) => catalog.actions[id].holdToConfirm),
+    ]),
+  );
+  assert.equal(labels.v_atc_request, catalog.actions.v_atc_request.label);
+  assert.doesNotMatch(html, /openWrist|id="wrist"|腕端/);
   assert.deepEqual(buttons, catalog.desktop);
   for (const id of Object.keys(buttons)) {
     assert.ok(catalog.actions[id]);

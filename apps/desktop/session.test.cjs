@@ -368,20 +368,25 @@ test("incapacitation preserves pre-incident flight and ten seconds after, separa
   assert.equal(m.stats.legs[1].seconds, 64);
   assert.equal(m.stats.legs[0].seconds, 89);
 });
-test("hydrogen endurance requires an uninterrupted, falling sample window", () => {
+test("hydrogen tracks the measured level and consumption without projecting range", () => {
   const m = new Session(),
     d = new FrameFixture();
-  for (let i = 0; i < 8; i++) m.accept(d.next());
-  assert.equal(m.state.endurance, null);
-  for (let i = 0; i < 23; i++) m.accept(d.next());
-  assert.ok(m.state.endurance > 0);
+  for (let i = 0; i <= 30; i++) {
+    const frame = d.next();
+    frame.vehicle.state.flight.instruments.hydrogen_fuel = (90 - i) / 100;
+    m.accept(frame);
+  }
+  assert.equal(m.state.hydrogen, 60);
+  assert.equal(m.stats.hydrogen, 30);
+  assert.equal(Object.hasOwn(m.state, "endurance"), false);
   const refuel = d.next();
   refuel.vehicle.state.flight.instruments.hydrogen_fuel = 1;
   m.accept(refuel);
-  assert.equal(m.state.endurance, null);
+  assert.equal(m.state.hydrogen, 100);
+  assert.equal(m.stats.hydrogen, 30);
   m.disconnect();
   m.accept(d.next());
-  assert.equal(m.state.endurance, null);
+  assert.equal(m.stats.hydrogen, 30);
 });
 function shieldStream() {
   const m = new Session();

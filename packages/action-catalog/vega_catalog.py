@@ -9,6 +9,8 @@ WEB = SOURCE.parents[2] / 'apps/desktop/web/index.html'
 START = '<script id="catalog" type="application/json">'
 # Independent of editable metadata: a renamed flag must not turn these into one-tap keys.
 PROTECTED = {'v_eject': '弹射', 'v_self_destruct': '自毁', 'v_jettison_volatile_cargo': '抛货'}
+# Additional hold-to-confirm key in upstream assets.toml (8e7c47f9); the pinned MK2 profile is unchanged.
+DESKTOP_PROTECTED = (*PROTECTED, 'v_emergency_exit')
 
 
 def _unique(pairs):
@@ -133,7 +135,21 @@ def embed(html, data):
     _, end, after = rest.partition('</script>')
     if not end:
         raise ValueError('桌面按键节点未闭合')
-    payload = json.dumps(data['desktop'], ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
+    # Descriptions are for display only. The desktop never enumerates this table to create keys.
+    labels = {name: PROTECTED.get(name, item['label']) for name, item in data['actions'].items()}
+    # Distinguish the game action from an in-app screen; the MK2 label remains unchanged.
+    if 'mobiglas' in labels:
+        labels['mobiglas'] = '游戏内 mobiGlas'
+    for name, label in data['desktopLabels'].items():
+        if name in labels or not isinstance(label, str) or not label.strip():
+            raise ValueError(f'重复或无效的桌面名称: {name}')
+        labels[name] = label
+    metadata = {
+        'feedback': data['desktop'],
+        'labels': labels,
+        'protected': DESKTOP_PROTECTED,
+    }
+    payload = json.dumps(metadata, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
     return before + START + payload + end + after
 
 

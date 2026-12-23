@@ -68,4 +68,9 @@ class CatalogTest(unittest.TestCase):
         output = catalog.embed(html, self.data)
         self.assertEqual(html.count('</script>'), output.count('</script>'))
         payload = output.split(catalog.START)[1].split('</script>')[0]
-        self.assertEqual(json.loads(payload), self.data['desktop'])
+        metadata = json.loads(payload)
+        self.assertEqual(metadata['feedback'], self.data['desktop'])
+        self.assertEqual(set(metadata['labels']), set(self.data['actions']) | set(self.data['desktopLabels']))
+        self.assertEqual(set(metadata['protected']), set(catalog.DESKTOP_PROTECTED))
+        for key, label in catalog.PROTECTED.items():
+            self.assertEqual(metadata['labels'][key], label)
