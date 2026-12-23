@@ -1,5 +1,6 @@
 //! A single explicitly selected HTTPS listener. Admin operations are Tauri commands, never routes.
 mod pairing;
+use crate::telemetry::{Deck, Gesture};
 mod tls;
 use axum::{
     extract::Request,
@@ -112,14 +113,18 @@ struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.task.abort();
-        *self.hub.book.lock().unwrap() = Book::default();
+        let mut book = self.hub.book.lock().unwrap();
+        for slot in &book.devices {
+            slot.revoke();
+        }
+        *book = Book::default();
     }
 }
 struct Hub {
     book: Mutex<Book>,
     // Only connection state is retained across subscriptions, never an old frame.
     status: Mutex<Option<&'static str>>,
-    frames: broadcast::Sender<(Instant, Arc<str>)>,
+    frames: broadcast::Sender<(Instant, u64, Arc<str>)>,
 }
 
 #[derive(Serialize)]
@@ -186,13 +191,14 @@ pub async fn lan_start(
         .app_local_data_dir()
         .map_err(|_| "本机证书目录不可用")?
         .join("display-tls");
-    open(&lan, address, confirmed, dir).await
+    open(&lan, address, confirmed, dir, None).await
 }
 pub(crate) async fn open(
     lan: &Lan,
     address: Ipv4Addr,
     confirmed: bool,
     dir: std::path::PathBuf,
+    deck: Option<&Deck>,
 ) -> Result<Report, &'static str> {
     if !confirmed {
         return Err("请先确认仅共享给自己的设备");
@@ -219,6 +225,9 @@ pub(crate) async fn open(
     let mut h = lan.0.lock().unwrap();
     if h.revision != version || h.server.is_some() {
         return Err("会话已切换，未启用共享");
+    }
+    if let Some(owner) = deck {
+        server.hub.book.lock().unwrap().feed = owner.feed.clone();
     }
     let report = server.report(true)?;
     *server.hub.status.lock().unwrap() = h.status;
@@ -254,7 +263,7 @@ pub(crate) fn manage(
         "invite" => {
             server.hub.book.lock().unwrap().issue(Instant::now())?;
         }
-        "approve" | "assign" | "remove" => server.hub.book.lock().unwrap().change(
+        "grant" | "approve" | "assign" | "remove" => server.hub.book.lock().unwrap().change(
             &device.ok_or("缺少设备")?,
             &action,
             panel.as_deref().unwrap_or("resume"),
@@ -388,15 +397,20 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
     Ok(payload.into())
 }
 impl Lan {
-    pub fn summary(&self) -> Option<(usize, usize)> {
+    pub fn summary(&self) -> Option<(usize, usize, usize)> {
         let h = self.0.lock().unwrap();
         let s = h.server.as_ref()?;
         let mut book = s.hub.book.lock().unwrap();
         book.prune(Instant::now());
         let approved = book.devices.iter().filter(|d| d.approved).count();
-        Some((approved, book.devices.len() - approved))
+        let manual = book.devices.iter().filter(|d| d.manual).count();
+        Some((approved, book.devices.len() - approved, manual))
     }
-    pub fn publish(&self, snapshot: &crate::session::Snapshot) -> Result<(), &'static str> {
+    pub fn publish(
+        &self,
+        snapshot: &crate::session::Snapshot,
+        epoch: u64,
+    ) -> Result<(), &'static str> {
         let mut h = self.0.lock().unwrap();
         h.status = Some(snapshot.status);
         let Some(s) = h.server.as_ref() else {
@@ -407,7 +421,7 @@ impl Lan {
         }
         *s.hub.status.lock().unwrap() = Some(snapshot.status);
         let payload = public_frame(&snapshot.public_input())?;
-        let _ = s.hub.frames.send((Instant::now(), payload));
+        let _ = s.hub.frames.send((Instant::now(), epoch, payload));
         Ok(())
     }
 }
@@ -434,6 +448,10 @@ fn leave_v3(hub: &Hub, headers: &HeaderMap) -> Response {
     }
     let mut book = hub.book.lock().unwrap();
     if let Some(device) = book.cockpit(key(headers, COCKPIT), Instant::now()) {
+        if device.screen != header_value(headers, "x-vega-screen") {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        device.revoke();
         book.devices.retain(|d| d.id != device.id);
     }
     (
@@ -459,7 +477,16 @@ fn claim(hub: &Hub, headers: &HeaderMap, cookie: &str) -> Response {
     }
     let mut book = hub.book.lock().unwrap();
     let result = if cookie == COCKPIT {
-        book.claim_for(token, class, Instant::now(), true)
+        let screen = header_value(headers, "x-vega-screen");
+        if !screen.is_empty()
+            && (screen.len() != 32
+                || !screen
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        book.claim_for(token, class, Instant::now(), Some(screen))
     } else {
         book.claim(token, class, Instant::now())
     };
@@ -489,8 +516,24 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
     let stream = async_stream::stream! {
         let mut version = None;
         let mut last: Option<Instant> = None;
+        let mut deck: Option<Arc<Deck>> = None;
         loop {
-            let slot = lookup(&mut hub.book.lock().unwrap(), &key, Instant::now());
+            let slot = {
+                let mut book = hub.book.lock().unwrap();
+                let slot = lookup(&mut book, &key, Instant::now())
+                    .filter(|d| d.screen == header_value(&headers, "x-vega-screen"))
+                    .filter(|_| deck.as_ref().is_none_or(|d| d.active()));
+                if let Some(d) = slot.as_ref().filter(|d| d.approved && d.manual && !d.screen.is_empty() && version != Some(d.revision)) {
+                    // Reconnecting or assigning a new station clears the client roster.
+                    // Send it again, and invalidate any gesture from the previous view.
+                    d.revoke();
+                    let owner = Deck::new(book.feed.clone(), Some(d.deadline));
+                    let current = book.devices.iter_mut().find(|v| v.id == d.id).unwrap();
+                    current.stream = Arc::downgrade(&owner);
+                    deck = Some(owner);
+                }
+                slot
+            };
             let Some(slot) = slot else {
                 yield Ok::<Event, Infallible>(Event::default().event("denied").data("closed"));
                 break;
@@ -511,8 +554,13 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
             // A slow reader gets an explicit gap, not an unbounded replay or silent
             // loss of a short-lived alarm between two ordinary snapshots.
             match timeout(Duration::from_millis(600), frames.recv()).await {
-                Ok(Ok((at, payload))) if slot.approved && at.elapsed() < Duration::from_secs(2) => {
+                Ok(Ok((at, epoch, payload))) if slot.approved && at.elapsed() < Duration::from_secs(2) => {
                     if lookup(&mut hub.book.lock().unwrap(), &key, Instant::now()).is_none() { continue; }
+                    if let Some(owner) = &deck {
+                        if !owner.active() { continue; }
+                        yield Ok(Event::default().event("deck").data(owner.view(epoch, at).to_string()));
+                        if !owner.active() { continue; }
+                    }
                     last = Some(at);
                     yield Ok(Event::default().event("frame").data(payload.as_ref()));
                 }
@@ -531,14 +579,34 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
         .into_response()
 }
 
+async fn action(hub: Arc<Hub>, headers: HeaderMap, command: Gesture) -> Response {
+    let slot = hub
+        .book
+        .lock()
+        .unwrap()
+        .cockpit(key(&headers, COCKPIT), Instant::now());
+    let Some(device) = slot.filter(|d| {
+        compatible(&headers)
+            && d.approved
+            && d.manual
+            && !d.screen.is_empty()
+            && d.screen == header_value(&headers, "x-vega-screen")
+    }) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    axum::Json(Deck::submit(device.stream, command).await).into_response()
+}
+
 fn routes(origin: String, hub: Arc<Hub>) -> Router {
+    let control = hub.clone();
     let pair = hub.clone();
     let cockpit_pair = hub.clone();
     let cockpit_leave = hub.clone();
     let cockpit_live = hub.clone();
     let host = origin.trim_start_matches("https://").to_owned();
     let mut app=crate::mirror::assets(true)
-        .route("/api/v3/protocol",get(||async{axum::Json(json!({"version":3,"access":"display"}))}))
+        .route("/api/v3/protocol",get(||async{axum::Json(json!({"version":3,"access":"display","deck":1}))}))
+        .route("/api/v3/action",post(move|headers:HeaderMap, axum::Json(command):axum::Json<Gesture>| action(control,headers,command)).layer(axum::extract::DefaultBodyLimit::max(2048)))
         .route("/api/v3/pair",post(move|headers:HeaderMap|async move{pair_v3(&cockpit_pair,&headers)}))
         .route("/api/v3/leave",post(move|headers:HeaderMap|async move{leave_v3(&cockpit_leave,&headers)}))
         .route("/api/v3/live",get(move|headers:HeaderMap|async move{live(cockpit_live,headers,COCKPIT)}))
@@ -586,6 +654,11 @@ fn routes(origin: String, hub: Arc<Hub>) -> Router {
             let mut res = next.run(req).await;
             let headers = res.headers_mut();
             headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+            headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+            headers.insert(
+                header::CONTENT_SECURITY_POLICY,
+                "frame-ancestors 'none'".parse().unwrap(),
+            );
             headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
             headers.insert(
                 "cross-origin-resource-policy",
@@ -697,6 +770,67 @@ mod tests {
             if expected == "200 OK" {
                 assert!(response.contains("data-lan"));
                 assert!(!response.contains("id=\"secret\""));
+            }
+        }
+    }
+    #[tokio::test]
+    async fn browser_gesture_requires_exact_origin_version_and_screen() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_rustls::{
+            rustls::{self, pki_types::ServerName, ClientConfig, RootCertStore},
+            TlsConnector,
+        };
+        let tls = tls::prepare(Ipv4Addr::LOCALHOST, std::path::Path::new(".")).unwrap();
+        let mut trust = RootCertStore::empty();
+        trust.add(tls.public_root.clone().into()).unwrap();
+        let client = ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(trust)
+        .with_no_client_auth();
+        let connector = TlsConnector::from(Arc::new(client));
+        let server = start(Network::local(), tls).await.unwrap();
+        let authority = server.origin.strip_prefix("https://").unwrap();
+        let screen = Uuid::new_v4().simple().to_string();
+        let key = {
+            let mut book = server.hub.book.lock().unwrap();
+            let now = Instant::now();
+            let code = book.ticket.as_ref().unwrap().code.clone();
+            let key = book
+                .claim_for(&code, "browser", now, Some(&screen))
+                .unwrap();
+            // Simulate a granted ticket with no live stream. Even a valid request
+            // can only receive a refusal, never invoke the game.
+            let d = &mut book.devices[0];
+            d.approved = true;
+            d.manual = true;
+            key
+        };
+        for (origin, version, tab, cookie, expected) in [
+            ("https://other.invalid", "3", screen.as_str(), COCKPIT, 403),
+            ("", "3", screen.as_str(), COCKPIT, 403),
+            (&server.origin, "2", screen.as_str(), COCKPIT, 403),
+            (&server.origin, "3", "", COCKPIT, 403),
+            (&server.origin, "3", "different", COCKPIT, 403),
+            (&server.origin, "3", screen.as_str(), COOKIE, 403),
+            (&server.origin, "3", screen.as_str(), COCKPIT, 200),
+        ] {
+            let tcp = tokio::net::TcpStream::connect(authority).await.unwrap();
+            let mut conn = connector
+                .connect(ServerName::try_from("127.0.0.1").unwrap(), tcp)
+                .await
+                .unwrap();
+            let body = r#"{"ticket":"expired","name":"v_lights","hold":0}"#;
+            let request=format!("POST /api/v3/action HTTP/1.1\r\nHost: {authority}\r\nOrigin: {origin}\r\nCookie: {cookie}{key}\r\nX-Vega-Version: {version}\r\nX-Vega-Screen: {tab}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+            conn.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            conn.read_to_string(&mut response).await.unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected} ")));
+            if expected == 200 {
+                assert!(response.contains("过期"));
+                assert!(!response.contains(&screen) && !response.contains(&key));
             }
         }
     }

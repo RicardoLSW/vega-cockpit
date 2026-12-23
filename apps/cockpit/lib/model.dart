@@ -159,6 +159,96 @@ typedef WindowActions = ({
 });
 
 class ScreenModel extends ChangeNotifier {
+  Future<Json> Function(Json)? sendAction;
+  List<Json> actions = const [];
+  String deckState = 'readonly', receipt = '';
+  int deckRevision = 0;
+  int? _epoch;
+  String? lastAction, actionDescription, _ticket;
+  bool pending = false;
+  void _updateDeck(Json? view) {
+    final state = view?['state'] as String? ?? 'readonly';
+    if (_epoch != view?['epoch'] || deckState != state) {
+      deckRevision++;
+      actions = const [];
+      pending = false;
+      lastAction = null;
+      actionDescription = null;
+      receipt = '';
+      _epoch = view?['epoch'] as int?;
+      deckState = state;
+    }
+    _ticket = view?['ticket'] as String?;
+    if (view?['actions'] case final List list) {
+      actions = list.whereType<Json>().toList(growable: false);
+    }
+  }
+
+  Json? command(String name, int hold) {
+    if (station != 'deck' ||
+        pending ||
+        deckState != 'ready' ||
+        _ticket == null ||
+        !frame.seated ||
+        frame.state['pilot'] != true ||
+        !actions.any(
+          (a) =>
+              a['action_name'] == name &&
+              (hold == 0 || hold == 800 && a['holdable'] == true),
+        )) {
+      return null;
+    }
+    return {'ticket': _ticket, 'name': name, 'hold': hold};
+  }
+
+  Future<void> trigger(
+    String name,
+    int hold,
+    int revision, {
+    String? label,
+  }) async {
+    final send = sendAction, request = command(name, hold);
+    if (revision != deckRevision || send == null || request == null) return;
+    pending = true;
+    _ticket = null;
+    lastAction = name;
+    // Capture the gesture, not the current filter, page or a later telemetry value.
+    actionDescription =
+        '${label ?? name} · ${hold == 0 ? '单次' : '保持 ${hold / 1000} 秒'}';
+    receipt = '处理中';
+    notifyListeners();
+    const unknown = '回执未知 · 请核对游戏，不会重试';
+    String text;
+    try {
+      final reply = await send(request).timeout(const Duration(seconds: 4));
+      text = switch (reply['status']) {
+        1 => '请求已受理 · 以遥测为准',
+        2 => '未知动作',
+        3 => '当前场景不可用',
+        4 => '已限频 · 请稍后手动操作',
+        5 => '操作失败',
+        6 => '不支持保持',
+        7 => '游戏已阻止操作',
+        _ => reply['error'] as String? ?? unknown,
+      };
+    } on LinkError catch (err) {
+      text = err.reason;
+    } catch (_) {
+      text = unknown;
+    }
+    if (revision != deckRevision) return;
+    pending = false;
+    receipt = text;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    deckRevision++;
+    sendAction = null;
+    super.dispose();
+  }
+
   WindowActions? window;
   Future<bool> Function()? confirmTray;
   VoidCallback? openDevices;
@@ -214,11 +304,13 @@ class ScreenModel extends ChangeNotifier {
         next.state['time'] != frame.state['time']) {
       samples++;
     }
+    _updateDeck(next.state.isEmpty ? null : packet['deck'] as Json?);
     frame = next;
     notifyListeners();
   }
 
   void clear(String message) {
+    _updateDeck(null);
     frame = Frame(message);
     notifyListeners();
   }

@@ -93,7 +93,12 @@ void main() {
         addTearDown(pipe.quit);
         addTearDown(local.dispose);
         await local.startup(pipe);
-        await local.connect({'port': port, 'secret': pass, 'remember': false});
+        await local.connect({
+          'port': port,
+          'secret': pass,
+          'remember': false,
+          'manual': true,
+        });
         await local.share('127.0.0.1');
         final report = local.sharing!;
         final name = await pipe.request('certificate', {'id': report['id']});
@@ -114,7 +119,7 @@ void main() {
         expect(device['proof'], tablet.remote!.proof);
         expect(tablet.screen.frame.state, isEmpty);
         id = device['id'];
-        await local.manage('approve', id, 'flight');
+        await local.manage('grant', id, 'flight');
         await waitFor(() => tablet.screen.frame.number('speed') != null);
         local.visibility(false);
       });
@@ -206,6 +211,7 @@ void main() {
         ('炮塔', 'combat', 'turret'),
       ]) {
         await scene((f) => f.unavailable?.reason == reason);
+        expect(tablet.screen.actions, isEmpty);
         expect(tablet.screen.pinned, 'flight');
         expect(find.text('推进储备'), findsNothing);
         await capture(file);
@@ -217,12 +223,26 @@ void main() {
       }
       await scene((f) => f.state['game'] == 1);
       expect(find.text('查看性能'), findsOneWidget);
+      await tester.tap(find.text('操控台').last);
+      await tester.pumpAndSettle();
+      expect(tablet.screen.actions, isEmpty);
+      await scene((_) => tablet.screen.actions.length == 12);
+      await capture('deck');
+      expect(tablet.screen.frame.state['switches']['lights'], isFalse);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('外部灯光').first);
+        await waitFor(() => tablet.screen.receipt.contains('已受理'));
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tablet.screen.frame.state['switches']['lights'], isFalse);
+      await capture('deck-receipt');
       await tester.runAsync(() async {
         await local.manage('remove', id);
         await waitFor(() => tablet.remote!.ended);
         mock.stdin.writeln('counts');
         expect(await output.moveNext(), isTrue);
-        expect(output.current, matches(r'^1 \d+ 0$'));
+        expect(output.current, matches(r'^1 \d+ 1$'));
         await local.disconnect();
       });
       await tester.pumpAndSettle();

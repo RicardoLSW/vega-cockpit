@@ -46,7 +46,7 @@ impl Run {
         }
         Ok(())
     }
-    fn publish(&mut self, host: &Host, urgent: bool) {
+    fn publish(&mut self, host: &Host, urgent: bool, epoch: u64) {
         if !urgent
             && self
                 .last_publish
@@ -57,7 +57,11 @@ impl Run {
         self.last_publish = Some(Instant::now());
         let snap = &self.session.snapshot;
         // The two projections are independent. A failed LAN server must not starve loopback.
-        if let Err(err) = host.lan.publish(snap).and(host.display.publish(snap)) {
+        if let Err(err) = host
+            .lan
+            .publish(snap, epoch)
+            .and(host.display.publish(snap))
+        {
             self.error = Some(err);
         }
     }
@@ -91,14 +95,20 @@ impl Run {
         }
         let mut sample = false;
         if batch.frames.is_empty() && status_changed {
-            self.publish(host, true);
+            self.publish(host, true, batch.epoch);
         }
-        for frame in batch.frames.drain(..) {
+        let mut frames = std::mem::take(&mut batch.frames);
+        while let Some(frame) = frames.pop_front() {
             let before = self.session.snapshot.transitions();
             sample |= self.session.accept(&frame);
             let urgent =
                 before != self.session.snapshot.transitions() || self.meta["epoch"] != batch.epoch;
-            self.publish(host, urgent);
+            // Only the final sample in a drained batch matches its action context.
+            self.publish(
+                host,
+                urgent,
+                if frames.is_empty() { batch.epoch } else { 0 },
+            );
         }
         if let Some(writer) = &self.writer {
             if let Err(err) = writer.checkpoint(&self.session.snapshot, sample || status_changed) {
@@ -235,17 +245,29 @@ impl Host {
         view["sharing"] = json!(self.display.active());
         Ok(view)
     }
-    // Same Rust reducer as LAN, without the action catalogue, history or a second reader.
-    pub async fn cockpit(&self) -> Result<Value> {
+    pub fn local_deck(&self, manual: bool) -> Option<Arc<crate::telemetry::Deck>> {
+        let active = self.link.active.lock().unwrap();
+        active
+            .as_ref()
+            .filter(|_| manual)
+            .map(|a| crate::telemetry::Deck::new(Arc::downgrade(&a.feed), None))
+    }
+    // Private pipe only. Keep action tickets out of all shared snapshots and logs.
+    pub async fn cockpit(&self, deck: Option<&crate::telemetry::Deck>) -> Result<Value> {
         let _ = timeout(Duration::from_millis(200), self.changed.notified()).await;
         let mut run = self.run.lock().unwrap();
         if run.pump.is_none() {
             return Err("连接已关闭");
         }
-        Ok(
-            json!({"frame":run.session.snapshot.public_input(),"credential":run.credential.take(),
-            "warning":run.error.take(),"devices":self.lan.summary()}),
-        )
+        let mut frame = run.session.snapshot.public_input();
+        if let Some(deck) = deck {
+            frame["deck"] = deck.view(
+                run.meta["epoch"].as_u64().unwrap_or_default(),
+                Instant::now(),
+            );
+        }
+        Ok(json!({"frame":frame,"credential":run.credential.take(),
+            "warning":run.error.take(),"devices":self.lan.summary()}))
     }
     pub fn summary(&self) -> String {
         let run = self.run.lock().unwrap();
@@ -261,7 +283,12 @@ impl Host {
         };
         let remote = self.lan.summary().map_or_else(
             || "设备共享已关".to_owned(),
-            |(approved, pending)| format!("只读授权 {approved} · 待批准 {pending}"),
+            |(approved, pending, manual)| {
+                format!(
+                    "只读授权 {} · 操控授权 {manual} · 待批准 {pending}",
+                    approved - manual
+                )
+            },
         );
         let recording = if run.writer.is_some() {
             " · 记录中"

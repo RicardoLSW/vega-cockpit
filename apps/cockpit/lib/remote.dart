@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -46,7 +47,35 @@ class Remote {
   final ScreenModel screen;
   final VoidCallback changed;
   bool approved = false, ended = false;
+  bool _deckProtocol = false;
   String proof = '', _cookie = '';
+  // The secure HttpOnly cookie is shared by tabs; this random screen binding is not.
+  static final _random = Random.secure();
+  final _screenKey = base64Url.encode(
+    List<int>.generate(24, (_) => _random.nextInt(256)),
+  );
+  http.Client? _action;
+
+  Future<Json> sendAction(Json command) async {
+    if (ended || !approved || _open == null || _action != null) {
+      throw const LinkError('设备已锁定或仍在处理上一操作');
+    }
+    final client = _action = platform.client(root);
+    try {
+      final response = await _send(client, 'action', command: command);
+      return jsonDecode(
+        await response.stream.bytesToString().timeout(
+          const Duration(seconds: 1),
+        ),
+      ) as Json;
+    } on LinkError {
+      throw const LinkError('操作未获确认 · 核对授权和游戏状态，不会重试');
+    } finally {
+      if (identical(_action, client)) _action = null;
+      client.close();
+    }
+  }
+
   int _epoch = 0;
   http.Client? _open;
   Timer? _retry;
@@ -58,14 +87,20 @@ class Remote {
     String name, {
     String? code,
     String device = 'browser',
+    Json? command,
   }) async {
-    final post = name == 'pair' || name == 'leave';
+    final post = name == 'pair' || name == 'leave' || command != null;
     final req = http.Request(
       post ? 'POST' : 'GET',
       origin.resolve('/api/v3/$name'),
     )..followRedirects = false;
+    if (command != null) {
+      req.headers['Content-Type'] = 'application/json';
+      req.body = jsonEncode(command);
+    }
     req.headers.addAll({
       'X-Vega-Version': '3',
+      if (_deckProtocol) 'X-Vega-Screen': _screenKey,
       if (!kIsWeb) 'Origin': origin.origin,
       if (!kIsWeb && _cookie.isNotEmpty) 'Cookie': _cookie,
       'X-Vega-Pair': ?code,
@@ -86,7 +121,7 @@ class Remote {
     if (response.statusCode == 403) {
       throw const LinkError('邀请已失效或被拒绝 · 请在电脑重新邀请');
     }
-    if (response.statusCode != (post ? 204 : 200)) {
+    if (response.statusCode != (post && command == null ? 204 : 200)) {
       throw const LinkError('连接被拒绝 · 请检查共享地址');
     }
     return response;
@@ -106,6 +141,7 @@ class Remote {
         throw const LinkError('设备协议不兼容');
       }
       if (ended) return;
+      _deckProtocol = meta['deck'] == 1;
       final result = await _send(client, 'pair', code: code, device: device);
       if (!kIsWeb) {
         final cookie = result.headers['set-cookie']?.split(';').first ?? '';
@@ -123,6 +159,8 @@ class Remote {
   void pause() {
     _epoch++;
     _retry?.cancel();
+    _action?.close();
+    _action = null;
     _open?.close();
     _open = null;
     screen.clear('等待新的主机帧');
@@ -136,7 +174,7 @@ class Remote {
 
   Future<void> _read(int epoch) async {
     final client = _open = platform.client(root);
-    var access = false;
+    var access = false, manual = false;
     try {
       final response = await _send(client, 'live');
       if (response.headers['content-type']?.startsWith('text/event-stream') !=
@@ -144,6 +182,7 @@ class Remote {
         throw const LinkError('设备协议不兼容');
       }
       String event = '';
+      Json? deck;
       final lines = response.stream
           .transform(utf8.decoder)
           .transform(const LineSplitter())
@@ -161,6 +200,8 @@ class Remote {
           case 'access':
             final slot = jsonDecode(data) as Json;
             approved = access = slot['approved'] == true;
+            manual = _deckProtocol && access && slot['manual'] == true;
+            deck = null;
             proof = slot['proof'] as String;
             final assignment = '${slot['id']}:${slot['revision']}';
             if (access && assignment != _assignment) {
@@ -176,10 +217,16 @@ class Remote {
           case 'status':
             if (!access) throw const LinkError('尚未授权');
             screen.clear(links[data] ?? '等待主机连接');
+          case 'deck':
+            if (!manual) throw const LinkError('本屏未获操控授权');
+            deck = jsonDecode(data) as Json?;
           case 'frame':
             if (!access) throw const LinkError('尚未授权');
             _delay = 1;
-            screen.receive(jsonDecode(data) as Json);
+            final packet = jsonDecode(data) as Json;
+            packet['deck'] = deck;
+            deck = null;
+            screen.receive(packet);
         }
         event = '';
       }
@@ -228,11 +275,19 @@ class Remote {
 /// Coordinates only the current screen. The Rust pump continues when no UI reads.
 class Session extends ChangeNotifier {
   final screen = ScreenModel();
+  Session() {
+    screen.sendAction = (command) async {
+      if (!connected || !visible || busy) throw const LinkError('本屏操作已锁定');
+      if (remote case final device?) return device.sendAction(command);
+      return await host!.request('action', {'command': command}) as Json;
+    };
+  }
   LocalHost? host;
   Remote? remote;
   bool vault = false,
       saved = false,
       active = false,
+      restored = false,
       visible = true,
       busy = false;
   String message = '';
@@ -275,16 +330,20 @@ class Session extends ChangeNotifier {
     vault = info['vault'] == true;
     saved = info['port'] != null;
     message = info['warning'] ?? '';
-    if (saved) _start();
+    if (saved) _start(automatic: true);
   }
 
   Future<void> connect([Json? args]) async {
     if (host == null) throw const LinkError('主机未启动 · 请重启应用');
-    await host!.request(args == null ? 'saved' : 'connect', args ?? {});
+    await host!.request(
+      args == null ? 'saved' : 'connect',
+      args ?? {'manual': true},
+    );
     _start();
   }
 
-  void _start() {
+  void _start({bool automatic = false}) {
+    restored = automatic;
     active = true;
     sharing = null;
     screen.clear('正在连接本机');
@@ -293,9 +352,12 @@ class Session extends ChangeNotifier {
 
   Future<void> _poll(int generation) async {
     final local = host!;
+    var refresh = true;
     while (generation == _generation && visible && active) {
       try {
-        final reply = await local.request('read') as Json;
+        final reply =
+            await local.request('read', {if (refresh) 'refresh': true}) as Json;
+        refresh = false;
         if (generation != _generation) return;
         screen.receive(reply['frame'] as Json);
         final counts = reply['devices'];

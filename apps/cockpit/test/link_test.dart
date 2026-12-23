@@ -32,6 +32,46 @@ void main() {
     }
     expect(displayOrigin('https://172.16.7.8:39421/v3/').host, '172.16.7.8');
   });
+  test(
+    'stale replies never cross a ship/seat boundary or cause a retry',
+    () async {
+      final screen = ScreenModel()..select('deck');
+      addTearDown(screen.dispose);
+      final reply = Completer<Json>();
+      var calls = 0;
+      screen.sendAction = (_) {
+        calls++;
+        return reply.future;
+      };
+      void receive(int epoch) => screen.receive({
+        'status': 'connected',
+        'state': {'pilot': true, 'seated': true, 'key': 'ship$epoch'},
+        'deck': {
+          'state': 'ready',
+          'epoch': epoch,
+          'ticket': 'sample',
+          'actions': [
+            {'action_name': 'v_lights', 'holdable': false},
+          ],
+        },
+      });
+      receive(1);
+      final firstRevision = screen.deckRevision;
+      final sent = screen.trigger('v_lights', 0, firstRevision);
+      expect(screen.pending, isTrue);
+      receive(1);
+      await screen.trigger('v_lights', 0, firstRevision);
+      receive(2);
+      await screen.trigger('v_lights', 0, firstRevision);
+      reply.complete({'status': 1});
+      await sent;
+      expect(calls, 1);
+      expect(screen.pending, isFalse);
+      expect(screen.receipt, isEmpty);
+      screen.clear('断流');
+      expect(screen.command('v_lights', 0), isNull);
+    },
+  );
   const root = '../desktop/src-tauri/target/debug';
   final exe = Platform.isWindows ? '.exe' : '';
   final binary = '$root/vega-host$exe';
@@ -86,7 +126,12 @@ void main() {
         pipe.request('share', {'address': '127.0.0.1', 'confirmed': false}),
         throwsA(isA<LinkError>()),
       );
-      await local.connect({'port': port, 'secret': pass, 'remember': false});
+      await local.connect({
+        'port': port,
+        'secret': pass,
+        'remember': false,
+        'manual': true,
+      });
       await until(() => local.screen.frame.number('speed') != null);
       expect(local.screen.frame.state['uec'], '9007199254740993');
       await local.share('127.0.0.1');
@@ -122,7 +167,12 @@ void main() {
         await local.manage('details');
         final slot = (local.sharing!['devices'] as List).last;
         expect(slot['proof'], device.remote!.proof);
-        await local.manage('approve', slot['id'], 'flight');
+        expect(device.screen.actions, isEmpty);
+        await local.manage(
+          kind == 'phone' ? 'approve' : 'grant',
+          slot['id'],
+          'flight',
+        );
         await until(() => device.screen.frame.number('speed') != null);
         expect(device.screen.frame.state.containsKey('uec'), isFalse);
         expect(device.screen.frame.state.containsKey('crime'), isFalse);
@@ -135,17 +185,60 @@ void main() {
 
       final id = await approve(tablet, 'tablet');
       await local.manage('invite');
-      await approve(phone, 'phone');
+      final phoneId = await approve(phone, 'phone');
+      await expectLater(
+        local.manage('grant', phoneId),
+        throwsA(isA<LinkError>()),
+      );
+      final browser = Session();
+      addTearDown(browser.dispose);
+      await local.manage('invite');
+      await approve(browser, 'browser');
+      expect(phone.screen.actions, isEmpty);
+      expect(local.screen.actions.first['action_name'], 'v_lights');
+      await local.manage('assign', id, 'deck');
+      await until(
+        () =>
+            tablet.screen.station == 'deck' && tablet.screen.actions.isNotEmpty,
+      );
       local.visibility(false);
       final speed = tablet.screen.frame.number('speed')!;
+      for (final device in [tablet, browser]) {
+        device.screen.select('deck');
+        await until(() => device.screen.actions.isNotEmpty);
+        final command = device.screen.command('v_lights', 0)!;
+        expect(device.screen.command('v_lights', 800), isNull);
+        await expectLater(
+          phone.remote!.sendAction(command),
+          throwsA(isA<LinkError>()),
+        );
+        final result = await device.remote!.sendAction(command);
+        expect(result['status'], 1);
+        await Future<void>.delayed(const Duration(milliseconds: 240));
+        expect((await device.remote!.sendAction(command))['status'], isNull);
+      }
+      expect(phone.screen.command('v_lights', 0), isNull);
+      final old = tablet.screen.command('v_lights', 0)!;
+      expect(
+        (await tablet.remote!.sendAction({...old, 'hold': 800}))['error'],
+        contains('不支持'),
+      );
+      await browser.disconnect();
       await until(() => (tablet.screen.frame.number('speed') ?? -1) > speed);
       local.visibility(true);
       local.visibility(true);
-      await until(() => local.screen.frame.number('speed') != null);
+      await until(() => local.screen.actions.isNotEmpty);
+      final priorStream = tablet.screen.command('v_lights', 0)!;
       tablet.visibility(false);
       tablet.visibility(true);
       await until(() => tablet.screen.frame.number('speed') != null);
+      expect((await tablet.remote!.sendAction(priorStream))['status'], isNull);
+      final revoked = tablet.screen.command('v_lights', 0)!;
       await local.manage('remove', id);
+      await expectLater(
+        tablet.remote!.sendAction(revoked),
+        throwsA(isA<LinkError>()),
+      );
       await until(() => tablet.remote!.ended);
       expect(tablet.screen.frame.state, isEmpty);
       expect(phone.screen.frame.number('speed'), isNotNull);
@@ -154,8 +247,15 @@ void main() {
       expect(local.sharing!['devices'], isEmpty);
       mock.stdin.writeln('counts');
       expect(await output.moveNext(), isTrue);
-      expect(output.current, matches(r'^1 \d+ 0$'));
+      expect(output.current, matches(r'^1 \d+ 2$'));
+      local.screen.select('deck');
+      await local.screen.trigger('v_lights', 0, local.screen.deckRevision);
+      expect(local.screen.receipt, contains('已受理'));
+      mock.stdin.writeln('counts');
+      expect(await output.moveNext(), isTrue);
+      expect(output.current, matches(r'^1 \d+ 3$'));
       await local.disconnect();
+      expect(local.screen.actions, isEmpty);
       await pipe.quit();
       await expectLater(
         Socket.connect('127.0.0.1', Uri.parse(origin).port),

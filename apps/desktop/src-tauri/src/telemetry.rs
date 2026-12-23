@@ -137,6 +137,7 @@ mod tests {
         let feed = Arc::new(Feed {
             state: state.clone(),
             armed: false,
+            gate: tokio::sync::Mutex::new(()),
             task: tokio::spawn(std::future::pending()),
         });
         let read = || Feed::next_batch(Arc::downgrade(&feed));
@@ -235,7 +236,23 @@ struct State {
     ready: Option<Instant>,
 }
 type Shared = Arc<Mutex<State>>;
+mod deck;
+pub(crate) use deck::{Deck, Gesture};
 impl State {
+    fn controllable(&self) -> bool {
+        self.status == "connected"
+            && self.seat.is_some()
+            && self
+                .fresh
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+    }
+    fn replace_list(&mut self, actions: Vec<TriggerableAction>) {
+        self.epoch = epoch();
+        self.list_status = Some(if actions.is_empty() { "empty" } else { "ready" });
+        self.actions = actions;
+        self.list_pending = true;
+        self.changed.notify_one();
+    }
     fn clear_actions(&mut self) {
         self.actions.clear();
         self.list_status = None;
@@ -266,7 +283,7 @@ impl State {
             self.life = LifeLock::Clear;
         }
         let mut changed = false;
-        let mut entered = false;
+        let mut seat_event = None;
         let mut injured_now = false;
         for e in frame.events.iter().flat_map(|x| &x.events) {
             changed = true;
@@ -280,8 +297,8 @@ impl State {
                     self.life = LifeLock::Downed;
                     injured_now = true;
                 }
-                ActorEnterSeat => entered = true,
-                ActorLeaveSeat => entered = false,
+                ActorEnterSeat => seat_event = Some(true),
+                ActorLeaveSeat => seat_event = Some(false),
                 _ => {}
             }
         }
@@ -290,7 +307,7 @@ impl State {
         // lift the downed lock without spawning. A new epoch still requires a fresh list.
         if self.life == LifeLock::Downed
             && !injured_now
-            && entered
+            && seat_event == Some(true)
             && frame.game.as_ref().is_some_and(|g| g.state == 3)
             && actor.is_some_and(|a| a.locomotion == 3)
         {
@@ -298,7 +315,8 @@ impl State {
         }
         let seat = actor
             .filter(|a| {
-                a.crew_role == 1
+                seat_event != Some(false)
+                    && a.crew_role == 1
                     && a.locomotion == 3
                     && self.life == LifeLock::Clear
                     && frame.turret.is_none()
@@ -352,6 +370,7 @@ impl State {
 pub struct Feed {
     state: Shared,
     task: JoinHandle<()>,
+    gate: tokio::sync::Mutex<()>,
     armed: bool,
 }
 impl Drop for Feed {
@@ -368,7 +387,12 @@ impl Feed {
             ..Default::default()
         }));
         let task = tokio::spawn(run(addr, secret, armed, state.clone()));
-        Self { state, task, armed }
+        Self {
+            state,
+            task,
+            armed,
+            gate: tokio::sync::Mutex::new(()),
+        }
     }
     pub(crate) fn cancel(&self) {
         self.task.abort();
@@ -409,34 +433,57 @@ impl Feed {
         }
     }
     pub async fn tap(&self, name: &str, hold: u32, epoch: u64) -> Result<i32, &'static str> {
-        let (mut client, secret) = {
-            let mut s = self.state.lock().unwrap();
-            if !self.armed
-                || s.epoch != epoch
-                || s.status != "connected"
-                || s.seat.is_none()
-                || !s
-                    .fresh
-                    .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
-            {
-                return Err("座位或会话已变更，操作锁定");
+        self.tap_if(name, hold, epoch, || true).await
+    }
+    async fn tap_if(
+        &self,
+        name: &str,
+        hold: u32,
+        epoch: u64,
+        authorized: impl Fn() -> bool,
+    ) -> Result<i32, &'static str> {
+        // Shared by all screens and the old desktop. No queue behind an outstanding RPC.
+        let _pending = self.gate.try_lock().map_err(|_| "已有操作处理中")?;
+        let check = |s: &State| {
+            if !self.armed || !authorized() || s.epoch != epoch || !s.controllable() {
+                return Err("座位、授权或会话已变更，操作锁定");
             }
             if protected(name)
                 || s.list_status != Some("ready")
                 || !s
                     .actions
                     .iter()
-                    .any(|a| a.action_name == name && (hold == 0 || (a.holdable && hold <= 10000)))
+                    .any(|a| a.action_name == name && (hold == 0 || a.holdable && hold <= 10000))
             {
                 return Err("当前场景不支持此动作或时长");
             }
-            let now = Instant::now();
-            if s.ready.is_some_and(|until| until > now) {
+            if s.ready.is_some_and(|until| until > Instant::now()) {
                 return Err("限频，请稍后手动重试");
             }
-            s.ready = Some(now + Duration::from_millis(hold.max(200) as u64));
+            Ok(())
+        };
+        let (mut client, secret) = {
+            let s = self.state.lock().unwrap();
+            check(&s)?;
             s.client.clone().ok_or("连接已关闭")?
         };
+        // The periodic list drives layout, not consent to use a key up to three seconds later.
+        let list =
+            request(ListTriggerableActionsRequest {}, &secret).map_err(|_| "凭据格式无效")?;
+        let current = match timeout(RPC, client.list_triggerable_actions(list)).await {
+            Ok(Ok(r)) => live_actions(r.into_inner().actions),
+            Ok(Err(e)) if e.code() == Code::Unauthenticated => return self.rejected(),
+            _ => return Err("无法核对动作清单 · 请检查 Game Telemetry Actions"),
+        };
+        {
+            let mut s = self.state.lock().unwrap();
+            check(&s)?;
+            if current != s.actions {
+                s.replace_list(current);
+                return Err("可用动作已变化 · 请重新核对");
+            }
+            s.ready = Some(Instant::now() + Duration::from_millis(hold.max(200) as u64));
+        }
         let req = request(
             TriggerGameActionRequest {
                 action_name: name.into(),
@@ -448,13 +495,17 @@ impl Feed {
         // Never retry a trigger, including when the reply is lost.
         match timeout(RPC, client.trigger_game_action(req)).await {
             Ok(Ok(r)) => Ok(r.into_inner().status),
-            Ok(Err(e)) if e.code() == Code::Unauthenticated => {
-                self.task.abort();
-                self.state.lock().unwrap().invalidate("unauthenticated");
-                Err("凭据已失效")
+            Ok(Err(e)) if e.code() == Code::Unauthenticated => self.rejected(),
+            Ok(Err(e)) if e.code() == Code::PermissionDenied => {
+                Err("游戏拒绝 · 请检查 Game Telemetry Actions")
             }
             _ => Err("回执未知，不会重试"),
         }
+    }
+    fn rejected(&self) -> Result<i32, &'static str> {
+        self.task.abort();
+        self.state.lock().unwrap().invalidate("unauthenticated");
+        Err("凭据已失效")
     }
 }
 // These commands require the dedicated safety flow in the game. Listing them is not consent.
