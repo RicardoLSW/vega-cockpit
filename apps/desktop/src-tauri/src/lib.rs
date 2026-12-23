@@ -1,6 +1,10 @@
 mod archive;
 mod credentials;
+mod host;
 mod lan;
+mod session;
+mod tray;
+use host::Host;
 mod mirror;
 pub mod telemetry;
 
@@ -44,6 +48,11 @@ enum Remember {
 struct Active {
     feed: Arc<Feed>,
     remember: Remember,
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.feed.cancel();
+    }
 }
 struct Link {
     active: Mutex<Option<Active>>,
@@ -125,6 +134,7 @@ impl Link {
         Ok(())
     }
 
+    #[cfg(test)]
     async fn next(&self) -> Result<Update, &'static str> {
         let closed = "连接已关闭";
         let feed = self
@@ -135,6 +145,10 @@ impl Link {
             .map(|a| Arc::downgrade(&a.feed))
             .ok_or(closed)?;
         let batch = Feed::next_batch(feed.clone()).await.ok_or(closed)?;
+        self.verify(&feed, batch)
+    }
+    fn verify(&self, feed: &std::sync::Weak<Feed>, batch: Batch) -> Result<Update, &'static str> {
+        let closed = "连接已关闭";
         // Never let a late read save or delete credentials for a newer connection.
         let mut active = self.active.lock().unwrap();
         let current = active
@@ -174,19 +188,14 @@ impl Link {
 
 #[tauri::command]
 async fn source(
-    link: tauri::State<'_, Link>,
-    display: tauri::State<'_, mirror::Display>,
-    lan: tauri::State<'_, lan::Lan>,
+    host: tauri::State<'_, Arc<Host>>,
     request: Selection,
 ) -> Result<LinkInfo, &'static str> {
-    let info = link.switch(request)?;
-    display.stop();
-    lan.stop();
-    Ok(info)
+    host.inner().switch(request)
 }
 #[tauri::command]
-async fn forget_link(link: tauri::State<'_, Link>) -> Result<(), &'static str> {
-    link.forget()
+async fn forget_link(host: tauri::State<'_, Arc<Host>>) -> Result<(), &'static str> {
+    host.link.forget()
 }
 fn local_config(
     secret: &str,
@@ -203,42 +212,67 @@ fn local_config(
     Ok((([127, 0, 0, 1], port).into(), pass.to_owned()))
 }
 #[tauri::command]
-async fn frames(link: tauri::State<'_, Link>) -> Result<Update, &'static str> {
-    link.next().await
+async fn frames(host: tauri::State<'_, Arc<Host>>) -> Result<serde_json::Value, &'static str> {
+    host.frames().await
 }
 #[tauri::command]
 async fn trigger(
-    link: tauri::State<'_, Link>,
+    host: tauri::State<'_, Arc<Host>>,
     name: String,
     hold: u32,
     epoch: u64,
 ) -> Result<i32, &'static str> {
-    let feed = link
+    let feed = host
+        .link
         .active
         .lock()
         .unwrap()
         .as_ref()
         .map(|a| a.feed.clone())
         .ok_or("未连接")?;
-    feed.tap(&name, hold, epoch).await
+    let result = feed.tap(&name, hold, epoch).await;
+    let text = match result {
+        Ok(1) => "请求已受理，状态以遥测为准",
+        Ok(2) => "未知动作",
+        Ok(3) => "当前场景不可用",
+        Ok(4) => "已限频，请稍后重试",
+        Ok(5) => "操作失败",
+        Ok(6) => "不支持长按",
+        Ok(7) => "操作已被阻止",
+        Ok(_) => "无有效回执",
+        Err(_) => "请求失败 · 不自动重试",
+    };
+    if result.is_ok() {
+        host.action_result(&feed, &format!("{name} · {text}"));
+    } else {
+        host.action_result(&feed, text);
+    }
+    result
+}
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
 }
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            app.manage(Link::new(credentials::local(app)));
+            let host = Host::new(
+                credentials::local(app),
+                app.path().app_local_data_dir().ok(),
+            );
+            app.manage(host.display.clone());
+            app.manage(host.lan.clone());
+            app.manage(host);
+            tray::install(app);
             Ok(())
         })
-        .manage(mirror::Display::default())
-        .manage(lan::Lan::default())
         .on_page_load(|webview, payload| {
-            // A reload creates a fresh UI. Never leave a hidden armed link or old share behind.
+            // A reload is a new UI trust boundary. Hiding/restoring never navigates.
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                if let Some(link) = webview.try_state::<Link>() {
-                    link.active.lock().unwrap().take();
+                if let Some(host) = webview.try_state::<Arc<Host>>() {
+                    host.reload();
                 }
-                webview.state::<mirror::Display>().stop();
-                webview.state::<lan::Lan>().stop();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -246,17 +280,27 @@ pub fn run() {
             forget_link,
             frames,
             trigger,
+            quit,
             mirror::share,
-            mirror::publish,
             lan::lan_addresses,
             lan::lan_start,
             lan::lan_manage,
             lan::lan_export,
-            lan::lan_publish,
             archive::archive
         ])
-        .run(tauri::generate_context!())
-        .expect("VEGA could not start the local webview");
+        .build(tauri::generate_context!())
+        .expect("VEGA could not start the local webview")
+        .run(|app, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                tray::stop(app);
+                if let Err(err) = app.state::<Arc<Host>>().shutdown() {
+                    eprintln!("{err}");
+                }
+            }
+        });
 }
 
 #[cfg(test)]

@@ -127,6 +127,28 @@ async fn main() -> io::Result<()> {
                     }
                 }
             }),
+            // Manual Windows tray check: five minutes of visibly changing synthetic input.
+            "background" => mock.reconfigure(|b| {
+                b.frames = (1..=6000)
+                    .map(|n| {
+                        let mut frame = observation(n);
+                        let ship = frame.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+                        let seconds = n / 20;
+                        ship.flight
+                            .as_mut()
+                            .unwrap()
+                            .instruments
+                            .as_mut()
+                            .unwrap()
+                            .speed = seconds as f32;
+                        ship.annunciators = Some(VehicleAnnunciator {
+                            misl: if seconds % 20 >= 17 { 5 } else { 1 },
+                            ..Default::default()
+                        });
+                        frame
+                    })
+                    .collect();
+            }),
             "rescue" => mock.reconfigure(|b| rescue_sequence(&mut b.frames)),
             "counts" => {
                 let c = mock.counters();

@@ -29,9 +29,9 @@ use std::{
 use tauri::Manager;
 use tokio::{
     net::TcpListener,
-    sync::watch,
+    sync::broadcast,
     task::{JoinHandle, JoinSet},
-    time::{sleep, timeout},
+    time::timeout,
 };
 use uuid::Uuid;
 
@@ -90,8 +90,8 @@ struct Host {
     revision: u64,
     server: Option<Server>,
 }
-#[derive(Default)]
-pub struct Lan(Mutex<Host>);
+#[derive(Default, Clone)]
+pub struct Lan(Arc<Mutex<Host>>);
 impl Lan {
     pub fn stop(&self) {
         let mut h = self.0.lock().unwrap();
@@ -111,12 +111,11 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.task.abort();
         *self.hub.book.lock().unwrap() = Book::default();
-        self.hub.frames.send_replace(None);
     }
 }
 struct Hub {
     book: Mutex<Book>,
-    frames: watch::Sender<Option<(Instant, Arc<str>)>>,
+    frames: broadcast::Sender<(Instant, Arc<str>)>,
 }
 
 #[derive(Serialize)]
@@ -266,12 +265,8 @@ pub fn lan_export(
 }
 
 // Do not send the desktop session object, credentials, commands, balances, identity or historical logs.
-fn public_frame(snapshot: &str) -> Result<Arc<str>, &'static str> {
+fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
     let err = "副屏快照格式错误";
-    if snapshot.len() > 131072 {
-        return Err("副屏快照过大");
-    }
-    let data: Value = serde_json::from_str(snapshot).map_err(|_| err)?;
     fn fields(input: &Value, keys: &str) -> Value {
         let mut result = serde_json::Map::new();
         for key in keys.split_ascii_whitespace() {
@@ -354,25 +349,36 @@ fn public_frame(snapshot: &str) -> Result<Arc<str>, &'static str> {
             }
         }
     }
-    let mut result = fields(&data, "view trip status");
+    let mut result = fields(data, "view trip status");
     result["alarms"] = strings(&data["alarms"]);
     result["state"] = state;
-    Ok(result.to_string().into())
-}
-#[tauri::command]
-pub fn lan_publish(
-    lan: tauri::State<'_, Lan>,
-    id: String,
-    snapshot: String,
-) -> Result<(), &'static str> {
-    let payload = public_frame(&snapshot)?;
-    let h = lan.0.lock().unwrap();
-    let s = h.server.as_ref().filter(|s| s.id == id).ok_or(NO_SERVER)?;
-    if s.task.is_finished() {
-        return Err(NO_SERVER);
+    let payload = result.to_string();
+    if payload.len() > 131072 {
+        return Err("副屏快照过大");
     }
-    s.hub.frames.send_replace(Some((Instant::now(), payload)));
-    Ok(())
+    Ok(payload.into())
+}
+impl Lan {
+    pub fn summary(&self) -> Option<(usize, usize)> {
+        let h = self.0.lock().unwrap();
+        let s = h.server.as_ref()?;
+        let mut book = s.hub.book.lock().unwrap();
+        book.prune(Instant::now());
+        let approved = book.devices.iter().filter(|d| d.approved).count();
+        Some((approved, book.devices.len() - approved))
+    }
+    pub fn publish(&self, snapshot: &crate::session::Snapshot) -> Result<(), &'static str> {
+        let h = self.0.lock().unwrap();
+        let Some(s) = h.server.as_ref() else {
+            return Ok(());
+        };
+        if s.task.is_finished() {
+            return Err(NO_SERVER);
+        }
+        let payload = public_frame(&snapshot.public_input())?;
+        let _ = s.hub.frames.send((Instant::now(), payload));
+        Ok(())
+    }
 }
 
 fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
@@ -407,23 +413,35 @@ fn live(hub: Arc<Hub>, headers: HeaderMap) -> Response {
         .to_owned();
     let mut frames = hub.frames.subscribe();
     let stream = async_stream::stream! {
-        let mut version=None;let mut last=None;
+        let mut version = None;
+        let mut last: Option<Instant> = None;
         loop {
-            let slot=hub.book.lock().unwrap().lookup(&key,Instant::now());
-            let Some(slot)=slot else {yield Ok::<Event,Infallible>(Event::default().event("denied").data("closed"));break;};
-            if version!=Some(slot.revision){
-                version=Some(slot.revision);
+            let slot = hub.book.lock().unwrap().lookup(&key, Instant::now());
+            let Some(slot) = slot else {
+                yield Ok::<Event, Infallible>(Event::default().event("denied").data("closed"));
+                break;
+            };
+            if version != Some(slot.revision) {
+                // Don't release a backlog collected before desktop approval.
+                if slot.approved && last.is_none() { frames = hub.frames.subscribe(); }
+                version = Some(slot.revision);
                 yield Ok(Event::default().event("access").data(serde_json::to_string(&slot).unwrap()));
             }
-            let latest=frames.borrow_and_update().clone();
-            if slot.approved {
-                match latest.filter(|(at,_)|at.elapsed()<Duration::from_secs(2)) {
-                    Some((at,payload)) if Some(at)!=last=>{last=Some(at);yield Ok(Event::default().event("frame").data(payload.as_ref()));},
-                    None if last.take().is_some()=>yield Ok(Event::default().event("stale").data("stale")),
-                    _=>()
+            // A slow reader gets an explicit gap, not an unbounded replay or silent
+            // loss of a short-lived alarm between two ordinary snapshots.
+            match timeout(Duration::from_millis(600), frames.recv()).await {
+                Ok(Ok((at, payload))) if slot.approved && at.elapsed() < Duration::from_secs(2) => {
+                    if hub.book.lock().unwrap().lookup(&key, Instant::now()).is_none() { continue; }
+                    last = Some(at);
+                    yield Ok(Event::default().event("frame").data(payload.as_ref()));
+                }
+                Ok(Ok(_)) if !slot.approved => continue,
+                Err(_) if last.is_none_or(|at| at.elapsed() < Duration::from_secs(2)) => continue,
+                _ => {
+                    yield Ok(Event::default().event("stale").data("stale"));
+                    break;
                 }
             }
-            tokio::select!{r=frames.changed()=>if r.is_err(){break;},_=sleep(Duration::from_millis(600))=>()}
         }
     };
     Sse::new(stream).into_response()
@@ -487,7 +505,7 @@ async fn start(network: Network, creds: tls::Credentials) -> Result<Server, &'st
     let origin = format!("https://{}", socket.local_addr().map_err(|_| "地址不可用")?);
     let hub = Arc::new(Hub {
         book: Mutex::default(),
-        frames: watch::channel(None).0,
+        frames: broadcast::channel(32).0,
     });
     hub.book.lock().unwrap().issue(Instant::now())?;
     let app = routes(origin.clone(), hub.clone());
@@ -520,6 +538,9 @@ async fn start(network: Network, creds: tls::Credentials) -> Result<Server, &'st
         fingerprint: creds.fingerprint,
     })
 }
+
+#[cfg(test)]
+mod background;
 
 #[cfg(test)]
 mod tests {
@@ -582,7 +603,7 @@ mod tests {
     }
     #[test]
     fn displays_receive_confirmed_shield_flags_not_private_fields() {
-        let packet = public_frame(r#"{"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}}"#).unwrap();
+        let packet = public_frame(&json!({"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}})).unwrap();
         let frame: serde_json::Value = serde_json::from_str(&packet).unwrap();
         assert_eq!(
             frame["state"]["faces"],
@@ -607,7 +628,7 @@ mod tests {
             assert!(!net.accepts(addr));
         }
         assert!(!Network::local().accepts(net.ip));
-        let projected=public_frame(r#"{"state":{"speed":0,"player":"hidden","uec":"hidden","debug":{"shard_id":"hidden","network":{"token":"hidden"}},"weapons":[{"name":"synthetic","key":"hidden"}],"contract":{"current_objective":{"text":"text","id":"hidden"}},"secret":"hidden"},"history":["hidden"],"log":["hidden"],"status":{"secret":"hidden"},"alarms":[{"key":"hidden"}]}"#).unwrap();
+        let projected=public_frame(&json!({"state":{"speed":0,"player":"hidden","uec":"hidden","debug":{"shard_id":"hidden","network":{"token":"hidden"}},"weapons":[{"name":"synthetic","key":"hidden"}],"contract":{"current_objective":{"text":"text","id":"hidden"}},"secret":"hidden"},"history":["hidden"],"log":["hidden"],"status":{"secret":"hidden"},"alarms":[{"key":"hidden"}]})).unwrap();
         assert!(projected.contains("synthetic"));
         assert!(!projected.contains("hidden"));
         assert!(projected.contains("\"speed\":0"));

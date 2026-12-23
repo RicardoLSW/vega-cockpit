@@ -370,8 +370,12 @@ impl Feed {
         let task = tokio::spawn(run(addr, secret, armed, state.clone()));
         Self { state, task, armed }
     }
-    /// The WebView has one outstanding read. Notify coalesces wakeups, not the queued frames.
-    /// A pending IPC must not keep a replaced connection or its credentials alive.
+    pub(crate) fn cancel(&self) {
+        self.task.abort();
+        self.state.lock().unwrap().invalidate("disconnected");
+    }
+    /// One host reader per feed. Coalesce wakeups, not the queued frames.
+    /// A pending read must not keep a replaced connection or its credentials alive.
     pub async fn next_batch(feed: std::sync::Weak<Self>) -> Option<Batch> {
         let changed = feed.upgrade()?.state.lock().unwrap().changed.clone();
         let _ = timeout(Duration::from_millis(180), changed.notified()).await;

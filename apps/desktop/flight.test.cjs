@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { FrameFixture } = require("./telemetry_fixture.cjs");
-const { Session } = require("./web/session.js");
+const { Session } = require("./session_fixture.cjs");
 const { interpolate } = require("./web/hud.js");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");

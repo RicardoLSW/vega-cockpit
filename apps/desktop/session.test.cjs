@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { Session, normalize, arrange, allowed, clock } = require("./web/session.js");
+const { Session, normalize, arrange, allowed, clock } = require("./session_fixture.cjs");
 const { FrameFixture } = require("./telemetry_fixture.cjs");
 function fixture(scene = "normal") {
   const d = new FrameFixture();

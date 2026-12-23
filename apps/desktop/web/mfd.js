@@ -170,18 +170,20 @@
     editing = false,
     first = null,
     pending = false,
-    recording = 0,
+    recording = false,
+    archiveRevision = 0,
     sharing = false,
-    writing = null,
-    publishing = false;
+    hiddenByHost = false,
+    suspended = false,
+    visibility = 0,
+    reading = null,
+    scheduled;
   let saved = [],
     replay = null,
     voiceId = 0,
     previousHaptic = 0,
     swapping = false;
   let lastUI = 0,
-    lastFrame = 0,
-    lastSaved = null,
     nextReady = 0;
   function pref(key, def) {
     try {
@@ -734,7 +736,7 @@
     );
     put("health", meter("舰体完整度", s.hull, "ship") + meter("护盾总量", s.shield, "combat"));
   }
-  // One presentation-only tween. Raw Session frames still drive alarms, logs, controls and mirrors.
+  // Presentation only: the native host reduces all input independently of this tween.
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let target = null,
     origin = null,
@@ -794,6 +796,7 @@
   }
   function present(s, reset = false) {
     if (current !== "flight" && current !== "combat") return;
+    if (suspended) return;
     if (document.hidden || linkDialog.open || $("preferences").open || editor.open) {
       stopMotion();
       if (reset || status !== "connected" || !s.key) paintGauges(s);
@@ -835,7 +838,31 @@
     span = Math.max(35, Math.min(dt + 8, source === "mirror" ? 145 : 75));
     if (!animation) animation = requestAnimationFrame(animate);
   }
-  document.addEventListener("visibilitychange", () => present(session.state, true));
+  // Windows can minimize before WebView2 changes visibility. Treat both signals as
+  // presentation hints only: neither may start, stop or replace a host session.
+  function visibilityChanged() {
+    if (!invoke) return present(session.state, true);
+    const pause = hiddenByHost || document.hidden;
+    if (pause === suspended) return;
+    suspended = pause;
+    visibility++;
+    stopMotion();
+    if (pause) {
+      clearTimeout(scheduled);
+      armed = false;
+      closeReview();
+      window.speechSynthesis?.cancel();
+      spokenAlarm = null;
+    } else if (source === "live") {
+      lastUI = -Infinity;
+      schedule(session, 0);
+    } else render();
+  }
+  if (invoke) window.vegaBackground = (hidden) => {
+    hiddenByHost = hidden;
+    visibilityChanged();
+  };
+  document.addEventListener("visibilitychange", visibilityChanged);
   for (const dialog of [linkDialog, $("preferences"), editor]) {
     dialog.addEventListener("close", () => present(session.state, true));
   }
@@ -1282,6 +1309,7 @@
     const s = session.state;
     const field = buttons.get(name)?.[1];
     return (
+      !suspended &&
       !pending &&
       !swapping &&
       !editing &&
@@ -1533,11 +1561,9 @@
       const status = await invoke("trigger", { name, hold, epoch });
       if (session !== target) return;
       const result = statuses[status] || "未知回执";
-      session.record("操控", actionLabel(name) + " · " + result);
       notice(result);
     } catch (err) {
       notice(String(err));
-      if (target === session) session.record("操控", "请求失败 · 不自动重试");
     } finally {
       pending = false;
       render();
@@ -1607,10 +1633,15 @@
         `${local(latest.time)} · ${fmt(latest[key], key === "hull" ? "%" : "")}`;
     };
   }
+  function eventText(event) {
+    // New native receipts store the SDK identifier. Older recordings already use labels.
+    if (event.kind !== "操控") return event.text;
+    return event.text.replace(/^[!-~]+(?= · )/, actionLabel);
+  }
   function events(list, dropped) {
     put(
       "events",
-      `<div class="feed">${list.map((e) => `<div><small>${local(e.time)}　${esc(e.kind)}</small>${esc(e.text)}</div>`).join("") || "<p>暂无事件</p>"}</div>` +
+      `<div class="feed">${list.map((e) => `<div><small>${local(e.time)}　${esc(e.kind)}</small>${esc(eventText(e))}</div>`).join("") || "<p>暂无事件</p>"}</div>` +
         (dropped ? `<p>较早的 ${dropped} 条记录已移出</p>` : ""),
     );
   }
@@ -1618,7 +1649,7 @@
     const select = $("records");
     select.hidden = !invoke;
     if (invoke)
-      invoke("archive", { mode: "read", record: null })
+      invoke("archive", { mode: "read" })
         .then((list) => {
           if ($("records") !== select) return;
           // Do not present old synthetic recordings as real flights or delete them on upgrade.
@@ -1700,6 +1731,7 @@
     events(r.log, r.dropped);
   }
   function render() {
+    if (suspended) return;
     lastUI = performance.now();
     station(pin || session.view);
     const s = session.state;
@@ -1766,36 +1798,6 @@
     const { history, log, stats, dropped, incident = [] } = session;
     return { id: recording, simulated: false, history, log, stats, dropped, incident };
   }
-  async function finishRecording() {
-    if (!recording) return;
-    const record = structuredClone(snapshot());
-    recording = 0;
-    $("record").checked = false;
-    await writing;
-    await invoke("archive", { mode: "save", record });
-  }
-  function persist() {
-    if (!recording || writing || lastSaved === session.history.at(-1)?.time) return;
-    lastSaved = session.history.at(-1)?.time;
-    writing = invoke("archive", { mode: "save", record: snapshot() })
-      .catch((err) => {
-        recording = 0;
-        $("record").checked = false;
-        notice(String(err));
-      })
-      .finally(() => (writing = null));
-  }
-  function publish() {
-    const { state, alarms, history, log, view, stats, dropped, trip, incident = [] } = session;
-    if (devices?.active) devices.publish({ state, alarms, view, trip, status });
-    if (!sharing || publishing) return;
-    publishing = true;
-    invoke("publish", {
-      snapshot: JSON.stringify({ state, alarms, history, log, view, stats, dropped, trip, incident, status }),
-    })
-      .catch((err) => notice(String(err)))
-      .finally(() => (publishing = false));
-  }
   function shareUI(url) {
     sharing = !!url;
     $("share").textContent = sharing ? "关闭共享" : "开启只读共享";
@@ -1829,7 +1831,6 @@
     $("armed").checked = false;
     swapping = true;
     try {
-      await finishRecording();
       if (!linkDialog.open) return;
       let info;
       try {
@@ -1850,11 +1851,10 @@
       if (activePort != null) $("port").value = activePort;
       awaitingFirstFrame = live;
       linkInfo = null;
-      lastFrame = 0;
       nextReady = 0;
       shareUI("");
       devices?.reset();
-      recording = 0;
+      recording = false;
       $("record").checked = false;
       actions = [];
       armed = false;
@@ -1919,69 +1919,72 @@
     $("share").onclick = async () => {
       try {
         shareUI(await invoke("share", { enabled: !sharing }));
-        publish();
       } catch (err) {
         $("result").textContent = String(err);
       }
     };
     $("url").onclick = () => $("url").select();
-    $("record").onchange = async () => {
-      if (!$("record").checked) {
-        $("record").disabled = $("purge").disabled = true;
-        try {
-          await finishRecording();
-        } catch (err) {
-          $("result").textContent = String(err);
-        } finally {
-          $("purge").disabled = false;
-          $("record").disabled = status !== "connected";
-        }
-      } else {
-        recording = Date.now();
-        lastSaved = null;
-        persist();
-      }
-    };
-    $("purge").onclick = async () => {
-      if (!confirm("停止记录并永久清空本机黑匣子？")) return;
-      recording = 0;
-      $("record").checked = false;
-      await writing;
+    $("quit").onclick = () => invoke("quit").catch((err) => notice(String(err)));
+    async function archive(mode) {
+      const owner = session;
+      $("record").disabled = $("purge").disabled = true;
       try {
-        await invoke("archive", { mode: "clear", record: null });
-        saved = [];
-        replay = null;
-        current = "";
-        render();
-        $("result").textContent = "本机记录已清空";
+        await invoke("archive", { mode });
+        if (owner !== session) return;
+        recording = mode === "start";
+        if (mode === "clear") {
+          saved = [];
+          replay = null;
+          current = "";
+          $("result").textContent = "本机记录已清空";
+        }
       } catch (err) {
         $("result").textContent = String(err);
+      } finally {
+        archiveRevision++;
+        $("record").checked = recording;
+        $("purge").disabled = false;
+        render();
       }
+    }
+    $("record").onchange = () => archive($("record").checked ? "start" : "stop");
+    $("purge").onclick = () => {
+      if (confirm("停止记录并永久清空本机黑匣子？")) archive("clear");
     };
   }
-  let lastPublish = 0;
-  // A scheduled read belongs to one session only. Idle windows never poll the native feed.
   function schedule(owner, delay) {
-    setTimeout(() => {
-      if (owner === session) update(owner);
+    if (suspended || reading === owner) return;
+    clearTimeout(scheduled);
+    scheduled = setTimeout(() => {
+      if (owner === session && !suspended) update(owner);
     }, delay);
   }
   async function update(owner) {
-    const previous = session.state,
+    reading = owner;
+    const started = visibility,
+      previous = session.state,
       oldStatus = status,
       oldArmed = armed;
     let boundary = false;
     try {
       if (swapping) return;
       if (source === "live") {
+        const localOpen = sharing, lanOpen = devices.active, archiveAtRead = archiveRevision;
         const batch = await invoke("frames");
         if (swapping || session !== owner) return;
         if (!batch) throw Error("missing link");
+        // Never apply an IPC reply that was frozen with the WebView. Keep only
+        // one-shot notifications and the roster (valid for exactly one epoch).
+        if (batch.credential) owner.credential = batch.credential;
+        if (batch.error) owner.error = batch.error;
+        if (batch.actions) owner.roster = { epoch: batch.epoch, actions: batch.actions };
+        if (suspended || started !== visibility) return;
+        if (owner.roster?.epoch === batch.epoch) batch.actions = owner.roster?.actions;
+        batch.credential = owner.credential;
+        batch.error = owner.error;
+        owner.credential = owner.error = owner.roster = null;
         boundary = session.generation !== batch.generation || epoch !== batch.epoch || batch.dropped > 0;
-        if (session.generation !== batch.generation) {
-          session.disconnect();
-          session.generation = batch.generation;
-        }
+        session.generation = batch.generation;
         const listState = updateActions(batch, epoch !== batch.epoch || status !== batch.status);
         boundary ||= linkInfo?.list_state !== listState;
         epoch = batch.epoch;
@@ -1993,21 +1996,14 @@
           retry_ms: batch.retry_ms,
           action_state: batch.action_state,
         };
-        if (status !== batch.status) {
-          session.record("连接", connection[batch.status]);
-          status = batch.status;
-        }
-        if (status !== "connected") session.disconnect();
-        if (batch.dropped) session.record("系统", `队列移出 ${batch.dropped} 帧 · 事件可能不完整`);
-        for (const frame of batch.frames) {
-          const before = session.sequence;
-          if (session.accept(frame)) {
-            lastFrame = performance.now();
-            if (before != null && session.sequence !== before + 1n) boundary = true;
-          }
-        }
-        if (status === "connected" && (session.state.time == null || performance.now() - lastFrame > 1600))
-          throw Error("stale");
+        status = batch.status;
+        if (!batch.snapshot || (status === "connected" && batch.snapshot.state.time == null)) throw Error("missing snapshot");
+        Object.assign(session, batch.snapshot);
+        if (archiveRevision === archiveAtRead && !$("purge").disabled)
+          recording = $("record").checked = !!batch.recording;
+        if (localOpen && !batch.sharing) shareUI("");
+        if (lanOpen && !batch.lan) devices.reset();
+        if (batch.error) notice(batch.error);
         if (batch.credential === "saved" && login === "pending") loginState("saved");
         if (batch.credential === "forgotten" || batch.credential === "cancelled") loginState("off");
         if (batch.credential === "forget_failed") {
@@ -2037,7 +2033,6 @@
         status = snap.status;
         Object.assign(session, snap);
       }
-      persist();
       const s = session.state,
         now = performance.now();
       const urgent =
@@ -2056,12 +2051,8 @@
       // Every incoming flight frame reaches the gauges. Do not redraw tables or charts on RAF.
       if (urgent || now - lastUI >= 190) render();
       else if (previous !== s) present(s);
-      if ((sharing || devices?.active) && (urgent || now - lastPublish >= 90)) {
-        lastPublish = now;
-        publish();
-      }
     } catch {
-      if (owner !== session) return;
+      if (owner !== session || suspended || started !== visibility || swapping) return;
       if (source === "mirror") {
         session = new Session();
         replay = null;
@@ -2072,8 +2063,8 @@
       armed = false;
       actions = [];
       render();
-      publish();
     } finally {
+      if (reading === owner) reading = null;
       // Native reads already wait for data (or a bounded status heartbeat), with one read in flight.
       if (source === "mirror") schedule(session, status === "connected" ? 100 : 250);
       else if (source === "live" && owner === session)
@@ -2081,12 +2072,7 @@
     }
   }
   const devices = invoke
-    ? Lan.host(invoke, views, () => {
-        if (!swapping) {
-          render();
-          publish();
-        }
-      })
+    ? Lan.host(invoke, views, () => { if (!swapping) render(); }, () => suspended)
     : null;
   if (remote) {
     $("platform").textContent =
@@ -2149,6 +2135,7 @@
   if (token) $("platform").textContent = "只读副屏 · 主机关闭共享或停止更新后，本屏自动清除读数。";
   render();
   if (invoke) {
+    visibilityChanged();
     openLink();
     switchTo({ mode: "startup" });
   }

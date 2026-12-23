@@ -16,12 +16,11 @@ const Lan = (() => {
       }),
     );
   }
-  function host(invoke, views, changed) {
+  function host(invoke, views, changed, paused) {
     const modal = $("devices"),
       network = $("lanAddress");
     let active = null,
       busy = false,
-      publishing = false,
       lastList = "",
       polling = false,
       serial = 0;
@@ -134,7 +133,7 @@ const Lan = (() => {
       });
     }
     async function refresh() {
-      if (!modal.open || !active || busy || polling) return;
+      if (paused() || !modal.open || !active || busy || polling) return;
       polling = true;
       const id = active,
         before = serial;
@@ -195,18 +194,6 @@ const Lan = (() => {
       },
       reset() {
         if (active) display(null);
-      },
-      async publish(snapshot) {
-        if (!active || publishing) return;
-        const id = active;
-        publishing = true;
-        try {
-          await invoke("lan_publish", { id, snapshot: JSON.stringify(snapshot) });
-        } catch (e) {
-          if (active === id) message(e);
-        } finally {
-          publishing = false;
-        }
       },
     };
   }

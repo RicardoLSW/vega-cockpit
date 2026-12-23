@@ -11,9 +11,53 @@ PANELS = {
 }
 
 
+def init_bridge(page, script):
+    # Adapt the existing synthetic batches to the new snapshot-only desktop IPC contract.
+    reference = Path(__file__).with_name('session_fixture.cjs').read_text(encoding='utf8')
+    page.add_init_script(script + '\n;' + reference + r"""
+      (() => {
+        const invoke = window.__TAURI_INTERNALS__.invoke;
+        let session, reads = 0, recording = false;
+        const replies = ['无有效回执','请求已受理，状态以遥测为准','未知动作','当前场景不可用',
+                         '已限频，请稍后重试','操作失败','不支持长按','操作已被阻止'];
+        window.maxReads = 0;
+        window.__TAURI_INTERNALS__.invoke = async (name, params) => {
+          if (name === 'source') session = new (referenceSession(Vega).Session)();
+          if (name === 'trigger') {
+            const result = await invoke(name, params);
+            session.record('操控', params.name + ' · ' + (replies[result] || '未知回执'));
+            return result;
+          }
+          if (name === 'archive' && ['start','stop','clear'].includes(params.mode)) {
+            recording = params.mode === 'start';
+            return [];
+          }
+          if (name !== 'frames') return invoke(name, params);
+          const owner = session;
+          window.maxReads = Math.max(window.maxReads, ++reads);
+          try {
+            const {frames, ...batch} = await invoke(name, params);
+            if (owner.generation !== batch.generation || batch.status !== 'connected') owner.disconnect();
+            owner.generation = batch.generation;
+            for (const frame of frames) owner.accept(frame);
+            const {state, alarms, history, log, stats, view, trip, incident, dropped} = owner;
+            const flags = {recording, sharing: false, lan: false, error: null};
+            if (window.delayReads) await new Promise((resolve, reject) => {
+              window.releaseRead = (fail) => {
+                delete window.releaseRead;
+                if (fail) reject(Error('synthetic IPC failure')); else resolve();
+              };
+            });
+            return {...batch, ...flags, snapshot: structuredClone({state, alarms, history, log, stats, view, trip, incident, dropped})};
+          } finally { reads--; }
+        };
+      })();
+    """)
+
+
 def moving_hud(page, duration=2400):
     """Profile visible compass changes. The synthetic IPC bridge never contacts a server."""
-    page.add_init_script('''
+    init_bridge(page, '''
       let since, seq = 0;
       window.__TAURI_INTERNALS__ = { async invoke(name, params) {
         if(name==='source'){since=performance.now();return {port:params.request.port};}
@@ -66,7 +110,7 @@ def moving_hud(page, duration=2400):
 
 def shield_switch(page):
     """Drive 20 Hz sample timestamps explicitly so even a one-render false alarm fails."""
-    page.add_init_script('''
+    init_bridge(page, '''
       let seq=0, next;
       window.phase=4;
       window.spoken=[];
@@ -159,7 +203,7 @@ def select_frame(page, scene):
 def test_bridge(page):
     # Only Playwright injects this fixture. No scenario selector or fallback is shipped.
     frames = Path(__file__).with_name('telemetry_fixture.cjs').read_text(encoding='utf8')
-    page.add_init_script('(() => {\n' + frames + '''
+    init_bridge(page, '(() => {\n' + frames + '''
       const fixture = window.fixture = new FrameFixture();
       const calls = window.calls = [];
       window.__TAURI_INTERNALS__ = { async invoke(name, params) {
@@ -270,7 +314,7 @@ def remembered_link(page):
         return {'available': True, 'port': saved if mode in ('startup', 'saved') else port}
 
     page.expose_function('choose', choose)
-    page.add_init_script('''
+    init_bridge(page, '''
       let sequence = 0, pending;
       window.__TAURI_INTERNALS__ = {async invoke(name, params) {
         if(name==='forget_link') {pending=null; return choose('forget');}
@@ -894,6 +938,34 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
+            page = browser.new_page()
+            test_bridge(page)
+            page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
+            page.fill('#secret', 'test-only')
+            page.click('#connect')
+            expect(page.locator('#source')).to_have_text('游戏已连接')
+            page.evaluate('vegaBackground(true)')
+            page.wait_for_timeout(250)  # allow one already outstanding read to settle
+            reads = page.evaluate('calls.length')
+            page.wait_for_timeout(350)
+            assert page.evaluate('calls.length') == reads
+            page.evaluate('vegaBackground(false); vegaBackground(false); vegaBackground(false)')
+            page.wait_for_function('(n) => calls.length > n + 2', arg=reads)
+            assert page.evaluate('calls.filter(c=>c==="source").length') == 2  # startup + manual
+            page.evaluate('window.delayReads = true')
+            page.wait_for_function('() => !!window.releaseRead')
+            page.click('#settings')
+            page.check('#record')
+            expect(page.locator('#record')).to_be_enabled()
+            page.evaluate('releaseRead(false)')  # response predates the record command
+            page.wait_for_function('() => !!window.releaseRead')
+            assert page.is_checked('#record')
+            page.evaluate('vegaBackground(true); vegaBackground(false); releaseRead(true)')
+            page.wait_for_function('() => !!window.releaseRead')
+            assert page.locator('#source').text_content() == '游戏已连接'
+            page.evaluate('window.delayReads = false; releaseRead(false)')
+            assert page.evaluate('window.maxReads') == 1
+            page.close()
             live_action_browser(browser.new_page())
             station_layout(browser.new_page())
             cockpit_readouts(browser.new_page())
