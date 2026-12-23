@@ -166,8 +166,7 @@
   margin-top: 18px;
   font-size: 0.83rem;
 }
-html[data-lan] nav,
-html[data-lan] #apps {
+html[data-lan] nav {
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 html[data-lan]:has(#join[open]) body > :not(#join) {
@@ -178,8 +177,7 @@ html[data-lan] #linkButton {
   display: none !important;
 }
 @media (max-width: 680px) {
-  html[data-lan] nav,
-  html[data-lan] #apps {
+  html[data-lan] nav {
     grid-template-columns: repeat(7, minmax(79px, 1fr));
   }
   .lanGrid,

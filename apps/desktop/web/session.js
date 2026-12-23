@@ -131,7 +131,8 @@ const Vega = (() => {
     };
   }
   function arrange(names, saved) {
-    return [...new Set([...(Array.isArray(saved) ? saved : []), ...names])].filter((n) => names.includes(n));
+    const live = new Set(names);
+    return [...new Set([...(Array.isArray(saved) ? saved : []), ...live])].filter((n) => live.has(n));
   }
   function allowed(s, list, name, hold = 0) {
     const item = list.find((a) => a.action_name === name);

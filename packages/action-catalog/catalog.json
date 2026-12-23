@@ -18,6 +18,26 @@
     "v_lock_all_doors": ["锁门", "lock"],
     "v_unlock_all_doors": ["解锁", "lock"]
   },
+  "desktopLabels": {
+    "v_toggle_all_doorlocks": "切换全部门锁",
+    "v_emergency_exit": "紧急离座",
+    "v_ifcs_gsafe_on": "开启过载保护",
+    "v_ifcs_gsafe_off": "关闭过载保护",
+    "v_ifcs_command_off": "关闭指令模式",
+    "v_ifcs_command_on": "开启指令模式",
+    "v_ifcs_core_off": "关闭飞控核心",
+    "v_ifcs_core_on": "开启飞控核心",
+    "v_ifcs_gravity_compensation_off": "关闭重力补偿",
+    "v_ifcs_gravity_compensation_on": "开启重力补偿",
+    "v_ifcs_proximity_assist_off": "关闭近距辅助",
+    "v_ifcs_proximity_assist_on": "开启近距辅助",
+    "v_ifcs_stability_off": "关闭稳定辅助",
+    "v_ifcs_stability_on": "开启稳定辅助",
+    "v_ifcs_wind_compensation_off": "关闭抗风补偿",
+    "v_ifcs_wind_compensation_on": "开启抗风补偿",
+    "v_power_set_off": "关闭总电源",
+    "v_power_set_on": "开启总电源"
+  },
   "feedback": {
     "gear": {"path": "vehicle.state.flight.state.gear", "type": "VehicleComponentDeploymentState"},
     "vtol": {"path": "vehicle.state.flight.state.vtol", "type": "VehicleComponentDeploymentState"},

@@ -17,7 +17,7 @@
 2. 游戏内进入 **Options → Comms, FOIP, VR & Head Tracking** 底部。打开 **Game Telemetry → Yes**，保持 **Local Services Access → Local Only**。性能页需要 **Game Telemetry Debug Info → Yes**。只读使用不必开启动作。
 3. 点击 **Game Telemetry Passphrase** 复制本机遥测口令。在 VEGA 的连接窗口粘贴，端口保持 `2942`，点 **只读连接游戏**。仅在自行更改游戏 `grpc.client.server.port` 时改为相同端口（1024–65535）。不要填 RSI 密码，别发送口令或链接。
 4. 收到有效帧才显示 **游戏已连接**。主菜单不提供飞船和角色数据；进入驾驶席后切到驾驶屏。右上角 **连接管理** 可看接收帧数、最后一帧距今时间和手动权限；不是游戏网络延迟。断开后通过 **连接游戏** 可再次连接。
-5. **服务未连接**：确认游戏在同机运行、遥测已开、端口匹配，程序将自动退避重连。**口令被拒绝**：已停止尝试，重新从游戏复制当前口令。**遥测过期**：检查游戏状态及发帧间隔（默认 50 ms）。**协议不匹配**：确认版本、端口，不尝试其他服务。**没有按钮**：核对是否另行开启游戏 Actions 和本屏授权，并进入有效驾驶席。
+5. **服务未连接**：确认游戏在同机运行、遥测已开、端口匹配，程序将自动退避重连。**口令被拒绝**：已停止尝试，重新从游戏复制当前口令。**遥测过期**：检查游戏状态及发帧间隔（默认 50 ms）。**协议不匹配**：确认版本、端口，不尝试其他服务。**没有按钮**：在「07 操控台」清除筛选，查看游戏是否返回空清单或读取失败。清单可在只读状态下浏览，发送动作另需开启游戏 Actions、本屏授权及有效驾驶席。
 
 ## 2.1 手机 / 平板副屏
 
@@ -46,10 +46,12 @@
 
 ## 操控台与实体 Stream Deck MK2
 
-- [共享目录](packages/action-catalog/catalog.json) 为独立的 [MK2 配置生成器](integrations/stream-deck/README.md) 提供 175 项动作、29 个菜单模板和 6 个设备键。客户端只内嵌 `desktop` 的 14 组中文名称和显示字段，不包含实体键盘的菜单或测试数据。
-- 「07 操控台」只显示本次连接中游戏列出且经客户端核对的动作。目录不是授权清单；对抗措施只显示遥测余量。
+- **清单由游戏提供**：参考 [StarDeck 的连接流程](https://github.com/cig-oss/sc-stardeck-plugin/blob/8e7c47f9f8834e31eb4363d9aff0d7fbd1ffc78b/crates/sc-telemetry-client/src/stream.rs#L331-L347)，Windows 客户端收到首帧后自动读取 `ListTriggerableActions`，座位或场景切换时重新核对，连接期间约每 3 秒刷新。只读连接也能在本机浏览，不会因此获准操作。副屏不接收这份清单。
+- **查找动作**：进「07 操控台」按游戏分类筛选、搜索中文名或原始动作 ID，每页最多 15 个动作。默认按游戏返回顺序显示，已保存的舰船排序只用于当前仍在列的动作。新动作即使不在本地目录也会显示，发送前需要核对原始 ID、分类和触发方式。弹射、紧急离座、自毁、抛弃易爆货物仅在清单中标识，请回到游戏内操作。
+- **清单并非实时可执行保证**：游戏只返回动作 ID、分类和能否保持，不提供所有键位或每项的实时反馈。读取失败、返回空清单或断流时撤下旧键，不用内置目录补齐。实际可执行性取决于本屏授权、当前驾驶状态及游戏回执。
+- [共享目录](packages/action-catalog/catalog.json) 为 175 项共用动作和 18 项桌面补充动作提供中文名，其中 14 项有专用标签和反馈映射。补充名称及防误触标记参考 [StarDeck 动作元数据](https://github.com/cig-oss/sc-stardeck-plugin/blob/8e7c47f9f8834e31eb4363d9aff0d7fbd1ffc78b/assets.toml)。这些数字不是清单上限，也不授予执行权限。独立 [MK2 配置生成器](integrations/stream-deck/README.md) 的 29 个菜单模板和 6 个设备键不受影响。
 - `feedback` 的 29 组候选字段以 [sc-5.0.4 types.proto](apps/desktop/src-tauri/sdk-5.0.4/sc/game/telemetry/v1/types.proto) 为准，路径从 `TelemetryStreamResponse` 开始。61 项动作关联候选字段，不代表获得执行权限。`Availability.enabled` 不等于 `active`，起落架还有过渡态，缺失不等于关闭。
-- 修改桌面按键后执行 `python -I packages/action-catalog/vega_catalog.py --sync-web`，同时提交 JSON 和 `index.html` 的内嵌按键表。
+- 修改动作目录中的标签或反馈字段后执行 `python -I packages/action-catalog/vega_catalog.py --sync-web`，同时提交 JSON 和 `index.html` 的内嵌按键表。
 
 ## 01 综合驾驶舱
 
@@ -82,14 +84,13 @@
 - 离开星球或空间站后，雷达高度没有有效读数时显示「—」，恢复后自动显示。按 [sc-5.0.4 官方字段目录](https://github.com/cig-oss/starcitizen-sdk/blob/sc-5.0.4/crates/sc-field-catalog/fields.toml#L67-L95)，雷达高度和海拔分别判断：非有限数或绝对值达到 1,000,000 米的占位值不参与显示插值，回放也显示「—」。有效的 0 米保留。
 - 依据 `VehicleFlightState.gear`（2、3）、`radar_altitude`（米）和 `vertical_speed_indicator`（米/秒）。近地下降过快是应用提示，不是游戏判定：连续两个有效帧高度 0–30 米且垂速 ≤ −5 m/s，升至 35 米、垂速回到 −3.5 m/s 以上或前提失效即解除。接地事件写入本次时间轴，回放点增加垂速、起落架、接地状态。缺失或旧版未记录字段显示 —。
 
-## 驾驶、工程与腕端
+## 驾驶、工程与切屏
 
 - **切屏**：桌面和平板从顶部选择工作站。窗口宽度不超过 680 px 时，导航固定在底部，可横向滑动。局域网只读副屏不显示操控台和黑匣子。
 - **驾驶与防御**：航向带与速度标尺跟随当前读数；盾弧按本帧的盾面数量和比例绘制。低盾用 `!` 和断续弧标明方向，即使降到 0% 也能辨认。蓝色机体符号只标识舰首方向，不代表实际船型或游戏姿态。氢燃料、量子燃料与加力储备各用一只分段弧表，缺失时不绘制弧段。手机竖屏先看对抗措施和盾面，下滑再看武器；告警保留在顶部。
 - **量子航行**：对照当前地点、目的地、抵达倒计时和预计抵达的本地时间。定位、航行和目的地图标只示意航段，不代表实时坐标或航行进度；没有目的地时不画连接线。
 - **工程**：在「舰船工程」九宫格中点「03 武器」。舰船示意图突出对应回路，下方 WPN 显示实际告警状态。九个编号仅用于对照列表，非安装实位；选择只检查状态，不切换供电。没有有效读数时不标为断电。
-- **腕端**：点「腕端」或在本窗口按 `M`（非输入或选择状态），查看角色、生命体征、位置、余额和追踪任务。点应用快捷键进入并固定该站，`Esc` 或 `M` 收起回到原屏。星球是位置图标而非实时星图；窗口不截获游戏按键。支持系统减少动态效果偏好。
-- 视觉参考：[RSI StarDeck 按键与触控条](https://developers.robertsspaceindustries.com/resources/streamdeck/features/)、[工程控制台指南](https://robertsspaceindustries.com/en/comm-link/transmission/20935-Engineering-Gameplay-Guide)、[mobiGlas 投影概念](https://starcitizen.tools/MobiGlas)。工程机体示意图和仪表由本项目绘制。
+- 视觉参考：[RSI StarDeck 按键与触控条](https://developers.robertsspaceindustries.com/resources/streamdeck/features/)、[工程控制台指南](https://robertsspaceindustries.com/en/comm-link/transmission/20935-Engineering-Gameplay-Guide)。工程机体示意图和仪表由本项目绘制。
 
 ### 图标来源与使用限制
 
@@ -103,7 +104,7 @@
 
 **凭据**：默认不保存。选择记住后，口令和端口由 Windows 当前用户 DPAPI 保护，保留在本机应用数据目录 `local.vega.flightdeck/telemetry.dpapi` 直至忘记或失效清除。该文件仅用于本机连接，不写入网页存储、黑匣子或副屏数据。其他能以同一 Windows 账户运行的程序也可能解密它，请勿在共用账户上启用。读取异常时不自动连接，保存失败时不回退为明文。必要时退出 VEGA 后删除此文件；清空黑匣子或浏览器偏好不会清除口令。
 
-**动作**：默认只读。另需玩家在游戏开启 Game Telemetry Actions、在本屏勾选允许并连接。SDK 未返回一个可独立查询的开关状态，不能由列表推断开关已开。使用 `ListTriggerableActions` 与已核对的安全子集取交集，限驾驶席；回执和后续遥测才是实际结果。只有玩家点击才调用一次 `TriggerGameAction`，支持 `holdable` 标记动作的 800 ms 保持。按全局至少 200 ms、保持期间锁定，回执未知不重发。不猜测游戏动作 ID，不发送宏或自动自卫。实体 StarDeck 配置生成器仍是独立工具，见 [MK2 说明](integrations/stream-deck/README.md)。
+**动作**：默认只读。另需玩家在游戏开启 Game Telemetry Actions、在本屏勾选允许并连接。SDK 未返回一个可独立查询的开关状态，不能由列表推断开关已开。发送前复核当前会话、驾驶席、遥测时效及本次 `ListTriggerableActions` 中的动作和保持能力；回执和后续遥测才是实际结果。只有玩家点击才调用一次 `TriggerGameAction`，支持 `holdable` 标记动作的 800 ms 保持。按全局至少 200 ms、保持期间锁定，回执未知不重发。不猜测游戏动作 ID，不发送宏或自动自卫。实体 StarDeck 配置生成器仍是独立工具，见 [MK2 说明](integrations/stream-deck/README.md)。
 
 **本机浏览器副屏**：原来的「开启只读共享」仍只提供随机 `127.0.0.1` 临时地址，适合同一台电脑的其他浏览器，包含本次角色、余额和最近历史。URL 片段含临时授权，不要转发，停止后失效。手机请用上面的「设备管理」，不是这个地址。两种共享都不开放游戏接口。
 

@@ -149,7 +149,15 @@
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   const remote = !invoke && document.documentElement.hasAttribute("data-lan");
   const token = !remote && !invoke && /^#[a-f0-9]{32}$/.test(location.hash) ? location.hash.slice(1) : null;
-  const buttons = JSON.parse($("catalog").textContent);
+  // Localized presentation only. Never generate an executable key from this metadata alone.
+  const catalog = JSON.parse($("catalog").textContent);
+  const buttons = new Map(Object.entries(catalog.feedback));
+  const labels = new Map(Object.entries(catalog.labels));
+  const protectedIds = new Set(catalog.protected.map((name) => name.toLowerCase()));
+  const pageSize = 15;
+  let actionPage = 0,
+    review = null;
+  const actionReview = $("actionReview");
   let source = token || remote ? "mirror" : "idle",
     status = source === "mirror" ? "connecting" : "idle",
     session = new Session(),
@@ -206,52 +214,7 @@
         `<button data-view="${k}" aria-keyshortcuts="${j + 1}">${icon(k)}<b>${label}</b><small>0${j + 1}</small></button>`,
     )
     .join("");
-  $("openWrist").innerHTML = icon("wrist") + "腕端";
   $("settings").innerHTML = icon("settings");
-  $("apps").innerHTML = Object.entries(views)
-    .map(([key, label]) => `<button data-app="${key}">${icon(key)}${label}</button>`)
-    .join("");
-  $("apps").onclick = (e) => {
-    const key = e.target.closest("button")?.dataset.app;
-    if (!key) return;
-    $("wrist").close();
-    navigate(key);
-  };
-  function toggleWrist() {
-    if ($("wrist").open) return $("wrist").close();
-    $("wrist").showModal();
-    wrist(session.state);
-  }
-  $("openWrist").onclick = toggleWrist;
-  $("closeWrist").onclick = toggleWrist;
-  function wrist(s) {
-    const task = s.contract;
-    $("wristSignal").textContent = [connection[status], ...session.alarms].join("　/　");
-    $("wristSignal").className = session.alarms.length ? "danger" : "";
-    put(
-      "wristData",
-      `
-      <section class="profile"><h3>${icon("person")}个人档案</h3>
-        <strong>${esc(s.player)}</strong><p>${esc(s.seat || [null, "步行", "舱外活动", "就座"][s.movement])}</p>
-        ${rows([
-          ["余额", balance(s.uec), "credits"],
-          ["犯罪等级", s.crime, "crime"],
-        ])}
-        <h3>${icon("life")}生命体征</h3>${meter("生命值", s.health, "health")}${meter("血氧", s.oxygen, "oxygen")}${rows([["心率", fmt(s.heart, " BPM")]])}
-      </section>
-      <section class="where"><h3>${icon("location")}当前位置</h3>${Hud.globe}<strong>${esc(s.path.at(-1))}</strong><p>${esc(s.path.slice(0, -1).join("　/　"))}</p></section>
-      <section class="objective"><h3>${icon("mission")}追踪任务</h3><strong>${task ? esc(task.title) : contractHint(s)}</strong><p>${esc(task?.giver_name)}</p>
-        ${rows([
-          ["可见目标", task ? `${task.objectives_completed} / ${task.objectives_total}` : null],
-          [
-            "距截止",
-            task?.ends_at_unix_ms == null ? null : clock(Math.max(0, (task.ends_at_unix_ms - s.time) / 1000)),
-          ],
-        ])}
-        <h3>${icon("quantum")}当前目标</h3><p>${esc(task?.current_objective?.text)}</p>
-      </section>`,
-    );
-  }
   function navigate(key) {
     if (key != null && !Object.hasOwn(views, key)) return;
     pin = key;
@@ -272,13 +235,13 @@
       $("devices").open ||
       $("join").open ||
       $("preferences").open ||
+      actionReview.open ||
       $("overviewEditor").open ||
       $("connectionDialog").open ||
       e.target.matches("select,input")
     )
       return;
-    if (e.key.toLowerCase() === "m") toggleWrist();
-    else if (/^\d$/.test(e.key) && !$("wrist").open) navigate(Object.keys(views)[Number(e.key) - 1] ?? null);
+    if (/^\d$/.test(e.key)) navigate(Object.keys(views)[Number(e.key) - 1] ?? null);
   });
   $("full").onclick = async () => {
     try {
@@ -322,14 +285,13 @@
     locked: "操控锁定 · 等待有效驾驶席",
     loading: "正在核对游戏动作",
     failed: "动作列表读取失败 · 请检查 Actions 开关",
-    empty: "当前没有受支持的动作 · 请检查 Actions 开关",
+    empty: "游戏返回了空清单 · 请检查游戏场景及 Actions 开关",
   };
-  const reviewedActions = () => actions.filter(({ action_name }) => Object.hasOwn(buttons, action_name));
   function accessLabel() {
     if (source !== "live") return "";
     if (status !== "connected" || !linkInfo) return "操控锁定";
     return linkInfo.action_state === "ready" && armed
-      ? `本屏手动授权 · ${reviewedActions().length} 个可用动作`
+      ? `本屏手动授权 · 游戏列出 ${actions.length} 项`
       : actionText[linkInfo.action_state] || "操控锁定";
   }
   function linkProblem(text = "") {
@@ -598,9 +560,24 @@
       panel("心率 · BPM", "trend") +
       panel("角色信息", "actor") +
       mission,
-    deck: `<section class="panel deckSetup"><h2>${icon("deck")}虚拟操控台</h2>
-       <div id="deckContext"></div><p id="deckHint"></p><button id="edit">调整顺序</button></section>
-       <div id="keys" role="group" aria-label="游戏操作"></div>`,
+    deck: `<section class="panel deckSetup">
+        <h2>${icon("deck")}操控台<span class="code">ACTIONS</span></h2>
+        <div id="deckContext"></div><div id="deckStats"></div>
+        <p id="deckHint" role="status"></p>
+        <button id="edit" aria-pressed="false">调整顺序</button>
+      </section>
+      <section class="actionBrowser" aria-label="游戏动作清单">
+        <div class="deckTools">
+          <input id="deckSearch" type="search" aria-label="搜索游戏动作" placeholder="搜索中文名或动作 ID" autocomplete="off" spellcheck="false" />
+          <select id="deckCategory" aria-label="按游戏分类筛选"></select>
+          <div class="deckPager">
+            <button id="previousKeys" aria-label="上一页">‹</button>
+            <span id="pageState" aria-live="polite"></span>
+            <button id="nextKeys" aria-label="下一页">›</button>
+          </div>
+        </div>
+        <div id="keys" role="group" aria-label="游戏操作"></div>
+      </section>`,
     perf:
       panel("客户端 · 帧耗时", "runtime") +
       panel("服务器与分片", "server") +
@@ -636,7 +613,8 @@
       else btn.removeAttribute("aria-current");
     }
     revealStation();
-    if (!$("wrist").open) window.scrollTo(0, 0);
+    closeReview();
+    window.scrollTo(0, 0);
     if (name === "engineering") {
       $("supply").innerHTML = Object.entries(powerNames)
         .map(
@@ -662,12 +640,20 @@
       };
     }
     if (name === "log") setupReplay();
-    if (name === "deck")
+    if (name === "deck") {
+      actionPage = 0;
+      $("deckSearch").oninput = $("deckCategory").onchange = () => {
+        actionPage = 0;
+        deck(session.state);
+      };
+      $("previousKeys").onclick = () => changePage(-1);
+      $("nextKeys").onclick = () => changePage(1);
       $("edit").onclick = () => {
         editing = !editing;
         first = null;
-        render();
+        deck(session.state);
       };
+    }
   }
   function landingDisplay(s) {
     const condition =
@@ -808,7 +794,7 @@
   }
   function present(s, reset = false) {
     if (current !== "flight" && current !== "combat") return;
-    if (document.hidden || $("wrist").open || linkDialog.open || $("preferences").open || editor.open) {
+    if (document.hidden || linkDialog.open || $("preferences").open || editor.open) {
       stopMotion();
       if (reset || status !== "connected" || !s.key) paintGauges(s);
       return;
@@ -850,7 +836,7 @@
     if (!animation) animation = requestAnimationFrame(animate);
   }
   document.addEventListener("visibilitychange", () => present(session.state, true));
-  for (const dialog of [linkDialog, $("preferences"), $("wrist"), editor]) {
+  for (const dialog of [linkDialog, $("preferences"), editor]) {
     dialog.addEventListener("close", () => present(session.state, true));
   }
   const trio = (items) =>
@@ -1018,11 +1004,7 @@
       const manual = armed && s.pilot && status === "connected" && linkInfo?.action_state === "ready";
       text(
         "tag-deck",
-        manual
-          ? `手动 · ${reviewedActions().length} 项`
-          : status === "connected" && !armed
-            ? "只读"
-            : "已锁定",
+        manual ? `手动 · ${actions.length} 项` : status === "connected" && !armed ? "只读" : "已锁定",
       );
     }
     const visible = deckSlots.filter(Boolean);
@@ -1266,9 +1248,40 @@
       `<p>${esc(connection[status])} · ${d ? "Debug 约每秒更新，未返回的字段显示 —" : "无调试数据。游戏中需另行开启 Game Telemetry Debug Info。"}</p>`,
     );
   }
+  // A snapshot is delivered with the list RPC, not repeated on each telemetry frame.
+  // An empty/failed response or a new context can never reuse keys from an earlier one.
+  function updateActions(batch, changedContext) {
+    const snapshot = batch.actions;
+    const listState =
+      batch.list_state ?? (Array.isArray(snapshot) && snapshot.length ? "ready" : batch.action_state);
+    if (changedContext || batch.status !== "connected" || listState !== "ready") {
+      actions = [];
+      actionPage = 0;
+      editing = false;
+      first = null;
+      closeReview();
+    }
+    if (batch.status === "connected" && listState === "ready" && Array.isArray(snapshot)) {
+      const unique = new Map();
+      for (const item of snapshot) {
+        const name = item?.action_name;
+        if (typeof name !== "string" || !/^[!-~]+$/.test(name) || unique.has(name)) continue;
+        unique.set(name, {
+          action_name: name,
+          category:
+            typeof item.category === "string" && item.category.trim() ? item.category.trim() : "未分类",
+          holdable: item.holdable === true,
+        });
+      }
+      actions = [...unique.values()];
+    }
+    return listState;
+  }
+  const isProtected = (name) => protectedIds.has(name.toLowerCase());
+  const actionLabel = (name) => buttons.get(name)?.[0] ?? labels.get(name) ?? name;
   function can(name, hold = 0) {
-    const s = session.state,
-      k = buttons[name]?.[1];
+    const s = session.state;
+    const field = buttons.get(name)?.[1];
     return (
       !pending &&
       !swapping &&
@@ -1276,10 +1289,11 @@
       armed &&
       source === "live" &&
       status === "connected" &&
-      Object.hasOwn(buttons, name) &&
+      linkInfo?.action_state === "ready" &&
+      !isProtected(name) &&
       performance.now() >= nextReady &&
       allowed(s, actions, name, hold) &&
-      !s.disabled[k]
+      !(field && s.disabled[field])
     );
   }
   function ordering() {
@@ -1287,59 +1301,195 @@
   }
   function order() {
     return arrange(
-      reviewedActions().map((a) => a.action_name),
+      actions.map((a) => a.action_name),
       pref(ordering(), []),
     );
   }
-  // Button identity can differ from its feedback channel (e.g. lock vs. unlock).
-  const actionMarks = {
-    v_unlock_all_doors: "unlock",
-    v_power_toggle: "power",
-    v_power_toggle_shields: "combat",
-  };
+  function changePage(delta) {
+    actionPage += delta;
+    deck(session.state);
+    $("deckSearch").scrollIntoView({ block: "nearest" });
+  }
+  const actionMarks = new Map(
+    Object.entries({
+      mobiglas: "deck",
+      v_power_set_off: "power",
+      v_power_set_on: "power",
+      v_ifcs_gsafe_on: "gsafe",
+      v_ifcs_gsafe_off: "gsafe",
+      v_ifcs_proximity_assist_on: "proximity",
+      v_ifcs_proximity_assist_off: "proximity",
+      v_ifcs_gravity_compensation_on: "gravity_generators",
+      v_ifcs_gravity_compensation_off: "gravity_generators",
+      v_ifcs_core_on: "cpu",
+      v_ifcs_core_off: "cpu",
+      v_ifcs_wind_compensation_on: "signal",
+      v_ifcs_wind_compensation_off: "signal",
+      v_toggle_all_doorlocks: "lock",
+      v_unlock_all_doors: "unlock",
+      v_power_toggle: "power",
+      v_power_toggle_shields: "combat",
+      v_atc_request: "signal",
+      v_atc_loading_area_request: "signal",
+      v_starmap: "navigate",
+      v_set_quantum_mode: "quantum",
+      v_toggle_qdrive_engagement: "drive",
+      v_flightready: "ship",
+      v_set_flight_mode: "flight",
+      v_set_guns_mode: "weapons",
+      v_set_scan_mode: "ping",
+      v_toggle_docking_request: "target",
+      v_ifcs_speed_limiter_up: "limit",
+      v_ifcs_speed_limiter_down: "limit",
+      v_vtol_toggle: "vertical",
+      v_ifcs_toggle_esp: "target",
+      v_master_mode_cycle: "flight",
+      v_open_all_doors: "doors",
+      v_close_all_doors: "doors",
+      v_deploy_landing_system: "gear",
+      v_retract_landing_system: "gear",
+      v_light_amplification_on: "night",
+      v_light_amplification_off: "night",
+      toggleEquipHelmet: "helmet",
+      toggle_flashlight: "lights",
+      v_ifcs_proximity_assist_toggle: "proximity",
+    }),
+  );
+  // Display hints, not a list of supported categories. Unrecognized categories keep the game's text.
+  const categoryStyle = new Map(
+    Object.entries({
+      spaceship_movement: ["飞行操纵", "flight"],
+      spaceship_quantum: ["量子航行", "quantum"],
+      spaceship_weapons: ["舰船武器", "weapons"],
+      lights_controller: ["灯光", "lights"],
+      seat_general: ["座位", "helmet"],
+      spaceship_power: ["电力", "powerplants"],
+      spaceship_salvage: ["打捞", "ship"],
+      spaceship_mining: ["采矿", "target"],
+      spaceship_scanning: ["扫描", "ping"],
+      spaceship_general: ["舰船通用", "ship"],
+      spaceship_docking: ["对接", "target"],
+      spaceship_radar: ["雷达", "sensors"],
+      spaceship_target_hailing: ["通讯", "signal"],
+      player: ["角色", "person"],
+      player_choice: ["角色交互", "person"],
+      player_emotes: ["表情动作", "person"],
+      player_input_optical_tracking: ["视角追踪", "night"],
+    }),
+  );
+  const categoryLabel = (category) => categoryStyle.get(category)?.[0] ?? category;
+  function actionKey(s, { action_name: name, holdable, category }) {
+    const field = buttons.get(name)?.[1];
+    const state = field ? (s.switches[field] ?? s.power[field]) : null;
+    const protectedKey = isProtected(name);
+    const unknown = !labels.has(name);
+    const toggle = typeof state === "boolean" && field !== "lock" && field !== "ping";
+    let feedback = field ? yes(state) : holdable ? "轻触 / 保持" : "单次";
+    if (field === "gear") feedback = gearText[s.gear] ?? "—";
+    if (field === "lock") feedback = yes(state, "当前已锁", "当前已解锁");
+    if (field === "ping") feedback = "单次";
+    if (unknown) feedback = "需核对";
+    if (protectedKey) feedback = "仅游戏内操作";
+    const mark = protectedKey
+      ? "lock"
+      : (actionMarks.get(name) ?? field ?? categoryStyle.get(category)?.[1] ?? "deck");
+    const light = toggle ? `<i class="indicator" aria-hidden="true"></i>` : "";
+    const id = esc(name);
+    return `<div class="key" data-active="${toggle && state}" data-protected="${protectedKey}">
+      <button data-action="${id}" title="${id} · ${esc(category)}" ${!editing && !can(name) ? "disabled" : ""} class="${first === name ? "picked" : ""}">
+        ${icon(mark)}<b>${esc(actionLabel(name))}</b><small>${light}${feedback}</small>
+      </button>
+      ${!editing && holdable && !protectedKey ? `<button data-action="${id}" data-hold="800" ${can(name, 800) ? "" : "disabled"}>保持 0.8 秒</button>` : ""}
+    </div>`;
+  }
+  function deckHint(count) {
+    if (source === "mirror") return "只读副屏 · 不共享游戏动作";
+    if (source === "idle") return "连接游戏后自动读取动作清单";
+    if (status !== "connected") return "等待有效遥测 · 操控已锁定";
+    if (!count) return actionText[linkInfo?.list_state] ?? "正在读取动作清单";
+    if (editing)
+      return first
+        ? `已选择「${actionLabel(first)}」，再选一个按键交换位置`
+        : "选择两个按键交换位置，可跨页选择。不会发送动作。";
+    if (linkInfo?.action_state === "readonly") return "只读浏览 · 在连接管理中授权并重新连接后可操作";
+    return armed ? "清单来自游戏。只有手动点击才会发送动作。" : accessLabel();
+  }
   function deck(s) {
-    const names = order();
+    if (review && !can(review.name, review.hold)) closeReview();
+    const count = actions.length;
+    const category = $("deckCategory");
+    const selection = category.value;
+    const counts = new Map();
+    for (const item of actions) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+    put(
+      "deckCategory",
+      `<option value="">全部分类 · ${count}</option>` +
+        [...counts]
+          .map(([cat, n]) => `<option value="${esc(cat)}">${esc(categoryLabel(cat))} · ${n}</option>`)
+          .join(""),
+    );
+    if (counts.has(selection) && category.value !== selection) category.value = selection;
+    const query = $("deckSearch").value.trim().toLowerCase();
+    const byName = new Map(actions.map((a) => [a.action_name, a]));
+    const matches = order()
+      .map((name) => byName.get(name))
+      .filter(
+        (a) =>
+          (!category.value || a.category === category.value) &&
+          `${actionLabel(a.action_name)} ${a.action_name}`.toLowerCase().includes(query),
+      );
+    const pages = Math.ceil(matches.length / pageSize);
+    actionPage = Math.max(0, Math.min(actionPage, pages - 1));
+    text("pageState", pages ? `${actionPage + 1} / ${pages} 页` : "无结果");
+    $("previousKeys").disabled = actionPage === 0;
+    $("nextKeys").disabled = actionPage + 1 >= pages;
+    $("edit").disabled = !count || !s.key;
+    $("edit").setAttribute("aria-pressed", String(editing));
+    text("edit", editing ? "结束调整" : "调整顺序");
     put(
       "deckContext",
-      `<div>${icon("ship")}<b>${esc(s.ship)}</b></div><small>${esc(s.seat)} · ${names.length} 个按键</small>`,
+      `<div>${icon("ship")}<b>${esc(s.ship || s.player)}</b></div>
+      <small>${esc(s.seat)} · ${count} 项游戏动作</small>`,
     );
-    $("edit").disabled = !names.length || !s.key;
-    $("edit").textContent = editing ? "结束调整" : "调整顺序";
-    $("deckHint").textContent = editing
-      ? "点选两个按键交换位置，不会发送动作。"
-      : source === "mirror"
-        ? "只读副屏 · 不转发游戏动作"
-        : source === "idle"
-          ? "未连接游戏 · 操控已锁定"
-          : !armed || !s.pilot
-            ? accessLabel()
-            : "仅显示服务端列出的已核对动作。每次点击仅请求一次。";
+    put(
+      "deckStats",
+      count
+        ? rows([
+            ["游戏分类", counts.size],
+            ["支持保持", actions.filter((a) => a.holdable && !isProtected(a.action_name)).length],
+            [
+              "需核对标识",
+              actions.filter((a) => !labels.has(a.action_name) && !isProtected(a.action_name)).length,
+            ],
+            ["仅游戏内操作", actions.filter((a) => isProtected(a.action_name)).length],
+          ])
+        : "",
+    );
+    text("deckHint", deckHint(count));
+    const visible = matches.slice(actionPage * pageSize, (actionPage + 1) * pageSize);
     put(
       "keys",
-      names
-        .map((name) => {
-          const [label, k] = buttons[name];
-          const v = s.switches[k] ?? s.power[k];
-          const hold = actions.find((a) => a.action_name === name).holdable;
-          // Lock/unlock are distinct commands sharing one feedback field, not two toggles.
-          const toggle = k !== "ping" && k !== "lock";
-          let feedback = yes(v);
-          if (k === "gear") feedback = gearText[s.gear] ?? "—";
-          if (k === "lock") feedback = yes(v, "当前已锁", "当前已解锁");
-          if (k === "ping") feedback = "单次";
-          const light =
-            toggle && typeof v === "boolean" ? `<i class="indicator" aria-hidden="true"></i>` : "";
-          return `<div class="key" data-active="${toggle && v === true}">
-            <button data-action="${esc(name)}" ${!editing && !can(name) ? "disabled" : ""} class="${first === name ? "picked" : ""}">
-              ${icon(actionMarks[name] ?? k)}<b>${esc(label)}</b><small>${light}${feedback}</small>
-            </button>
-            ${!editing && hold ? `<button data-action="${esc(name)}" data-hold="800" ${can(name, 800) ? "" : "disabled"}>保持 0.8 秒</button>` : ""}
-          </div>`;
-        })
-        .join("") || "<p>无可用动作</p>",
+      visible.map((a) => actionKey(s, a)).join("") ||
+        `<p>${count ? "未找到匹配动作，请修改搜索内容或分类。" : "暂无游戏动作"}</p>`,
     );
   }
-  $("station").addEventListener("click", async (e) => {
+  function closeReview() {
+    if (!review && !actionReview.open) return;
+    review = null;
+    actionReview.close();
+    text("reviewName", "");
+    text("reviewDetail", "");
+  }
+  actionReview.oncancel = closeReview;
+  $("cancelAction").onclick = closeReview;
+  $("approveAction").onclick = (e) => {
+    const choice = review;
+    if (!e.isTrusted || !actionReview.open || !choice) return;
+    closeReview();
+    if (choice.owner === session && choice.epoch === epoch && current === "deck")
+      sendAction(choice.name, choice.hold);
+  };
+  $("station").addEventListener("click", (e) => {
     const custom = e.target.closest("button[data-custom]");
     if (custom) return customize();
     const go = e.target.closest("button[data-open]");
@@ -1364,14 +1514,27 @@
       return;
     }
     if (!can(name, hold)) return;
+    if (!labels.has(name)) {
+      const item = actions.find((a) => a.action_name === name);
+      review = { name, hold, epoch, owner: session };
+      text("reviewName", name);
+      text("reviewDetail", `${item.category} · ${hold ? "保持 0.8 秒" : "单次"}`);
+      actionReview.showModal();
+      return;
+    }
+    sendAction(name, hold);
+  });
+  async function sendAction(name, hold) {
+    if (!can(name, hold)) return;
     pending = true;
     const target = session;
     nextReady = performance.now() + Math.max(hold, 200);
+    deck(session.state);
     try {
       const status = await invoke("trigger", { name, hold, epoch });
       if (session !== target) return;
       const result = statuses[status] || "未知回执";
-      session.record("操控", buttons[name][0] + " · " + result);
+      session.record("操控", actionLabel(name) + " · " + result);
       notice(result);
     } catch (err) {
       notice(String(err));
@@ -1380,7 +1543,7 @@
       pending = false;
       render();
     }
-  });
+  }
   $("station").addEventListener("keydown", (e) => {
     if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
   });
@@ -1598,7 +1761,6 @@
     if (current === "deck") deck(s);
     if (current === "perf") perf(s);
     if (current === "log") blackBox();
-    if ($("wrist").open) wrist(s);
     outputs();
   }
   function snapshot() {
@@ -1821,14 +1983,12 @@
           session.disconnect();
           session.generation = batch.generation;
         }
-        if (epoch !== batch.epoch) {
-          editing = false;
-          first = null;
-        }
+        const listState = updateActions(batch, epoch !== batch.epoch || status !== batch.status);
+        boundary ||= linkInfo?.list_state !== listState;
         epoch = batch.epoch;
-        actions = batch.actions;
-        armed = batch.armed;
+        armed = batch.armed === true;
         linkInfo = {
+          list_state: listState,
           received: batch.received,
           age_ms: batch.age_ms,
           retry_ms: batch.retry_ms,
@@ -1909,6 +2069,7 @@
         voiceId = 0;
       } else session.disconnect();
       status = "lost";
+      closeReview();
       armed = false;
       actions = [];
       render();
@@ -1929,7 +2090,8 @@
       })
     : null;
   if (remote) {
-    $("platform").textContent = "局域网只读副屏 · 仅显示实时数据。可将本页添加到主屏幕，停止共享后需重新配对。";
+    $("platform").textContent =
+      "局域网只读副屏 · 仅显示实时数据。可将本页添加到主屏幕，停止共享后需重新配对。";
     const savedPanel = pref("lanPanel", null);
     if (Object.hasOwn(views, savedPanel)) pin = savedPanel;
     Lan.join({
@@ -1943,9 +2105,6 @@
         status = "lost";
         voiceId = 0;
         if (editor.open) editor.close();
-        if ($("wrist").open) $("wrist").close();
-        put("wristData", "");
-        $("wristSignal").textContent = "";
         current = "";
         render();
       },

@@ -20,7 +20,6 @@ const Hud = (() => {
     deck: "M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z",
     perf: "M3 18V6M7 15l4-5 4 3 6-8M3 20h18",
     log: "M3 6h18v4H3ZM5 10v10h14V10M9 14h6M6 3h12",
-    wrist: "M8 2h8l1 4H7Zm0 20h8l1-4H7ZM5 6h14v12H5ZM9 12l3-3 3 3-3 3Z",
     settings: "M3 6h4m4 0h10M3 12h12m4 0h2M3 18h6m4 0h8M7 4h4v4H7zm8 6h4v4h-4zm-6 6h4v4H9Z",
     coolers: "M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3m-6 16 3-3 3 3M3 11l4-2-1-4m12 14-1-4 4-2",
     life_support: "M10 4v11q-1 5-7 4V12L7 6h3zm4 0v11q1 5 7 4V12l-4-6h-3z",

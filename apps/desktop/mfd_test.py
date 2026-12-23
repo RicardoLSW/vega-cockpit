@@ -134,11 +134,10 @@ def shield_switch(page):
     expect(page.locator('#alert')).to_contain_text('前盾过低')
     assert page.evaluate('window.saying') == '前盾过低'
     page.keyboard.press('m')
-    expect(page.locator('#wristSignal')).to_contain_text('前盾过低')
+    expect(page.locator('dialog[open]')).to_have_count(0)
     page.evaluate('window.phase=3')
     feed(0)
-    expect(page.locator('#wristSignal')).not_to_contain_text('盾过低')
-    expect(page.locator('#wristSignal')).to_contain_text('舰体受击')
+    expect(page.locator('#alert')).not_to_contain_text('盾过低')
     assert page.evaluate('window.saying') is None
     page.keyboard.press('m')
     expect(page.locator('main.quantum')).to_be_visible()
@@ -167,7 +166,7 @@ def test_bridge(page):
         calls.push(name);
         if (name==='source') return {port:params.request.port};
         if (name==='archive' && params.mode==='read') return [];
-        if (name==='trigger') return 1;
+        if (name==='trigger') { (window.sent ??= []).push(params); return 1; }
         if (name!=='frames') throw Error('unexpected IPC');
         await new Promise(r=>setTimeout(r,100));
         const frame=fixture.next();
@@ -202,9 +201,16 @@ def test_bridge(page):
           if (window.noEnvironment) delete frame.actor.environment;
         }
         window.delivered=fixture.scene;
-        return {status:frame?'connected':'disconnected', generation:1,epoch:1,armed:true,
+        const batch = {status:frame?'connected':'disconnected', generation:1,epoch:1,armed:true,
           frames:frame?[frame]:[],received:fixture.t,actions:frame?[{action_name:'v_toggle_landing_system'},
           {action_name:'v_lights'}, {action_name:'unknown'}]:[],action_state:'ready'};
+        if (frame && window.roster) {
+          delete batch.actions;
+          Object.assign(batch, window.roster);
+          // The IPC only includes a snapshot when a new list arrives.
+          delete window.roster.actions;
+        }
+        return batch;
       }};
     })();''')
 
@@ -679,6 +685,86 @@ def customize_overview(page):
     expect(task).to_contain_text('医疗物资')
 
 
+def live_action_browser(page):
+    """Real list semantics: labels are not grants, and missing snapshots are not empty snapshots."""
+    test_bridge(page)
+    page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
+    entries = [
+        {'action_name': 'v_atc_request', 'category': 'comms'},
+        {'action_name': 'v_invoke_ping', 'category': 'flight', 'holdable': True},
+        {'action_name': 'v_eject', 'category': 'seat', 'holdable': True},
+        {'action_name': 'v_self_destruct', 'category': 'seat'},
+        {'action_name': 'v_emergency_exit', 'category': 'seat'},
+        {'action_name': 'v_jettison_volatile_cargo', 'category': 'seat'},
+        {'action_name': 'future_<b>key</b>', 'category': '<b>new</b>', 'holdable': True},
+        *[{'action_name': f'next_action_{i}', 'category': 'flight'} for i in range(1, 13)],
+        {'action_name': 'v_atc_request', 'category': 'duplicate'},
+        {'action_name': ''},
+    ]
+
+    def snapshot(epoch, items, state='ready', access='ready'):
+        page.evaluate('data => window.roster = data', {
+            'epoch': epoch, 'actions': items, 'list_state': state,
+            'action_state': access, 'armed': access == 'ready',
+        })
+
+    snapshot(2, entries, access='readonly')
+    page.fill('#secret', 'test-only')
+    page.click('#connect')
+    expect(page.locator('main.flight')).to_be_visible()
+    page.click('nav [data-view=deck]')
+    keys = page.locator('#keys .key')
+    field = page.locator('#deckSearch')
+    expect(page.locator('#deckContext')).to_contain_text('19 项')
+    expect(page.locator('#deckHint')).to_contain_text('只读')
+    expect(keys).to_have_count(15)
+    expect(page.locator('#keys [data-action]:enabled')).to_have_count(0)
+    expect(page.locator('[data-action=v_lights]')).to_have_count(0)
+    page.click('#nextKeys')
+    expect(keys).to_have_count(4)
+    page.click('#previousKeys')
+    page.select_option('#deckCategory', 'comms')
+    expect(keys).to_have_count(1)
+    expect(keys.first).to_contain_text('呼叫塔台')
+    page.select_option('#deckCategory', '')
+    field.fill('next_action_12')
+    expect(keys).to_have_count(1)
+    expect(keys.first).to_contain_text('next_action_12')
+    field.fill('')
+    assert 'trigger' not in page.evaluate('calls')
+    snapshot(3, entries)
+    expect(page.locator('[data-action=v_atc_request]')).to_be_enabled()
+    expect(page.locator('#keys [data-protected=true] button:disabled')).to_have_count(4)
+    expect(page.locator('#keys [data-protected=true] [data-hold]')).to_have_count(0)
+    field.fill('future')
+    expect(keys.first.locator('b')).to_have_text('future_<b>key</b>')
+    expect(keys.first.locator('b b')).to_have_count(0)
+    page.click('#keys [data-hold]')
+    expect(page.locator('#actionReview')).to_be_visible()
+    expect(page.locator('#reviewDetail')).to_contain_text('保持 0.8 秒')
+    page.keyboard.press('Escape')
+    page.click('#keys [data-hold]')
+    snapshot(4, [entries[0]])
+    expect(page.locator('#actionReview')).to_be_hidden()
+    expect(keys).to_have_count(0)
+    assert 'trigger' not in page.evaluate('calls')
+    field.fill('呼叫')
+    page.click('[data-action=v_atc_request]')
+    assert page.evaluate('sent') == [{'name': 'v_atc_request', 'hold': 0, 'epoch': 4}]
+    snapshot(5, [entries[6]])
+    field.fill('future')
+    page.click('#keys [data-hold]')
+    page.click('#approveAction')
+    assert page.evaluate('sent[1]') == {'name': 'future_<b>key</b>', 'hold': 800, 'epoch': 5}
+    snapshot(6, [], state='empty', access='empty')
+    expect(keys).to_have_count(0)
+    expect(page.locator('#deckHint')).to_contain_text('空清单')
+    snapshot(7, [], state='failed', access='failed')
+    expect(page.locator('#deckHint')).to_contain_text('读取失败')
+    assert page.evaluate('sent.length') == 2
+    page.close()
+
+
 def exercise(page):
     errors = []
     page.on('pageerror', lambda exc: errors.append(str(exc)))
@@ -698,16 +784,13 @@ def exercise(page):
     expect(page.locator('#bearing')).to_contain_text('°', timeout=1500)
     exercise_overview(page)
     customize_overview(page)
-    # Explicitly hold each scene until both surfaces have observed it, without a respawn.
+    # Hold each scene until the pinned display observes recovery without a respawn.
     page.click('nav [data-view=flight]')
     select_frame(page, 'down')
     expect(page.locator('#alert')).to_contain_text('角色失去行动能力')
-    page.click('#openWrist')
-    expect(page.locator('#wristSignal')).to_contain_text('角色失去行动能力')
+    expect(page.locator('#openWrist, #wrist, [aria-keyshortcuts="M"]')).to_have_count(0)
     select_frame(page, 'away')
     expect(page.locator('#alert')).to_be_hidden()
-    expect(page.locator('#wristSignal')).not_to_contain_text('角色失去行动能力')
-    page.click('#closeWrist')
     expect(page.locator('main.flight')).to_be_visible()
     expect(page.locator('#identity')).to_contain_text('步行')
     assert 'trigger' not in page.evaluate('calls')
@@ -738,26 +821,15 @@ def exercise(page):
     page.click('[data-system=weapons]')
     expect(page.locator('#systemDetail')).to_contain_text('未供电')
     expect(page.locator('#busMap [data-node=weapons]')).to_have_attribute('data-state', 'off')
-    page.click('#openWrist')
-    expect(page.locator('#wrist')).to_be_visible()
-    expect(page.locator('#wristData')).to_contain_text('VEGA-01')
-    page.keyboard.press('Escape')
-    expect(page.locator('#wrist')).not_to_be_visible()
     expect(page.locator('[data-system=weapons]')).to_have_attribute('aria-pressed', 'true')
     select_frame(page, 'lost')
     expect(page.locator('#busMap [data-node=weapons]')).to_have_attribute('data-state', 'unknown')
     expect(page.locator('#systemDetail')).not_to_contain_text('未供电')
-    page.click('#openWrist')
-    expect(page.locator('#wristData')).not_to_contain_text('VEGA-01')
-    page.click('#closeWrist')
+    expect(page.locator('#identity')).not_to_contain_text('VEGA-01')
     select_frame(page, 'normal')
     for width, height in [(1440, 900), (390, 844), (844, 390), (768, 1024), (1280, 720)]:
         page.set_viewport_size({'width': width, 'height': height})
-        page.click('#openWrist')
-        expect(page.locator('#apps button')).to_have_count(9)
-        assert page.locator('#wrist').evaluate('el => el.scrollWidth <= el.clientWidth')
-        page.click('#apps [data-app=mission]')
-        expect(page.locator('#wrist')).not_to_be_visible()
+        page.click('nav [data-view=mission]')
         expect(page.locator('#location')).to_contain_text('新巴贝奇')
         for button in buttons.all():
             button.click()
@@ -768,9 +840,8 @@ def exercise(page):
             if width >= 1280 and view == 'flight':
                 assert page.evaluate('document.querySelector("nav").getBoundingClientRect().bottom <= innerHeight')
     page.keyboard.press('m')
-    expect(page.locator('#wrist')).to_be_visible()
-    page.keyboard.press('m')
-    expect(page.locator('#wrist')).not_to_be_visible()
+    expect(page.locator('dialog[open]')).to_have_count(0)
+    expect(page.locator('main.log')).to_be_visible()
     page.click('#follow')
     for scene, view in [('alert', 'combat'), ('travel', 'quantum'), ('away', 'life'),
                         ('lost', 'perf'), ('normal', 'flight')]:
@@ -781,7 +852,7 @@ def exercise(page):
         select_frame(page, scene)
         expect(page.locator('#faces .face')).to_have_count(count)
     page.click('nav [data-view=deck]')
-    expect(page.locator('#keys button[data-action] > svg.glyph')).to_have_count(2)
+    expect(page.locator('#keys button[data-action] > svg.glyph')).to_have_count(3)
     expect(page.locator('[data-action=v_toggle_landing_system] small')).to_have_text('收起')
     page.click('#edit')
     page.click('[data-action=v_lights]')
@@ -794,7 +865,7 @@ def exercise(page):
     select_frame(page, 'alert')
     expect(page.locator('main.deck')).to_be_visible()
     expect(page.locator('#alert')).to_contain_text('导弹来袭')
-    expect(page.locator('#keys [data-action]')).to_have_count(2)
+    expect(page.locator('#keys [data-action]')).to_have_count(3)
     assert page.evaluate('calls.filter(k=>k==="trigger").length') == 0
     page.click('[data-action=v_lights]')
     expect(page.locator('#toast')).to_contain_text('已受理')
@@ -823,6 +894,7 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
+            live_action_browser(browser.new_page())
             station_layout(browser.new_page())
             cockpit_readouts(browser.new_page())
             life_readouts(browser.new_page())

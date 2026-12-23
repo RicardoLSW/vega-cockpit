@@ -139,10 +139,8 @@ footer,
 .tools,
 .brand,
 .identity,
-.wristHead,
 .warning,
-h2,
-.wristPane h3 {
+h2 {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -222,7 +220,6 @@ header {
   border-radius: 50%;
   margin: 0 9px 2px 2px;
 }
-#openWrist,
 #settings,
 #full {
   display: inline-flex;
@@ -238,41 +235,26 @@ header {
   color: var(--amber);
   border-color: #ffbb725c;
 }
-#openWrist .glyph {
-  color: var(--cyan);
-}
 #settings,
 #full {
   padding-inline: 10px;
 }
-nav,
-#apps {
+nav {
   display: grid;
   grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 4px;
-}
-nav {
   position: relative;
   margin-block: var(--gap);
   background: var(--bg);
 }
-nav button,
-#apps button {
+nav button {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border: none;
-  min-height: clamp(56px, 7.1dvh, 85px);
   padding: 6px 3px;
   white-space: nowrap;
   position: relative;
-  background: var(--glass);
-  border-radius: var(--key-radius);
-  color: var(--ink);
-  font-size: 0.94rem;
-}
-nav button {
   min-height: clamp(44px, 5.8vh, 64px);
   font-size: 0.96rem;
   color: var(--dim);
@@ -473,9 +455,7 @@ dd {
 .figure strong,
 .stores strong,
 #busHeader strong,
-#bearing b,
-.profile strong,
-.where strong {
+#bearing b {
   font: 500 clamp(38px, 3.7vw, 78px)/1.05 var(--digits);
   color: var(--ink);
 }
@@ -1635,7 +1615,7 @@ main.deck {
 #deckContext {
   margin-block: auto;
   text-align: center;
-  padding-block: 1.5rem;
+  padding-block: 0.8rem;
 }
 #deckContext .glyph {
   display: block;
@@ -1653,7 +1633,79 @@ main.deck {
 }
 #keys {
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  grid-auto-rows: minmax(116px, 1fr);
+  grid-auto-rows: minmax(120px, 1fr);
+}
+.actionBrowser {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--gap);
+}
+.deckTools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 0.6fr) auto;
+  align-items: center;
+  gap: var(--gap);
+}
+#deckSearch,
+#deckCategory {
+  min-height: 44px;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  padding: 8px 12px;
+  background: var(--glass);
+  font-size: 1rem;
+}
+#deckSearch::placeholder {
+  color: var(--dim);
+}
+.deckPager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.deckPager button {
+  line-height: 1;
+  font-size: 1.65rem;
+  min-width: 44px;
+  min-height: 44px;
+}
+#pageState {
+  min-width: 6.3em;
+  text-align: center;
+  font: 1rem var(--digits);
+}
+#deckHint {
+  font-size: 0.94rem;
+}
+#deckStats dd {
+  color: var(--ink);
+  font: 600 1.25rem var(--digits);
+}
+#deckStats dl > div {
+  padding: 0.42em 0;
+}
+#deckStats {
+  margin-block: 0.6rem;
+}
+#actionReview {
+  border-radius: var(--key-radius);
+}
+#reviewName {
+  font: 600 1.1rem var(--tech);
+  color: var(--amber);
+}
+#approveAction {
+  color: var(--ink);
+  border-color: var(--series);
+}
+.key[data-protected="true"] button:first-child:disabled {
+  border-color: #896438;
+  opacity: 0.8;
+}
+.key[data-protected="true"] :is(.glyph, small) {
+  color: var(--amber);
 }
 #keys > p {
   grid-column: 1 / -1;
@@ -2489,99 +2541,10 @@ main.log {
   color: var(--cyan);
   font-family: var(--digits);
 }
-/* Personal quick switcher: location and mission are beside, not behind, the launcher. */
-#wrist {
-  width: min(1120px, 96%);
-  padding: 0;
-  max-height: 94dvh;
-  background: var(--bg);
-  border: 1px solid var(--frame);
-  border-radius: var(--key-radius);
-}
-.wristPane {
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-  gap: var(--gap);
-  padding: var(--pad);
-  background: var(--bg);
-}
-.wristHead,
-#wristSignal {
-  grid-column: 1 / -1;
-}
-#closeWrist {
-  margin-left: auto;
-}
-.wristHead span {
-  font: 0.9rem var(--tech);
-  letter-spacing: 0.1em;
-  color: var(--dim);
-}
-#wristSignal {
-  color: var(--cyan);
-}
-#wristSignal.danger {
-  color: var(--danger);
-}
-#wristData {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gap);
-}
-#wristData > section {
-  background: var(--glass);
-  border-radius: var(--key-radius);
-  padding: var(--pad);
-}
-#wristData .profile {
-  grid-row: span 2;
-}
-#wristData h3 {
-  color: var(--cyan);
-  font-size: 1rem;
-  margin: 1rem 0 0.6rem;
-}
-#wristData h3:first-child {
-  margin-top: 0;
-  padding-top: 0;
-  border: 0;
-}
-#wristData strong {
-  font-size: 1.25rem;
-}
-#wristData p {
-  margin: 5px 0;
-}
-#wristData dl > div {
-  padding-block: 5px;
-}
-.where .globe {
-  width: 32%;
-  float: right;
-  margin: 0;
-}
 .globe {
   stroke: var(--cyan);
   fill: none;
   stroke-width: 0.85;
-}
-#wrist #apps {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-#apps button {
-  flex-direction: column;
-  gap: 8px;
-  border: 1px solid var(--frame);
-  background: var(--glass);
-  min-height: 80px;
-}
-#apps .glyph {
-  color: var(--cyan);
-  width: 2.25em;
-  height: 2.25em;
-}
-#apps button:hover {
-  background: #142a42;
 }
 @media (prefers-reduced-motion: reduce) {
   button {
@@ -2861,6 +2824,7 @@ main.log {
   }
   #keys {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: minmax(112px, 1fr);
   }
   main.deck {
     grid-template-columns: 1fr;
@@ -2888,6 +2852,9 @@ main.log {
     gap: 8px;
     padding: 0;
     align-items: center;
+  }
+  #deckStats {
+    display: none;
   }
   #deckContext small {
     margin: 0;
@@ -3072,15 +3039,6 @@ main.log {
   .key button:first-child {
     font-size: 1rem;
   }
-  .wristPane {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  #wrist #apps {
-    grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
-  }
-  #apps button {
-    font-size: 0.82rem;
-  }
 }
 @media (max-width: 680px) {
   :root {
@@ -3103,7 +3061,7 @@ main.log {
   }
   header {
     display: grid;
-    grid-template-columns: 1fr 1.3fr 1fr 44px 44px;
+    grid-template-columns: minmax(72px, 1fr) 1.5fr 44px 44px;
     gap: 7px 4px;
     padding-block: 10px 6px;
   }
@@ -3122,7 +3080,7 @@ main.log {
     display: contents;
   }
   .identity {
-    grid-column: 2 / 4;
+    grid-column: 2;
     justify-content: center;
   }
   .identity span {
@@ -3130,7 +3088,7 @@ main.log {
     font-size: 0.8rem;
   }
   .tools #source {
-    grid-column: 4 / 6;
+    grid-column: 3 / 5;
     grid-row: 1;
     margin: 0;
     font-size: 0.8rem;
@@ -3325,9 +3283,31 @@ main.log {
   #systemDetail .line {
     font-size: 1rem;
   }
+  .deckTools {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 5px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    background: var(--bg);
+  }
+  #deckSearch {
+    grid-column: 1 / -1;
+  }
+  #deckCategory {
+    font-size: 0.88rem;
+    padding-inline: 6px;
+  }
+  #pageState {
+    min-width: 4.8em;
+    font-size: 0.9rem;
+  }
+  #alert:not([hidden]) + .deck .deckTools {
+    position: static;
+  }
   #keys {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: minmax(142px, auto);
+    grid-auto-rows: minmax(132px, auto);
     align-content: start;
   }
   #deckContext {
@@ -3336,6 +3316,9 @@ main.log {
   }
   #deckContext b {
     font-size: 1rem;
+  }
+  #deckHint {
+    margin: 0;
   }
   #edit {
     margin-left: auto;
@@ -3409,50 +3392,6 @@ main.log {
   .feed {
     max-height: 60vh;
   }
-  .wristPane {
-    padding: 8px;
-  }
-  .wristHead span {
-    display: none;
-  }
-  #wristData {
-    font-size: 0.87rem;
-    gap: 6px;
-  }
-  #wristData > section {
-    padding: 9px;
-  }
-  #wristData .objective {
-    grid-column: 1 / -1;
-  }
-  #wristData .profile {
-    grid-row: auto;
-  }
-  #wristData .where .globe {
-    width: 100%;
-    float: none;
-    height: 102px;
-  }
-  #wristData strong {
-    font-size: 1rem;
-  }
-  #wristData dt,
-  #wristData .meter {
-    font-size: 0.78rem;
-  }
-  #wristData dl > div {
-    gap: 4px;
-  }
-  #wristData .meter > .glyph {
-    width: 1.4em;
-    height: 1.4em;
-  }
-  #wrist #apps {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  #apps button {
-    min-height: 66px;
-  }
 }
 @media (max-width: 360px) {
   #brief-engineering [data-power] {
@@ -3484,10 +3423,7 @@ main.log {
     letter-spacing: 0;
   }
   header {
-    grid-template-columns: 56px 1fr 58px 44px 44px;
-  }
-  #openWrist .glyph {
-    display: none;
+    grid-template-columns: 72px 1fr 44px 44px;
   }
 }
 @media (min-width: 681px) and (max-width: 1000px) and (max-height: 520px) {
@@ -3557,8 +3493,7 @@ main.log {
 @media (forced-colors: active) {
   .panel,
   button,
-  .face,
-  .wristPane {
+  .face {
     border: 1px solid CanvasText;
   }
   .plot path,
