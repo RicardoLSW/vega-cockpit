@@ -21,12 +21,15 @@ class FakeHost implements LocalHost {
   @override
   void summary(String text) {}
   final calls = <String>[];
+  bool restore = false, capable = true;
+  String? decision;
   @override
   Future<dynamic> request(String op, [Json args = const {}]) async {
     if (op == 'devices' && args['action'] == 'details') return request('share');
     calls.add(op);
+    if (op == 'devices') decision = args['action'];
     return switch (op) {
-      'hello' => {'version': 3, 'vault': true},
+      'hello' => {'version': 3, 'vault': true, if (restore) 'port': 2942},
       'addresses' => ['192.168.0.2'],
       'share' => {
         'id': 'mock',
@@ -34,7 +37,13 @@ class FakeHost implements LocalHost {
         'fingerprint': 'synthetic',
         'invite': {'code': 'synthetic'},
         'devices': [
-          {'label': '平板', 'proof': 'synthetic', 'approved': false, 'id': 'one'},
+          {
+            'label': '平板',
+            'proof': 'synthetic',
+            'approved': false,
+            'id': 'one',
+            'capable': capable,
+          },
         ],
       },
       'read' => Completer<Json>().future,
@@ -60,6 +69,31 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('restored PC explains manual connection before inviting', (
+    tester,
+  ) async {
+    final pipe = FakeHost()..restore = true;
+    final link = Session();
+    await link.startup(pipe);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ListenableBuilder(
+          listenable: link,
+          builder: (_, _) => Settings(session: link, close: () {}),
+        ),
+      ),
+    );
+    expect(find.textContaining('请先主动连接游戏'), findsOneWidget);
+    expect(find.text('开启共享并生成邀请'), findsNothing);
+    expect(pipe.calls, isNot(contains('share')));
+    await tester.tap(find.text('主动连接游戏'));
+    await tester.pumpAndSettle();
+    expect(pipe.calls, contains('saved'));
+    expect(find.text('开启共享并生成邀请'), findsOneWidget);
+    expect(pipe.calls, isNot(contains('share')));
+    await tester.pumpWidget(const SizedBox());
+    link.dispose();
+  });
   testWidgets('compact desktop settings retain both window controls', (
     tester,
   ) async {
@@ -130,8 +164,19 @@ void main() {
       await tap('核对 平板 的配对');
       expect(find.text('连接 平板？'), findsOneWidget);
       expect(pipe.calls, isNot(contains('devices')));
+      expect(
+        find.textContaining('配对后，平板可查看实时数据并手动操控游戏，不影响其他设备'),
+        findsOneWidget,
+      );
       await tap('确认配对');
-      expect(pipe.calls, contains('devices'));
+      expect(pipe.decision, 'grant');
+      pipe.capable = false;
+      await link.run(() => link.share('127.0.0.1'));
+      await tester.pumpAndSettle();
+      await tap('核对 平板 的配对');
+      expect(find.text('确认配对'), findsNothing);
+      await tap('仅连接查看');
+      expect(pipe.decision, 'approve');
       await tap('断开游戏并停止共享');
       await tap('忘记本机口令');
       expect(pipe.calls.last, 'forget');

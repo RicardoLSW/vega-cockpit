@@ -220,7 +220,7 @@ void main() {
       expect(_cardText(_ping, '扫描脉冲'), findsOneWidget);
       expect(_hold(_ping), findsOneWidget);
       expect(
-        find.descendant(of: _hold(_ping), matching: find.text('保持 0.8 秒')),
+        find.descendant(of: _hold(_ping), matching: find.text('按住 0.8 秒')),
         findsOneWidget,
       );
       for (final name in [_lights, _gear, _coupled]) {
@@ -262,6 +262,7 @@ void main() {
       ]);
       expect(model.pending, isTrue);
       expect(_receipt(tester), '处理中');
+      expect(find.text('外部灯光 · 单次'), findsOneWidget);
       expect(_cardText(_lights, '关闭'), findsOneWidget);
       expect(_cardText(_lights, '开启'), findsNothing);
       expect(_indicator(tester, _lights), blue);
@@ -275,7 +276,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(model.pending, isFalse);
       expect(_receipt(tester), '请求已受理 · 以遥测为准');
-      expect(_receipt(tester), isNot(contains(_lights)));
+      expect(find.text('外部灯光 · 单次'), findsOneWidget);
       expect(_cardText(_lights, '关闭'), findsOneWidget);
 
       // Only a new telemetry frame changes the key face and feedback.
@@ -339,7 +340,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls, hasLength(1));
       expect(_receipt(tester), '已限频 · 请稍后手动操作');
-      expect(_receipt(tester), isNot(contains('外部灯光')));
+      expect(find.text('外部灯光 · 单次'), findsOneWidget);
       expect(_cardText(_lights, '关闭'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
       expect(calls, hasLength(1));
@@ -493,11 +494,8 @@ void main() {
       await tester.pump();
 
       final hold = _hold(_ping);
-      final idle = find.descendant(of: hold, matching: find.text('保持 0.8 秒'));
-      final armed = find.descendant(
-        of: hold,
-        matching: find.text('松开保持 0.8 秒'),
-      );
+      final idle = find.descendant(of: hold, matching: find.text('按住 0.8 秒'));
+      final armed = find.descendant(of: hold, matching: find.text('松开发送'));
       expect(idle, findsOneWidget);
 
       // Hold past the threshold: only the prompt changes; no timer activation.
@@ -672,6 +670,145 @@ void main() {
     node.owner!.performAction(node.id, ui.SemanticsAction.tap);
     await tester.pump();
     expect(calls.map((c) => c['name']), [_lights, _lights]);
+  });
+
+  testWidgets(
+    'keyboard hold is a separate tab stop, release only, focus loss cancels',
+    (tester) async {
+      final calls = <Json>[];
+      final reply = Completer<Json>();
+      final model = _model(
+        send: (request) {
+          calls.add(request);
+          return reply.future;
+        },
+      );
+      await _pump(tester, model);
+      expect(_cardText(_ping, '轻触一次'), findsOneWidget);
+      Future<void> focusHold() async {
+        final face = find
+            .descendant(
+              of: _card(_ping),
+              matching: find.byType(GestureDetector),
+            )
+            .first;
+        Focus.of(tester.element(face)).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        expect(Focus.of(tester.element(_hold(_ping))).hasPrimaryFocus, isTrue);
+      }
+
+      await focusHold();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(calls, isEmpty);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+      await tester.pump(const Duration(milliseconds: 850));
+      expect(find.text('松开发送'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+      expect(calls, isEmpty);
+      await focusHold();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 810));
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(seconds: 1));
+      expect(calls, isEmpty);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(calls, [
+        {'ticket': 'test', 'name': _ping, 'hold': 800},
+      ]);
+      expect(find.text('扫描脉冲 · 保持 0.8 秒'), findsOneWidget);
+      expect(_receipt(tester), '处理中');
+      reply.complete({'status': 4});
+      await tester.pumpAndSettle();
+      expect(find.text('扫描脉冲 · 保持 0.8 秒'), findsOneWidget);
+      expect(_receipt(tester), contains('已限频'));
+    },
+  );
+
+  testWidgets(
+    'screen reader explicitly confirms hold, cancellation and new seat invalidate it',
+    (tester) async {
+      final calls = <Json>[];
+      final model = _model(
+        send: (command) async {
+          calls.add(command);
+          return {'status': 1};
+        },
+      );
+      await _pump(tester, model);
+      Future<void> requestHold() async {
+        final node = tester.getSemantics(_hold(_ping));
+        expect(node.label, contains('扫描脉冲'));
+        node.owner!.performAction(node.id, ui.SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(_inDialog(find.text('保持 0.8 秒')), findsOneWidget);
+        expect(_inDialog(find.textContaining('扫描脉冲')), findsOneWidget);
+        expect(calls, isEmpty);
+      }
+
+      await requestHold();
+      await tester.tap(find.byKey(const Key('deck-confirm-cancel')));
+      await tester.pumpAndSettle();
+      await requestHold();
+      model.receive(_packet(epoch: 2));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('deck-confirm')), findsNothing);
+      await requestHold();
+      await tester.tap(find.byKey(const Key('deck-confirm-send')));
+      await tester.pumpAndSettle();
+      expect(calls, [
+        {'ticket': 'test', 'name': _ping, 'hold': 800},
+      ]);
+    },
+  );
+
+  testWidgets('phone keeps the last result above navigation at the back row', (
+    tester,
+  ) async {
+    var calls = 0;
+    final model = _model(
+      send: (command) async {
+        calls++;
+        if (calls == 4) return Completer<Json>().future;
+        return {
+          'status': [1, 7, 4][calls - 1],
+        };
+      },
+    );
+    await _pump(tester, model, size: const Size(390, 844));
+    final key = _card('v_power_toggle_thrusters');
+    final bar = find.byKey(const Key('deck-sticky-receipt'));
+    await tester.ensureVisible(_card('v_eject'));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(_receiptText()).dy, lessThan(0));
+    for (final result in ['已受理', '游戏已阻止', '已限频', '回执未知']) {
+      model.receive(_packet(ticket: 'new$calls'));
+      await tester.pump();
+      await tester.tap(key);
+      await tester.pump();
+      if (calls == 4) await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(bar, findsOneWidget);
+      final node = tester.getSemantics(bar);
+      expect(node.label, contains('引擎 · 单次'));
+      expect(node.label, contains(result));
+      expect(
+        tester.getBottomLeft(key).dy,
+        lessThanOrEqualTo(tester.getTopLeft(bar).dy),
+      );
+      expect(
+        tester.getBottomLeft(bar).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.text('操控台').last).dy),
+      );
+    }
+    expect(calls, 4);
+    model.clear('已断开');
+    await tester.pumpAndSettle();
+    expect(bar, findsNothing);
   });
 
   testWidgets('another finger entering layout mode cancels an armed hold', (
