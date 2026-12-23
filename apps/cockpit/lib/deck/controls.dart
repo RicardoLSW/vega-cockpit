@@ -269,6 +269,19 @@ class _ReadonlyHint extends StatelessWidget {
   );
 }
 
+typedef _HoldHandlers = ({
+  void Function(DeckAction, Object, Offset?) start,
+  void Function(DeckAction, PointerMoveEvent) move,
+  void Function(DeckAction, Object) release,
+  void Function(DeckAction, Object?) cancel,
+  ValueChanged<DeckAction> confirm,
+});
+
+bool _activationKey(KeyEvent event) =>
+    event.logicalKey == LogicalKeyboardKey.enter ||
+    event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+    event.logicalKey == LogicalKeyboardKey.space;
+
 class _DeckGrid extends StatelessWidget {
   const _DeckGrid({
     required this.items,
@@ -283,10 +296,7 @@ class _DeckGrid extends StatelessWidget {
     required this.armedName,
     required this.interactive,
     required this.onTap,
-    required this.onHoldDown,
-    required this.onHoldMove,
-    required this.onHoldUp,
-    required this.onHoldCancel,
+    required this.hold,
   });
 
   final List<DeckAction> items;
@@ -297,10 +307,7 @@ class _DeckGrid extends StatelessWidget {
   final bool editing, interactive;
   final String? pick, armedName;
   final ValueChanged<DeckAction> onTap;
-  final void Function(DeckAction, PointerDownEvent) onHoldDown;
-  final void Function(DeckAction, PointerMoveEvent) onHoldMove;
-  final void Function(DeckAction, PointerUpEvent) onHoldUp;
-  final void Function(DeckAction, PointerCancelEvent) onHoldCancel;
+  final _HoldHandlers hold;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -338,10 +345,7 @@ class _DeckGrid extends StatelessWidget {
                                     !model.pending,
                                 interactive: interactive,
                                 onTap: onTap,
-                                onHoldDown: onHoldDown,
-                                onHoldMove: onHoldMove,
-                                onHoldUp: onHoldUp,
-                                onHoldCancel: onHoldCancel,
+                                hold: hold,
                               )
                             : null,
                       ),
@@ -367,10 +371,7 @@ class _ActionCard extends StatefulWidget {
     required this.ready,
     required this.interactive,
     required this.onTap,
-    required this.onHoldDown,
-    required this.onHoldMove,
-    required this.onHoldUp,
-    required this.onHoldCancel,
+    required this.hold,
   });
 
   final DeckAction action;
@@ -378,10 +379,7 @@ class _ActionCard extends StatefulWidget {
   final double viewportHeight;
   final bool editing, picked, armed, ready, interactive;
   final ValueChanged<DeckAction> onTap;
-  final void Function(DeckAction, PointerDownEvent) onHoldDown;
-  final void Function(DeckAction, PointerMoveEvent) onHoldMove;
-  final void Function(DeckAction, PointerUpEvent) onHoldUp;
-  final void Function(DeckAction, PointerCancelEvent) onHoldCancel;
+  final _HoldHandlers hold;
 
   @override
   State<_ActionCard> createState() => _ActionCardState();
@@ -400,10 +398,6 @@ class _ActionCardState extends State<_ActionCard> {
     final armed = widget.armed;
     final ready = widget.ready;
     final interactive = widget.interactive;
-    final onHoldDown = widget.onHoldDown;
-    final onHoldMove = widget.onHoldMove;
-    final onHoldUp = widget.onHoldUp;
-    final onHoldCancel = widget.onHoldCancel;
     final onTap = widget.onTap;
     final focused =
         _focused &&
@@ -412,7 +406,7 @@ class _ActionCardState extends State<_ActionCard> {
     final unknown = action.unknown;
     final live = action.active == true;
     final showHold = action.holdable && !protected && !editing;
-    final compactHold = showHold && !unknown && viewportHeight <= 850;
+    final compactHold = showHold && viewportHeight <= 850;
     final canTap = editing ? ready : ready && interactive && !protected;
 
     final Color border = armed || picked
@@ -452,7 +446,11 @@ class _ActionCardState extends State<_ActionCard> {
         : live
         ? _liveText
         : dim;
-    final statusText = editing ? (picked ? '已选择' : '选中换位') : action.status;
+    final statusText = editing
+        ? (picked ? '已选择' : '选中换位')
+        : showHold && !unknown
+        ? (action.active != null ? '轻触一次 · ${action.status}' : '轻触一次')
+        : action.status;
     final iconColor = protected
         ? const Color(0xff829ba9)
         : live
@@ -462,7 +460,6 @@ class _ActionCardState extends State<_ActionCard> {
     final isHoldFace = showHold;
     final iconSize = isHoldFace ? 24.0 : 38.0;
     final titleSize = isHoldFace ? 16.0 : 18.0;
-    final showStatus = editing || !compactHold;
     final face = Column(
       mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -472,7 +469,13 @@ class _ActionCardState extends State<_ActionCard> {
           height: iconSize,
           child: _ActionIcon(action: action, size: iconSize, color: iconColor),
         ),
-        SizedBox(height: isHoldFace ? (showStatus ? 8 : 10) : 10),
+        SizedBox(
+          height: compactHold
+              ? 4
+              : isHoldFace
+              ? 8
+              : 10,
+        ),
         SizedBox(
           height: isHoldFace ? 20 : 22,
           child: FittedBox(
@@ -484,20 +487,14 @@ class _ActionCardState extends State<_ActionCard> {
             ),
           ),
         ),
-        if (showStatus) ...[
-          SizedBox(height: isHoldFace ? 6 : 10),
-          SizedBox(
-            height: 16,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                statusText,
-                maxLines: 1,
-                style: type(13, statusColor),
-              ),
-            ),
-          ),
-        ],
+        SizedBox(
+          height: compactHold
+              ? 4
+              : isHoldFace
+              ? 6
+              : 10,
+        ),
+        SizedBox(height: 16, child: fitted(statusText, 13, statusColor)),
       ],
     );
 
@@ -507,12 +504,8 @@ class _ActionCardState extends State<_ActionCard> {
         if (mounted && _focused != value) setState(() => _focused = value);
       },
       onKeyEvent: (node, event) {
-        final isKey =
-            event.logicalKey == LogicalKeyboardKey.enter ||
-            event.logicalKey == LogicalKeyboardKey.numpadEnter ||
-            event.logicalKey == LogicalKeyboardKey.space;
-        if (!isKey) return KeyEventResult.ignored;
-        if (event is KeyDownEvent) {
+        if (!_activationKey(event)) return KeyEventResult.ignored;
+        if (event is KeyDownEvent && !event.synthesized) {
           if (canTap) onTap(action);
           return KeyEventResult.handled;
         }
@@ -582,15 +575,10 @@ class _ActionCardState extends State<_ActionCard> {
                         action: action,
                         armed: armed,
                         enabled: interactive && ready && !picked,
-                        onDown: onHoldDown,
-                        onMove: onHoldMove,
-                        onUp: onHoldUp,
-                        onCancel: onHoldCancel,
+                        hold: widget.hold,
                       ),
                     ),
-                  )
-                else if (showHold)
-                  const SizedBox(height: 52),
+                  ),
               ],
             ),
           ],
@@ -637,48 +625,76 @@ class _HoldTarget extends StatelessWidget {
     required this.action,
     required this.armed,
     required this.enabled,
-    required this.onDown,
-    required this.onMove,
-    required this.onUp,
-    required this.onCancel,
+    required this.hold,
   });
 
   final DeckAction action;
   final bool armed, enabled;
-  final void Function(DeckAction, PointerDownEvent) onDown;
-  final void Function(DeckAction, PointerMoveEvent) onMove;
-  final void Function(DeckAction, PointerUpEvent) onUp;
-  final void Function(DeckAction, PointerCancelEvent) onCancel;
+  final _HoldHandlers hold;
 
   @override
   Widget build(BuildContext context) {
-    final text = armed ? '松开保持 0.8 秒' : '保持 0.8 秒';
-    final content = Opacity(
-      opacity: enabled ? 1 : .55,
-      child: Container(
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: armed ? const Color(0xff2a3b35) : _holdFill,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(text, style: type(14, armed ? warn : ice), maxLines: 1),
-        ),
-      ),
-    );
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: '${action.label} · $text',
-      child: Listener(
-        key: Key('deck-hold-${action.name}'),
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: enabled ? (e) => onDown(action, e) : null,
-        onPointerMove: enabled ? (e) => onMove(action, e) : null,
-        onPointerUp: enabled ? (e) => onUp(action, e) : null,
-        onPointerCancel: enabled ? (e) => onCancel(action, e) : null,
-        child: content,
+    final text = armed ? '松开发送' : '按住 0.8 秒';
+    return Focus(
+      canRequestFocus: enabled,
+      onFocusChange: (focused) {
+        if (!focused) hold.cancel(action, null);
+      },
+      onKeyEvent: (node, event) {
+        if (!_activationKey(event)) return KeyEventResult.ignored;
+        if (!enabled || event.synthesized || !node.hasPrimaryFocus) {
+          hold.cancel(action, event.physicalKey);
+        } else if (event is KeyDownEvent) {
+          hold.start(action, event.physicalKey, null);
+        } else if (event is KeyUpEvent) {
+          hold.release(action, event.physicalKey);
+        }
+        return KeyEventResult.handled;
+      },
+      child: Builder(
+        builder: (context) {
+          final focused = Focus.of(context).hasPrimaryFocus;
+          return Semantics(
+            key: Key('deck-hold-${action.name}'),
+            button: true,
+            container: true,
+            excludeSemantics: true,
+            enabled: enabled,
+            focused: focused,
+            label: '${action.label} · 保持 0.8 秒',
+            hint: armed ? '松开发送' : '激活后需确认，键盘按住回车或空格后松开发送',
+            onTap: enabled ? () => hold.confirm(action) : null,
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: enabled
+                  ? (e) {
+                      if ((e.buttons & kPrimaryButton) != 0) {
+                        hold.start(action, e.pointer, e.position);
+                      }
+                    }
+                  : null,
+              onPointerMove: enabled ? (e) => hold.move(action, e) : null,
+              onPointerUp: enabled
+                  ? (e) => hold.release(action, e.pointer)
+                  : null,
+              onPointerCancel: enabled
+                  ? (e) => hold.cancel(action, e.pointer)
+                  : null,
+              child: Opacity(
+                opacity: enabled ? 1 : .55,
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: armed ? const Color(0xff2a3b35) : _holdFill,
+                    border: focused ? Border.all(color: ice, width: 2) : null,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: fitted(text, 14, armed ? warn : ice),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

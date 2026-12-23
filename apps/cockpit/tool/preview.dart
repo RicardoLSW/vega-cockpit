@@ -240,6 +240,7 @@ class _DemoState extends State<Demo> {
                     barrierColor: const Color(0xcc030810),
                     builder: (ctx) => Center(
                       child: ReviewDevice(
+                        capable: true,
                         label: '平板 A',
                         proof: '482105',
                         reject: () => Navigator.pop(ctx),

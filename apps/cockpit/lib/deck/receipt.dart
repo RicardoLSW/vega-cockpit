@@ -6,10 +6,12 @@ class _ReceiptCard extends StatelessWidget {
     required this.editing,
     required this.motion,
     required this.compact,
+    this.sticky = false,
+    this.announce = true,
   });
 
   final ScreenModel model;
-  final bool editing, motion, compact;
+  final bool editing, motion, compact, sticky, announce;
 
   @override
   Widget build(BuildContext context) {
@@ -21,6 +23,7 @@ class _ReceiptCard extends StatelessWidget {
         : model.receipt.isNotEmpty
         ? model.receipt
         : '等待手动操作';
+    final subject = editing ? null : model.actionDescription;
     final note = editing ? '只改本船布局，不触发动作。' : '回执不代表状态改变 · 不自动重试';
     final indicator = pending
         ? (motion
@@ -42,38 +45,55 @@ class _ReceiptCard extends StatelessWidget {
                   ),
                 ))
         : null;
-    return Container(
-      key: const Key('deck-receipt'),
-      constraints: BoxConstraints(minHeight: compact ? 56 : 76),
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 12 : 14,
-        vertical: compact ? 8 : 14,
-      ),
-      decoration: BoxDecoration(
-        color: _plate,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              if (indicator != null) ...[indicator, const SizedBox(width: 8)],
-              Expanded(
-                child: Text(
-                  title,
-                  key: const Key('deck-receipt-title'),
-                  style: type(compact ? 15 : 16, ink),
-                  maxLines: compact ? 2 : 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
+    return Semantics(
+      key: Key(sticky ? 'deck-sticky-receipt' : 'deck-receipt'),
+      container: true,
+      excludeSemantics: true,
+      liveRegion: announce && subject != null,
+      label: subject == null ? '$title。$note' : '$subject，$title',
+      child: Container(
+        constraints: BoxConstraints(minHeight: compact ? 56 : 76),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 12 : 14,
+          vertical: compact ? 8 : 14,
+        ),
+        decoration: BoxDecoration(
+          color: _plate,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (subject != null) ...[
+              Text(
+                subject,
+                style: type(13, ice),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
+              SizedBox(height: compact ? 3 : 6),
             ],
-          ),
-          SizedBox(height: compact ? 3 : 6),
-          Text(note, style: type(13, dim)),
-        ],
+            Row(
+              children: [
+                if (indicator != null) ...[indicator, const SizedBox(width: 8)],
+                Expanded(
+                  child: Text(
+                    title,
+                    key: sticky ? null : const Key('deck-receipt-title'),
+                    style: type(compact ? 15 : 16, ink),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            if (subject == null) ...[
+              SizedBox(height: compact ? 3 : 6),
+              Text(note, style: type(13, dim)),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -303,7 +323,7 @@ class _ConfirmDialogState extends State<_ConfirmDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -315,7 +335,7 @@ class _ConfirmDialogState extends State<_ConfirmDialog> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '核对未知动作',
+                      action.unknown ? '核对未知动作' : '确认保持操作',
                       style: type(20, ink).copyWith(letterSpacing: .5),
                     ),
                   ),
@@ -323,7 +343,9 @@ class _ConfirmDialogState extends State<_ConfirmDialog> {
               ),
               const SizedBox(height: 12),
               Text(
-                '该动作不在内置名称清单中。发送前请核对原始 ID、分类与保持方式。',
+                action.unknown
+                    ? '该动作不在内置名称清单中。发送前请核对原始 ID、分类与保持方式。'
+                    : '确认后将发送一次「${action.label}」保持操作。',
                 style: type(14, dim).copyWith(height: 1.6),
               ),
               const SizedBox(height: 18),

@@ -794,6 +794,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(bar, findsOneWidget);
       final node = tester.getSemantics(bar);
+      expect(node.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
       expect(node.label, contains('引擎 · 单次'));
       expect(node.label, contains(result));
       expect(
@@ -806,9 +807,16 @@ void main() {
       );
     }
     expect(calls, 4);
+    await tester.ensureVisible(find.byKey(const Key('deck-receipt')));
+    await tester.pumpAndSettle();
+    expect(bar, findsNothing);
+    expect(_receipt(tester), contains('回执未知'));
     model.clear('已断开');
     await tester.pumpAndSettle();
     expect(bar, findsNothing);
+    expect(find.text('已断开'), findsOneWidget);
+    expect(model.actionDescription, isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('another finger entering layout mode cancels an armed hold', (
@@ -1156,6 +1164,7 @@ void main() {
       ScreenModel model,
       Size size, {
       bool edit = false,
+      Future<void> Function()? interact,
     }) async {
       tester.view.physicalSize = size;
       await tester.pumpWidget(
@@ -1185,6 +1194,7 @@ void main() {
         await tester.tap(_card(_lights));
         await tester.pump();
       }
+      await interact?.call();
       expect(tester.takeException(), isNull);
       final layer =
           boundary.currentContext!.findRenderObject() as RenderRepaintBoundary;
@@ -1206,6 +1216,47 @@ void main() {
     await shot('tablet-800x1280', model, const Size(800, 1280));
     await shot('phone-390x844', model, const Size(390, 844));
     await shot('landscape-844x390', model, const Size(844, 390));
+    final limited = _model(send: (_) async => {'status': 4});
+    await shot(
+      'keyboard-hold',
+      limited,
+      const Size(1280, 800),
+      interact: () async {
+        Focus.of(tester.element(_hold(_ping))).requestFocus();
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+        await tester.pump(const Duration(milliseconds: 850));
+        expect(find.text('松开发送'), findsOneWidget);
+      },
+    );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    await shot('hold-limited', limited, const Size(1280, 800));
+    await shot(
+      'phone-timeout',
+      _model(send: (_) => Completer<Json>().future),
+      const Size(390, 844),
+      interact: () async {
+        await tester.ensureVisible(_card('v_eject'));
+        await tester.pumpAndSettle();
+        await tester.tap(_card('v_power_toggle_thrusters'));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byTooltip('自定义状态栏'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('deck-sticky-receipt')), findsOneWidget);
+      },
+    );
+    await shot(
+      'accessible-hold',
+      _model(),
+      const Size(390, 844),
+      interact: () async {
+        final node = tester.getSemantics(_hold(_ping));
+        node.owner!.performAction(node.id, ui.SemanticsAction.tap);
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }
 

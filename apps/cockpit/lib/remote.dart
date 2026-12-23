@@ -287,6 +287,7 @@ class Session extends ChangeNotifier {
   bool vault = false,
       saved = false,
       active = false,
+      restored = false,
       visible = true,
       busy = false;
   String message = '';
@@ -329,7 +330,7 @@ class Session extends ChangeNotifier {
     vault = info['vault'] == true;
     saved = info['port'] != null;
     message = info['warning'] ?? '';
-    if (saved) _start();
+    if (saved) _start(automatic: true);
   }
 
   Future<void> connect([Json? args]) async {
@@ -341,7 +342,8 @@ class Session extends ChangeNotifier {
     _start();
   }
 
-  void _start() {
+  void _start({bool automatic = false}) {
+    restored = automatic;
     active = true;
     sharing = null;
     screen.clear('正在连接本机');

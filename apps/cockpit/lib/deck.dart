@@ -81,6 +81,14 @@ class DeckStation extends StatefulWidget {
 class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
   late final _DeckOrder _order;
   late final TextEditingController _search;
+  final _scroll = ScrollController();
+  bool _awayFromTop = false;
+  static const _verticalInset = 7.0;
+  void _trackScroll() {
+    final clipped = _scroll.offset > _verticalInset;
+    if (clipped != _awayFromTop) setState(() => _awayFromTop = clipped);
+  }
+
   DeckCatalog _catalog = DeckCatalog.empty;
   String _query = '';
   String? _category;
@@ -92,10 +100,11 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
   late String _token;
   late int _revision;
 
-  // One pointer dwell on the separate hold target. Nothing fires on a timer.
+  // One dwell at a time, owned by a pointer ID or a physical key. The timer
+  // only changes the prompt; a matching release is required to submit.
   Timer? _holdTimer;
   String? _holdName;
-  int? _holdPointer;
+  Object? _holdInput;
   Offset? _holdStart;
   bool _holdArmed = false;
   int _holdRevision = 0;
@@ -118,6 +127,7 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _order = _DeckOrder(widget.store ?? _defaultStore());
     _search = TextEditingController();
+    _scroll.addListener(_trackScroll);
     _shipKey = _shipKeyOf(widget.model);
     _token = _stateToken(widget.model);
     _revision = widget.model.deckRevision;
@@ -194,6 +204,7 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _holdTimer?.cancel();
+    _scroll.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -307,25 +318,30 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
     if (action.unknown) {
       unawaited(_confirmAction(action, 0, revision, token));
     } else {
-      unawaited(m.trigger(action.name, 0, revision));
+      unawaited(m.trigger(action.name, 0, revision, label: action.label));
     }
   }
 
-  void _holdDown(DeckAction action, PointerDownEvent event) {
-    if (!_interactive || action.isProtected || !action.holdable) return;
-    if ((event.buttons & kPrimaryButton) == 0) return;
+  void _holdDown(DeckAction action, Object input, Offset? position) {
+    if (!_interactive ||
+        _editing ||
+        _confirmOpen ||
+        action.isProtected ||
+        !action.holdable) {
+      return;
+    }
     _cancelHold(rebuild: _holdArmed);
     final revision = widget.model.deckRevision;
     final token = _stateToken(widget.model);
     _holdName = action.name;
-    _holdPointer = event.pointer;
-    _holdStart = event.position;
+    _holdInput = input;
+    _holdStart = position;
     _holdRevision = revision;
     _holdToken = token;
     _holdArmed = false;
     _holdTimer = Timer(_holdThreshold, () {
       if (!mounted || _holdName != action.name) return;
-      if (_holdPointer != event.pointer) return;
+      if (_holdInput != input) return;
       if (!_canSendNow(action, revision, token)) {
         _cancelHold();
         return;
@@ -335,15 +351,15 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
   }
 
   void _holdMove(DeckAction action, PointerMoveEvent event) {
-    if (_holdName != action.name || _holdPointer != event.pointer) return;
+    if (_holdName != action.name || _holdInput != event.pointer) return;
     final start = _holdStart;
     if (start != null && (event.position - start).distance > _holdDistance) {
       _cancelHold();
     }
   }
 
-  void _holdUp(DeckAction action, PointerUpEvent event) {
-    if (_holdName != action.name || _holdPointer != event.pointer) return;
+  void _holdUp(DeckAction action, Object input) {
+    if (_holdName != action.name || _holdInput != input) return;
     final armed = _holdArmed;
     final revision = _holdRevision;
     final token = _holdToken;
@@ -352,14 +368,34 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
     if (action.unknown) {
       unawaited(_confirmAction(action, _holdValue, revision, token));
     } else {
-      unawaited(widget.model.trigger(action.name, _holdValue, revision));
+      unawaited(
+        widget.model.trigger(
+          action.name,
+          _holdValue,
+          revision,
+          label: action.label,
+        ),
+      );
     }
   }
 
-  void _holdCancel(DeckAction action, PointerCancelEvent event) {
-    if (_holdName == action.name && _holdPointer == event.pointer) {
+  void _holdCancel(DeckAction action, Object? input) {
+    if (_holdName != action.name) return;
+    if (input == null
+        ? _holdInput is PhysicalKeyboardKey
+        : _holdInput == input) {
       _cancelHold();
     }
+  }
+
+  void _accessibleHold(DeckAction action, String token) {
+    // A screen reader activation has no key-up. Require a second, explicit
+    // confirmation of this single hold instead of simulating a timed press.
+    if (!action.holdable || _editing) return;
+    _cancelHold();
+    unawaited(
+      _confirmAction(action, _holdValue, widget.model.deckRevision, token),
+    );
   }
 
   void _cancelHold({bool rebuild = true}) {
@@ -367,7 +403,7 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
     _holdTimer?.cancel();
     _holdTimer = null;
     _holdName = null;
-    _holdPointer = null;
+    _holdInput = null;
     _holdStart = null;
     _holdArmed = false;
     if (had && rebuild && mounted) setState(() {});
@@ -404,7 +440,7 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
     _confirmOpen = false;
     if (!mounted || ok != true) return;
     if (!_canSendNow(action, revision, token)) return;
-    await m.trigger(action.name, hold, revision);
+    await m.trigger(action.name, hold, revision, label: action.label);
   }
 
   void _onCategoryChanged(String? value) {
@@ -504,7 +540,7 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
         final stripH = w < 760 && model.slots.length > 4
             ? 100.0
             : (model.frame.alarms.isNotEmpty && w > 680 ? 50.0 : 62.0);
-        const vertical = 7.0;
+        const vertical = _verticalInset;
         const toolbarH = 44.0;
         final toolbarGap = wide ? 11.0 : 10.0;
         final pagerH = pages > 1 ? 40.0 : 0.0;
@@ -634,10 +670,13 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
                 armedName: _holdArmed ? _holdName : null,
                 interactive: interactive,
                 onTap: (action) => _onCardTap(action, renderedToken, editing),
-                onHoldDown: _holdDown,
-                onHoldMove: _holdMove,
-                onHoldUp: _holdUp,
-                onHoldCancel: _holdCancel,
+                hold: (
+                  start: _holdDown,
+                  move: _holdMove,
+                  release: _holdUp,
+                  cancel: _holdCancel,
+                  confirm: (action) => _accessibleHold(action, renderedToken),
+                ),
               )
             : null;
 
@@ -670,7 +709,13 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
                         : null));
 
         final feedbackRows = _feedbackRows(actions);
+        final sticky =
+            phone &&
+            _awayFromTop &&
+            model.actionDescription != null &&
+            !editing;
         final receipt = _ReceiptCard(
+          announce: !sticky,
           model: model,
           editing: editing,
           motion: widget.motion,
@@ -789,12 +834,29 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
           );
         }
 
-        return SizedBox(
-          height: wide ? totalHeight : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: vertical),
-            child: body,
-          ),
+        return Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _scroll,
+                child: SizedBox(
+                  height: wide ? totalHeight : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: vertical),
+                    child: body,
+                  ),
+                ),
+              ),
+            ),
+            if (sticky)
+              _ReceiptCard(
+                model: model,
+                editing: false,
+                motion: widget.motion,
+                compact: true,
+                sticky: true,
+              ),
+          ],
         );
       },
     );
@@ -820,7 +882,7 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
       'loading' => '等待当前座位的可用动作清单。',
       'empty' => '请检查所在座位及游戏允许的操作。',
       'readonly' =>
-        widget.remote ? '请在电脑主动连接游戏，重新配对并允许本屏操控。' : '自动恢复仅可查看。请断开后主动连接游戏。',
+        widget.remote ? '请在电脑主动连接游戏，再用新版客户端确认配对。' : '自动恢复仅可查看。请前往「我的设备」主动连接游戏。',
       _ => '等待游戏返回动作清单。',
     },
   );

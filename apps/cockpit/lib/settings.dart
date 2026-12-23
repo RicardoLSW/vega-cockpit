@@ -158,7 +158,13 @@ class _SettingsState extends State<Settings> {
           ),
         ],
       ),
-      if (link.sharing == null) ...[
+      if (link.restored && link.sharing == null) ...[
+        Text('电脑自动恢复的连接仅可查看。邀请设备前，请先主动连接游戏，启用本次手动操控。', style: type(15, warn)),
+        if (link.saved)
+          action('主动连接游戏', () => link.connect(), primary: true)
+        else
+          Text('请断开后重新输入本机口令。', style: type(14, dim)),
+      ] else if (link.sharing == null) ...[
         action('查找私网地址', () async {
           final list = await link.host!.request('addresses') as List;
           if (mounted) {
@@ -604,8 +610,8 @@ class ReviewDevice extends StatelessWidget {
     ),
     Text(
       capable
-          ? '这台设备可查看实时数据并手动操控游戏，仅限本次会话，最长 8 小时。可随时从托盘断开。'
-          : '仅共享实时数据。旧版设备或自动恢复的连接不含操控；请主动连接游戏，用新版客户端重新配对。',
+          ? '配对后，$label可查看实时数据并手动操控游戏，不影响其他设备。仅本次会话有效，最长 8 小时，可从托盘断开。'
+          : '$label只能查看实时数据，不能操控游戏。要使用 07，请在电脑主动连接游戏，再用新版客户端配对。',
       style: type(15, dim),
     ),
     const SizedBox(height: 2),
@@ -614,7 +620,7 @@ class ReviewDevice extends StatelessWidget {
       spacing: 12,
       children: [
         _button('拒绝', reject),
-        _button(capable ? '确认配对并允许操控' : '确认配对', approve, primary: true),
+        _button(capable ? '确认配对' : '仅连接查看', approve, primary: true),
       ],
     ),
   ]);

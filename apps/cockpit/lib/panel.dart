@@ -121,34 +121,37 @@ class Panel extends StatelessWidget {
                             child: Padding(
                               padding: EdgeInsets.symmetric(horizontal: pad),
                               child: LayoutBuilder(
-                                builder: (_, constraints) =>
-                                    SingleChildScrollView(
-                                      key: ValueKey(id),
-                                      child: TweenAnimationBuilder<double>(
-                                        duration: Duration(
-                                          milliseconds: motion && !alarm
-                                              ? 245
-                                              : 0,
-                                        ),
-                                        curve: timing,
-                                        tween: Tween(begin: 0, end: 1),
-                                        builder: (_, v, child) =>
-                                            Transform.translate(
-                                              offset: Offset(
-                                                id == 'deck' ? 0 : (1 - v) * 14,
-                                                0,
-                                              ),
-                                              child: child,
-                                            ),
-                                        child: _Station(
-                                          model,
-                                          remote,
-                                          motion,
-                                          constraints.maxHeight,
-                                          deckStore,
-                                        ),
-                                      ),
+                                builder: (_, constraints) {
+                                  final content = TweenAnimationBuilder<double>(
+                                    duration: Duration(
+                                      milliseconds: motion && !alarm ? 245 : 0,
                                     ),
+                                    curve: timing,
+                                    tween: Tween(begin: 0, end: 1),
+                                    builder: (_, v, child) =>
+                                        Transform.translate(
+                                          offset: Offset(
+                                            id == 'deck' ? 0 : (1 - v) * 14,
+                                            0,
+                                          ),
+                                          child: child,
+                                        ),
+                                    child: _Station(
+                                      model,
+                                      remote,
+                                      motion,
+                                      constraints.maxHeight,
+                                      deckStore,
+                                    ),
+                                  );
+                                  // 07 owns its scroll view so the phone receipt stays
+                                  // outside it, directly above the shared navigation.
+                                  if (id == 'deck') return content;
+                                  return SingleChildScrollView(
+                                    key: ValueKey(id),
+                                    child: content,
+                                  );
+                                },
                               ),
                             ),
                           ),

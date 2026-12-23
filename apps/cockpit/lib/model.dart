@@ -164,7 +164,7 @@ class ScreenModel extends ChangeNotifier {
   String deckState = 'readonly', receipt = '';
   int deckRevision = 0;
   int? _epoch;
-  String? lastAction, _ticket;
+  String? lastAction, actionDescription, _ticket;
   bool pending = false;
   void _updateDeck(Json? view) {
     final state = view?['state'] as String? ?? 'readonly';
@@ -173,6 +173,7 @@ class ScreenModel extends ChangeNotifier {
       actions = const [];
       pending = false;
       lastAction = null;
+      actionDescription = null;
       receipt = '';
       _epoch = view?['epoch'] as int?;
       deckState = state;
@@ -200,12 +201,20 @@ class ScreenModel extends ChangeNotifier {
     return {'ticket': _ticket, 'name': name, 'hold': hold};
   }
 
-  Future<void> trigger(String name, int hold, int revision) async {
+  Future<void> trigger(
+    String name,
+    int hold,
+    int revision, {
+    String? label,
+  }) async {
     final send = sendAction, request = command(name, hold);
     if (revision != deckRevision || send == null || request == null) return;
     pending = true;
     _ticket = null;
     lastAction = name;
+    // Capture the gesture, not the current filter, page or a later telemetry value.
+    actionDescription =
+        '${label ?? name} · ${hold == 0 ? '单次' : '保持 ${hold / 1000} 秒'}';
     receipt = '处理中';
     notifyListeners();
     const unknown = '回执未知 · 请核对游戏，不会重试';
