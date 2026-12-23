@@ -167,17 +167,19 @@ class _Header extends StatelessWidget {
     final frame = model.frame;
     final s = frame.state;
     final active = s.isNotEmpty;
-    final seat = s['pilot'] == true
-        ? '驾驶席'
-        : s['turret'] == true
-        ? '炮塔'
-        : frame.seated
-        ? '在座'
-        : s['game'] == 1
-        ? '主菜单'
-        : s['movement'] == null
-        ? '—'
-        : '离座';
+    final seat =
+        frame.unavailable?.reason ??
+        (s['pilot'] == true
+            ? '驾驶席'
+            : s['turret'] == true
+            ? '炮塔'
+            : frame.seated
+            ? '在座'
+            : s['game'] == 1
+            ? '主菜单'
+            : s['movement'] == null
+            ? '—'
+            : '离座');
     final n = stations.keys.toList().indexOf(model.station);
     final fixed = model.pinned != null;
     final gap = phone
@@ -216,7 +218,7 @@ class _Header extends StatelessWidget {
             ),
           ),
           Text(seat, style: type(14, dim)),
-          if (w >= 1200 && frame.seated)
+          if (w >= 1200 && frame.seated && frame.unavailable == null)
             Flexible(
               child: Text(
                 [s['ship'], s['mode']].whereType<String>().join('　'),
@@ -336,8 +338,8 @@ class _Alarm extends StatelessWidget {
             glyph('warn', 19, const Color(0xffffd4bf)),
             Expanded(
               child: Text(
-                model.frame.alarms.join('　·　'),
-                maxLines: 2,
+                model.frame.alarmText,
+                maxLines: MediaQuery.sizeOf(context).width <= 680 ? 3 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: type(15, const Color(0xffffd4bf)),
               ),
@@ -516,6 +518,34 @@ class _Station extends StatelessWidget {
       );
     }
     if (model.station != 'flight') return _detail(wings, core, f);
+    if (f.unavailable case final scene?) {
+      final menu = scene.station == 'perf';
+      return ConstrainedBox(
+        constraints: BoxConstraints(minHeight: height),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 14,
+            children: [
+              glyph(menu ? 'cpu' : 'lock', 32, dim),
+              Text(
+                '${scene.reason} · ${menu ? '暂无驾驶数据' : '无驾驶仪表'}',
+                style: type(20),
+              ),
+              Text(menu ? '进入游戏后等待有效数据。' : '先前舰船读数已清除。', style: type(15, dim)),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xff21383e),
+                  foregroundColor: ink,
+                ),
+                onPressed: () => model.select(scene.station),
+                child: Text(menu ? '查看性能' : '查看当前场景'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final vertical = phone
         ? 7.0
         : alarm
@@ -673,8 +703,17 @@ class _Station extends StatelessWidget {
                             5 => '冷却',
                             _ => '—',
                           }),
-                          line('目标校准', reading(s['calibration'], unit: '%')),
-                          line('引擎启动', reading(s['spool'], unit: '%')),
+                          line(
+                            '目标校准',
+                            reading(
+                              f.progress('calibration')?.floor(),
+                              unit: '%',
+                            ),
+                          ),
+                          line(
+                            '引擎启动',
+                            reading(f.progress('spool')?.floor(), unit: '%'),
+                          ),
                         ],
                       ),
               'deck' => Column(

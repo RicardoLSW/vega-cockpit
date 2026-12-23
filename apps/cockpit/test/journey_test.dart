@@ -175,10 +175,10 @@ void main() {
       send(3, key: 'B', calibration: 100);
       await tester.pump();
       expect(find.text('777'), findsNothing);
-      expect(find.text('两项已就绪'), findsOneWidget);
+      expect(find.text('两项已就绪 · 等待游戏进入航行'), findsOneWidget);
       send(3, key: 'B');
       await tester.pump();
-      expect(find.text('两项已就绪'), findsNothing);
+      expect(find.text('两项已就绪 · 等待游戏进入航行'), findsNothing);
       send(4);
       await tester.pump();
       expect(find.text('00:01:01'), findsOneWidget);

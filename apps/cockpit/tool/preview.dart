@@ -58,7 +58,7 @@ class _DemoState extends State<Demo> {
       'status': 'connected',
       'view': 'flight',
       'alarms': landing
-          ? ['下降过快  ·  24 m / −6.2 m/s　请减小下降率']
+          ? ['近地下降过快']
           : scene == 5
           ? ['导弹来袭 · 后盾 16%　请在游戏内应对']
           : [],

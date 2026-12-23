@@ -63,6 +63,59 @@ fn observation(sequence: u64) -> TelemetryStreamResponse {
     }
 }
 
+// Each two-second segment repeats in a 20 s loop. Keep the vehicle present
+// on the gunner frame so the display must check the seat, not just data presence.
+fn r5(sequence: u64) -> TelemetryStreamResponse {
+    let mut frame = observation(sequence);
+    let actor = frame.actor.as_mut().unwrap().state.as_mut().unwrap();
+    let ship = frame.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+    let phase = (sequence - 1) / 40 % 10;
+    match phase {
+        1..=5 => {
+            ship.quantum_travel = Some(VehicleQuantumTravel {
+                state: match phase {
+                    4 => 4,
+                    5 => 5,
+                    _ => 3,
+                },
+                calibration_ratio: match phase {
+                    1 => 0.9967,
+                    2 => f32::NAN,
+                    _ => 1.,
+                },
+                spool_ratio: if phase == 2 { 0.36 } else { 1. },
+                eta_seconds: (phase == 4).then_some(108.),
+                remaining_distance_m: (phase == 4).then_some(7_142_000.),
+                ..Default::default()
+            })
+        }
+        6 => {
+            let flight = ship.flight.as_mut().unwrap();
+            flight.state.as_mut().unwrap().gear = Some(3);
+            let i = flight.instruments.as_mut().unwrap();
+            i.radar_altitude = 24.;
+            i.vertical_speed_indicator = -6.2;
+        }
+        7 => {
+            actor.locomotion = 1;
+            actor.crew_role = 0;
+            actor.seat_name.clear();
+            frame.vehicle = None;
+        }
+        8 => {
+            actor.crew_role = 2;
+            actor.seat_name = "Turret".into();
+        }
+        9 => {
+            frame.game.as_mut().unwrap().state = 1;
+            frame.actor = None;
+            frame.vehicle = None;
+        }
+        _ => (),
+    }
+    frame
+}
+
 // Two seconds down, four seconds walking after treatment, then a new pilot entry.
 // Deliberately no SPAWN or RESPAWN: field rescue is not a new character.
 fn rescue_sequence(frames: &mut [TelemetryStreamResponse]) {
@@ -148,6 +201,10 @@ async fn main() -> io::Result<()> {
                         frame
                     })
                     .collect();
+            }),
+            // R5 verification via the actual reducer, pairing and SSE projection.
+            "r5" => mock.reconfigure(|b| {
+                b.frames = (1..=1800).map(r5).collect();
             }),
             "rescue" => mock.reconfigure(|b| rescue_sequence(&mut b.frames)),
             "counts" => {

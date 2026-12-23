@@ -147,6 +147,11 @@ class _FlightState extends State<FlightInstrument> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      if (f.state['phase'] == 5)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Text('量子冷却', style: type(13, ice)),
+                        ),
                       if (near)
                         TextButton(
                           onPressed: () => setState(() => shields = !shields),
@@ -743,7 +748,7 @@ class _Planet extends StatelessWidget {
     final eta = f.number('eta'),
         distance = f.number('remaining'),
         time = f.number('time');
-    final target = f.number('calibration'), drive = f.number('spool');
+    final target = f.progress('calibration'), drive = f.progress('spool');
     final title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -820,7 +825,7 @@ class _Planet extends StatelessWidget {
                                       const SizedBox(height: 8),
                                       Text.rich(
                                         TextSpan(
-                                          text: reading(v),
+                                          text: reading(v?.floor()),
                                           style: type(
                                             43,
                                             const Color(0xfffffbf2),
@@ -888,11 +893,7 @@ class _Planet extends StatelessWidget {
           child: Center(
             child: fitted(
               align
-                  ? target == 100 && drive == 100
-                        ? '两项已就绪'
-                        : target == null || drive == null
-                        ? '等待完整进度'
-                        : '校准与启动同步进行'
+                  ? f.alignmentNote
                   : f.state['trip'] == null
                   ? '航段消耗估算　—'
                   : '航段消耗估算　${reading(f.state['trip'], digits: 1)} 个百分点',
@@ -950,11 +951,14 @@ class _Dial extends CustomPainter {
         p
           ..style = PaintingStyle.stroke
           ..strokeWidth = 9
-          ..color = const Color(0xff374f56),
+          ..color = amount == null
+              ? const Color(0x57374f56)
+              : const Color(0xff374f56),
       );
-      if (amount == null) continue;
-      final length = direction * math.pi * amount.clamp(0, 100) / 100;
+      if (amount == null || amount == 0) continue;
+      final length = direction * math.pi * amount / 100;
       c.drawArc(circle, start, length, false, p..color = color);
+      if (amount >= 99) continue;
       final point = center + Offset.fromDirection(start + length, 164);
       c.drawCircle(
         point,

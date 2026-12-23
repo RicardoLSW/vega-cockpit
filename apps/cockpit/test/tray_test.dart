@@ -58,8 +58,9 @@ class _Host implements LocalHost {
   };
   @override
   Future<dynamic> request(String op, [Json args = const {}]) async {
-    if (op == 'devices' && args['action'] == 'remove')
+    if (op == 'devices' && args['action'] == 'remove') {
       devices.removeWhere((d) => d['id'] == args['device']);
+    }
     return report;
   }
 }

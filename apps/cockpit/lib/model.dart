@@ -63,6 +63,65 @@ class Frame {
   final Json state;
   final List<String> alarms;
   bool get seated => state['seated'] == true;
+  // Missing an individual instrument isn't a scene transition. Use explicit
+  // scene evidence from the host before replacing the pinned flight station.
+  ({String reason, String station})? get unavailable {
+    if (state['game'] == 1) return (reason: '主菜单', station: 'perf');
+    if (state['game'] == 2) return (reason: '正在载入', station: 'perf');
+    if (state['down'] == true) return (reason: '倒地', station: 'life');
+    if (state['turret'] == true || seated && state['role'] == 2) {
+      return (reason: '炮塔', station: 'combat');
+    }
+    if (state['seated'] == false) {
+      if (state['movement'] == null && view == 'perf') {
+        return (reason: '暂无角色', station: 'perf');
+      }
+      return (
+        reason: switch (state['movement']) {
+          1 => '步行',
+          2 => '舱外活动',
+          _ => '离座',
+        },
+        station: 'life',
+      );
+    }
+    return null;
+  }
+
+  // Keep the actual ratio for drawing; only the displayed integer is floored.
+  double? progress(String key) {
+    final v = number(key);
+    return v != null && v >= 0 && v <= 100 ? v : null;
+  }
+
+  String get alignmentNote =>
+      switch ((progress('calibration'), progress('spool'))) {
+        (null, null) => '未提供目标校准与引擎启动进度',
+        (null, _) => '未提供目标校准进度',
+        (_, null) => '未提供引擎启动进度',
+        (100, 100) => '两项已就绪 · 等待游戏进入航行',
+        (_, 100) => '引擎已就绪 · 目标校准中',
+        (100, _) => '目标已对准 · 引擎启动中',
+        _ => '校准与启动同步进行',
+      };
+
+  // Only enrich an existing alert. Never reproduce the host thresholds or
+  // read the moving pointer's interpolated value to decide what to display.
+  String get alarmText => alarms
+      .map((alarm) {
+        if (alarm != '近地下降过快') return alarm;
+        final radar = number('radar'), vertical = number('vertical');
+        final height = radar == null || radar < 0
+            ? '—'
+            : reading(radar, unit: ' m');
+        final rate = reading(
+          vertical,
+          digits: 1,
+          unit: ' m/s',
+        ).replaceFirst('-', '−');
+        return '下降过快 · $height / $rate　请减小下降率';
+      })
+      .join('　·　');
   String get mode => !seated
       ? 'empty'
       : switch (state['phase']) {
@@ -101,6 +160,8 @@ typedef WindowActions = ({
 
 class ScreenModel extends ChangeNotifier {
   WindowActions? window;
+  Future<bool> Function()? confirmTray;
+  VoidCallback? openDevices;
   Frame frame = const Frame('未连接');
   String? pinned;
   // R5 follows quantum *inside* station 01. Only the player's selection opens

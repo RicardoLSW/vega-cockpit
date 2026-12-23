@@ -39,7 +39,7 @@ Future<LocalHost> startHost(ScreenModel model) async {
   await windowManager.setPreventClose(true);
   try {
     final host = await PipeHost.start(exe);
-    final tray = _Tray(host);
+    final tray = DesktopTray(host, model);
     await tray.install();
     host._tray = tray;
     try {
@@ -49,8 +49,8 @@ Future<LocalHost> startHost(ScreenModel model) async {
       );
       model.window = (
         drag: windowManager.startDragging,
-        minimize: windowManager.minimize,
-        close: windowManager.close,
+        minimize: tray.collapse,
+        close: tray.collapse,
       );
     } catch (_) {
       // If custom chrome isn't supported keep the standard Windows buttons.
@@ -77,7 +77,7 @@ class PipeHost implements LocalHost {
       PipeHost._(await Process.start(path, [], environment: environment));
   final Process _process;
   final StreamIterator<String> _lines;
-  _Tray? _tray;
+  DesktopTray? _tray;
   Future<void> _pending = Future.value();
   bool _closed = false;
   @override
@@ -133,15 +133,23 @@ class PipeHost implements LocalHost {
   }
 }
 
-class _Tray with WindowListener, TrayListener {
-  _Tray(this.host);
-  final PipeHost host;
+class DesktopTray with WindowListener, TrayListener {
+  DesktopTray(this.host, this.model, {WindowManager? window, TrayManager? tray})
+    : window = window ?? windowManager,
+      tray = tray ?? trayManager;
+  final LocalHost host;
+  final ScreenModel model;
+  final WindowManager window;
+  final TrayManager tray;
+  bool _explained = false, _collapsing = false;
   bool available = false, closing = false;
   String last = '未连接';
   Timer? _status;
   bool _reading = false;
   @override
-  void onWindowMinimize() {
+  void onWindowMinimize() => unawaited(collapse(minimized: true));
+
+  void _trackBackground() {
     _status ??= Timer.periodic(const Duration(seconds: 1), (_) async {
       if (_reading || closing) return;
       _reading = true;
@@ -162,20 +170,21 @@ class _Tray with WindowListener, TrayListener {
   }
 
   Future<void> install() async {
-    windowManager.addListener(this);
+    window.addListener(this);
     try {
-      trayManager.addListener(this);
-      await trayManager.setIcon('assets/icon.ico');
-      await trayManager.setContextMenu(
+      tray.addListener(this);
+      await tray.setIcon('assets/icon.ico');
+      await tray.setContextMenu(
         Menu(
           items: [
-            MenuItem(key: 'show', label: '还原 VEGA · 管理设备'),
+            MenuItem(key: 'show', label: '恢复座舱'),
+            MenuItem(key: 'devices', label: '已连接设备'),
             MenuItem(key: 'stop', label: '停止全部共享'),
-            MenuItem(key: 'exit', label: '退出 VEGA'),
+            MenuItem(key: 'exit', label: '彻底退出 VEGA'),
           ],
         ),
       );
-      await trayManager.setToolTip('VEGA · $last');
+      await tray.setToolTip('VEGA · $last');
       available = true;
     } catch (_) {
       available = false;
@@ -186,7 +195,7 @@ class _Tray with WindowListener, TrayListener {
     if (!available || last == text) return;
     last = text;
     try {
-      await trayManager.setToolTip('VEGA · $text');
+      await tray.setToolTip('VEGA · $text');
     } catch (_) {
       available = false;
       await restore();
@@ -195,24 +204,53 @@ class _Tray with WindowListener, TrayListener {
 
   Future<void> restore() async {
     onWindowRestore();
-    await windowManager.show();
-    await windowManager.restore();
-    await windowManager.focus();
+    await window.show();
+    await window.restore();
+    await window.focus();
   }
 
   @override
-  void onWindowClose() async {
-    if (closing) return;
+  void onWindowClose() => unawaited(collapse());
+
+  Future<bool> _hasIcon() async {
     try {
-      if (available && (await trayManager.getBounds())?.isEmpty == false) {
-        await windowManager.hide();
-        onWindowMinimize();
-        return;
-      }
+      return available && (await tray.getBounds())?.isEmpty == false;
     } catch (_) {
-      available = false;
+      return false;
     }
-    await windowManager.minimize();
+  }
+
+  // Native WM_SIZE arrives *after* Windows minimized the window. Make the
+  // first-use prompt visible, and never minimize again on the fallback event.
+  Future<void> collapse({bool minimized = false}) async {
+    if (closing || _collapsing) return;
+    _collapsing = true;
+    try {
+      if (await _hasIcon()) {
+        if (!_explained) {
+          if (minimized) {
+            await restore();
+            minimized = false;
+          }
+          if (await model.confirmTray?.call() != true || closing) return;
+        }
+        if (await _hasIcon() && !closing) {
+          try {
+            await window.hide();
+            _explained = true;
+            _trackBackground();
+            return;
+          } catch (_) {
+            // Keep the taskbar entry when Explorer cannot hide this window.
+          }
+        }
+      }
+      if (closing) return;
+      if (!minimized) await window.minimize();
+      _trackBackground();
+    } finally {
+      _collapsing = false;
+    }
   }
 
   @override
@@ -221,12 +259,15 @@ class _Tray with WindowListener, TrayListener {
   void onTrayIconRightMouseDown() =>
       // Windows-only: this pinned plugin uses SetForegroundWindow before TrackPopupMenu.
       // ignore: deprecated_member_use
-      unawaited(trayManager.popUpContextMenu(bringAppToFront: true));
+      unawaited(tray.popUpContextMenu(bringAppToFront: true));
   @override
-  void onTrayMenuItemClick(MenuItem item) async {
-    switch (item.key) {
+  void onTrayMenuItemClick(MenuItem menuItem) async {
+    switch (menuItem.key) {
       case 'show':
         await restore();
+      case 'devices':
+        await restore();
+        if (!closing) model.openDevices?.call();
       case 'stop':
         try {
           await host.request('stop');
@@ -242,12 +283,12 @@ class _Tray with WindowListener, TrayListener {
   Future<void> dispose() async {
     closing = true;
     _status?.cancel();
-    windowManager.removeListener(this);
-    trayManager.removeListener(this);
+    window.removeListener(this);
+    tray.removeListener(this);
     try {
-      await trayManager.destroy();
+      await tray.destroy();
     } finally {
-      await windowManager.destroy();
+      await window.destroy();
     }
   }
 }
