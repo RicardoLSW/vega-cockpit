@@ -894,6 +894,22 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
+            page = browser.new_page()
+            test_bridge(page)
+            page.goto(Path(__file__).with_name('web').joinpath('index.html').as_uri())
+            page.fill('#secret', 'test-only')
+            page.click('#connect')
+            expect(page.locator('#source')).to_have_text('游戏已连接')
+            page.evaluate('vegaBackground(true)')
+            page.wait_for_timeout(250)  # allow one already outstanding read to settle
+            reads = page.evaluate('calls.length')
+            page.wait_for_timeout(350)
+            assert page.evaluate('calls.length') == reads
+            page.evaluate('vegaBackground(false); vegaBackground(false); vegaBackground(false)')
+            page.wait_for_function('(n) => calls.length > n + 2', arg=reads)
+            assert page.evaluate('calls.filter(c=>c==="source").length') == 2  # startup + manual
+            assert page.evaluate('window.maxReads') == 1
+            page.close()
             live_action_browser(browser.new_page())
             station_layout(browser.new_page())
             cockpit_readouts(browser.new_page())
