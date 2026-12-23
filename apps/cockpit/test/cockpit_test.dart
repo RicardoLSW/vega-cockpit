@@ -56,6 +56,67 @@ void main() {
     left.select(null);
     expect(left.station, 'combat');
   });
+  testWidgets(
+    'R5: 01 keeps both wings, replacing the entire flight core for quantum',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.reset);
+      final model = ScreenModel()
+        ..setMotion(false)
+        ..receive(sample({'radar': 1240, 'speed': 286, 'heading': 247}));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: model, remote: true, onSettings: () {}),
+        ),
+      );
+      expect(find.text('已连接'), findsOneWidget);
+      final left = tester.getTopLeft(find.text('推进储备'));
+      final right = tester.getTopLeft(find.text('个人状态'));
+      expect(left.dx, closeTo(77, 5));
+      expect(right.dx, closeTo(1157, 6));
+      expect(tester.getCenter(find.text('247°')).dx, 720);
+      expect(tester.getCenter(find.text('286')).dx, closeTo(408, 5));
+      expect(tester.getCenter(find.text('1240')).dx, closeTo(1032, 5));
+      for (final phase in [3, 4]) {
+        model.receive(
+          sample({
+            'phase': phase,
+            'radar': 1240,
+            'speed': 286,
+            'heading': 247,
+            'eta': 108,
+            'calibration': 54,
+            'spool': 85,
+          }),
+        );
+        await tester.pump();
+        expect(find.text('286'), findsNothing);
+        expect(find.text('1240'), findsNothing);
+        expect(find.text('247°'), findsNothing);
+        expect(find.text('垂直速度'), findsNothing);
+        expect(find.text(phase == 3 ? '量子对准' : '距抵达'), findsOneWidget);
+        expect(tester.getTopLeft(find.text('推进储备')), left);
+        expect(tester.getTopLeft(find.text('个人状态')), right);
+      }
+      model.receive(
+        sample({
+          'approach': true,
+          'gear': 3,
+          'landed': false,
+          'sinkWarning': true,
+        }),
+      );
+      await tester.pump();
+      expect(find.textContaining('未接地'), findsOneWidget);
+      await tester.tap(find.text('查看护盾'));
+      await tester.pump();
+      expect(find.text('返回进近'), findsOneWidget);
+      model.receive(sample({'approach': true, 'key': 'another'}));
+      await tester.pump();
+      expect(find.text('查看护盾'), findsOneWidget);
+    },
+  );
   for (final size in [
     const Size(1440, 900),
     const Size(1280, 800),
