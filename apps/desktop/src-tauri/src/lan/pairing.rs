@@ -30,6 +30,8 @@ pub(super) struct Device {
     #[serde(skip)]
     key: String,
     #[serde(skip)]
+    v3: bool,
+    #[serde(skip)]
     deadline: Instant,
     #[serde(skip)]
     seen: Instant,
@@ -68,6 +70,15 @@ impl Book {
         Ok(self.ticket.as_ref().unwrap())
     }
     pub fn claim(&mut self, value: &str, class: &str, now: Instant) -> Result<String, ()> {
+        self.claim_for(value, class, now, false)
+    }
+    pub fn claim_for(
+        &mut self,
+        value: &str,
+        class: &str,
+        now: Instant,
+        v3: bool,
+    ) -> Result<String, ()> {
         self.prune(now);
         let t = self.ticket.as_mut().ok_or(())?;
         if value != t.token && value != t.code {
@@ -87,6 +98,7 @@ impl Book {
         self.devices.push(Device {
             id: secret(),
             key: key.clone(),
+            v3,
             label,
             proof: digits()[..6].to_owned(),
             approved: false,
@@ -99,8 +111,17 @@ impl Book {
         Ok(key)
     }
     pub fn lookup(&mut self, key: &str, now: Instant) -> Option<Device> {
+        self.lookup_for(key, now, false)
+    }
+    pub fn cockpit(&mut self, key: &str, now: Instant) -> Option<Device> {
+        self.lookup_for(key, now, true)
+    }
+    fn lookup_for(&mut self, key: &str, now: Instant, v3: bool) -> Option<Device> {
         self.prune(now);
-        let d = self.devices.iter_mut().find(|d| d.key == key)?;
+        let d = self
+            .devices
+            .iter_mut()
+            .find(|d| d.key == key && d.v3 == v3)?;
         d.seen = now;
         d.online = true;
         Some(d.clone())

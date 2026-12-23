@@ -1,0 +1,172 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:cockpit/native.dart';
+import 'package:cockpit/model.dart';
+import 'package:cockpit/remote.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Future<void> until(bool Function() ok) async {
+  final elapsed = Stopwatch()..start();
+  while (!ok()) {
+    if (elapsed.elapsed.inSeconds > 5) fail('No state transition within 5s');
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+}
+
+void main() {
+  test('only a selected HTTPS private address or a loopback self-test', () {
+    for (final s in [
+      'http://127.0.0.1:1133',
+      'https://example.org:39421',
+      'https://10.0.0.1:443',
+      'https://172.32.0.1:39421',
+      'https://a@10.1.1.1:39421',
+      'https://192.168.0.1:39421/?secret',
+      'https://10.0.0.1:39421/other',
+    ]) {
+      expect(() => displayOrigin(s), throwsA(isA<LinkError>()));
+    }
+    expect(displayOrigin('https://172.16.7.8:39421/v3/').host, '172.16.7.8');
+  });
+  const root = '../desktop/src-tauri/target/debug';
+  final exe = Platform.isWindows ? '.exe' : '';
+  final binary = '$root/vega-host$exe';
+  final fixture = '$root/examples/desktop_fixture$exe';
+  test(
+    'Rust stdio + official Mock, private CA, two displays, tray, revoke, quit',
+    () async {
+      final home = await Directory.systemTemp.createTemp('vega-test-');
+      addTearDown(() => home.delete(recursive: true));
+      final downloads = await Directory('${home.path}/Downloads').create();
+      if (Platform.isLinux) {
+        await File('${home.path}/user-dirs.dirs')
+            .writeAsString('XDG_DOWNLOAD_DIR="\$HOME/Downloads"\n');
+      }
+      final mock = await Process.start(fixture, []);
+      addTearDown(() async {
+        mock.stdin.writeln('quit');
+        await mock.exitCode;
+      });
+      final output = StreamIterator(
+        mock.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      final pass = Random.secure().nextInt(1 << 30).toString();
+      mock.stdin.writeln(pass);
+      expect(await output.moveNext(), isTrue);
+      final port = int.parse(output.current);
+      mock.stdin.writeln('background');
+      final pipe = await PipeHost.start(
+        binary,
+        environment: {
+          'VEGA_DISABLE_SAVED_LINK': '1',
+          'HOME': home.path,
+          'XDG_CONFIG_HOME': home.path,
+        },
+      );
+      addTearDown(pipe.quit);
+      await expectLater(
+        pipe.request('hello', {'version': 4}),
+        throwsA(isA<LinkError>()),
+      );
+      final local = Session();
+      addTearDown(local.dispose);
+      await local.startup(pipe);
+      expect(local.vault, isFalse);
+      expect(local.active, isFalse);
+      await expectLater(
+        pipe.request('unknown', {'padding': 'x' * 9000}),
+        throwsA(isA<LinkError>()),
+      );
+      expect(await pipe.request('summary'), contains('未连接'));
+      await expectLater(
+        pipe.request('share', {'address': '127.0.0.1', 'confirmed': false}),
+        throwsA(isA<LinkError>()),
+      );
+      await local.connect({'port': port, 'secret': pass, 'remember': false});
+      await until(() => local.screen.frame.number('speed') != null);
+      expect(local.screen.frame.state['uec'], '9007199254740993');
+      await local.share('127.0.0.1');
+      final report = local.sharing!;
+      final origin = report['origin'] as String;
+      final name = await pipe.request('certificate', {'id': report['id']});
+      final file = File('${downloads.path}/$name');
+      final ca = await file.readAsBytes();
+      expect(
+        sha256.convert(ca).toString().toUpperCase(),
+        report['fingerprint'],
+      );
+      final untrusted = HttpClient(
+        context: SecurityContext(withTrustedRoots: false),
+      );
+      await expectLater(
+        untrusted.getUrl(Uri.parse('$origin/api/v3/protocol')),
+        throwsA(isA<HandshakeException>()),
+      );
+      untrusted.close(force: true);
+      final tablet = Session(), phone = Session();
+      addTearDown(tablet.dispose);
+      addTearDown(phone.dispose);
+      Future<String> approve(Session device, String kind) async {
+        final code = local.sharing!['invite']['code'] as String;
+        final pairing = device.pair(origin, ca, code, kind);
+        device.visibility(false);
+        await pairing;
+        expect(device.screen.frame.state, isEmpty);
+        device.visibility(true);
+        await until(() => device.remote!.proof.isNotEmpty);
+        expect(device.screen.frame.state, isEmpty);
+        await local.manage('details');
+        final slot = (local.sharing!['devices'] as List).last;
+        expect(slot['proof'], device.remote!.proof);
+        await local.manage('approve', slot['id'], 'flight');
+        await until(() => device.screen.frame.number('speed') != null);
+        expect(device.screen.frame.state.containsKey('uec'), isFalse);
+        expect(device.screen.frame.state.containsKey('crime'), isFalse);
+        expect(
+          device.screen.frame.number('radar'),
+          local.screen.frame.number('radar'),
+        );
+        return slot['id'] as String;
+      }
+
+      final id = await approve(tablet, 'tablet');
+      await local.manage('invite');
+      await approve(phone, 'phone');
+      local.visibility(false);
+      final speed = tablet.screen.frame.number('speed')!;
+      await until(() => (tablet.screen.frame.number('speed') ?? -1) > speed);
+      local.visibility(true);
+      local.visibility(true);
+      await until(() => local.screen.frame.number('speed') != null);
+      tablet.visibility(false);
+      tablet.visibility(true);
+      await until(() => tablet.screen.frame.number('speed') != null);
+      await local.manage('remove', id);
+      await until(() => tablet.remote!.ended);
+      expect(tablet.screen.frame.state, isEmpty);
+      expect(phone.screen.frame.number('speed'), isNotNull);
+      await phone.disconnect();
+      await local.manage('details');
+      expect(local.sharing!['devices'], isEmpty);
+      mock.stdin.writeln('counts');
+      expect(await output.moveNext(), isTrue);
+      expect(output.current, matches(r'^1 \d+ 0$'));
+      await local.disconnect();
+      await pipe.quit();
+      await expectLater(
+        Socket.connect('127.0.0.1', Uri.parse(origin).port),
+        throwsA(isA<SocketException>()),
+      );
+    },
+    skip:
+        Platform.isWindows ||
+            !File(binary).existsSync() ||
+            !File(fixture).existsSync()
+        ? 'Build vega-host + desktop_fixture on a Unix runner with isolated HOME first'
+        : false,
+  );
+}

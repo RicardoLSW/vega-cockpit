@@ -1,4 +1,5 @@
 mod archive;
+pub mod bridge;
 mod credentials;
 mod host;
 mod lan;
@@ -45,7 +46,34 @@ enum Remember {
     Pending(Profile),
     Saved,
 }
+// An empty file is only an OS lock handle. Never persist a PID, address or credential.
+#[cfg(any(windows, test))]
+fn session_lease(dir: &std::path::Path) -> Result<std::fs::File, &'static str> {
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("session.lock"))
+        .map_err(|_| "无法打开本机会话锁")?;
+    file.try_lock()
+        .map_err(|_| "已有 VEGA 会话或本机锁不可用，请先断开另一窗口")?;
+    Ok(file)
+}
+#[test]
+fn one_owner_until_disconnect() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let first = session_lease(&dir).unwrap();
+    assert!(session_lease(&dir).is_err());
+    drop(first);
+    drop(session_lease(&dir).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+}
 struct Active {
+    // The Flutter and legacy launchers share one per-user Windows session slot.
+    #[cfg(all(windows, not(test)))]
+    lease: Arc<std::fs::File>,
     feed: Arc<Feed>,
     remember: Remember,
 }
@@ -117,8 +145,22 @@ impl Link {
             Remember::Off
         };
         info.port = Some(addr.port());
+        #[cfg(all(windows, not(test)))]
+        let lease = match active.as_ref() {
+            Some(current) => current.lease.clone(),
+            None => {
+                let err = "无法确认本机会话目录";
+                let dir = dirs::data_local_dir()
+                    .ok_or(err)?
+                    .join("local.vega.flightdeck");
+                std::fs::create_dir_all(&dir).map_err(|_| err)?;
+                Arc::new(session_lease(&dir)?)
+            }
+        };
         active.take();
         *active = Some(Active {
+            #[cfg(all(windows, not(test)))]
+            lease,
             feed: Arc::new(Feed::start(addr, pass, armed)),
             remember,
         });

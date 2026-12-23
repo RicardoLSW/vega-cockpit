@@ -1,0 +1,36 @@
+name: cockpit
+description: "VEGA 3.0 · 本人本地使用的多屏座舱"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  crypto: ^3.0.8
+  file_selector: ^1.1.0
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.6.0
+  http: ^1.7.0
+  material_ui: ^1.1.0
+  tray_manager: 0.5.2
+  window_manager: 0.5.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
+    - art/
+  fonts:
+    - family: Arimo
+      fonts:
+        - asset: assets/Arimo.ttf
+    - family: Vega
+      fonts:
+        - asset: assets/NotoSansCJKsc-Bold.otf

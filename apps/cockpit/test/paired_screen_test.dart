@@ -1,0 +1,239 @@
+// Exercise the shipping MainApp and real Remote client, not tool/preview.dart.
+// Only the official synthetic fixture is used. No system trust-store changes.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:ui' as ui;
+
+import 'package:cockpit/main.dart';
+import 'package:cockpit/model.dart';
+import 'package:cockpit/native.dart';
+import 'package:cockpit/remote.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+// Only this test isolate needs actual sockets instead of Flutter's HTTP 400 mock.
+class _LoopbackBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+Future<void> waitFor(bool Function() ready) async {
+  final elapsed = Stopwatch()..start();
+  while (!ready()) {
+    if (elapsed.elapsed.inSeconds >= 23) {
+      throw TimeoutException('R5 scene not received; rebuild desktop_fixture');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+}
+
+void main() {
+  _LoopbackBinding();
+  const root = '../desktop/src-tauri/target/debug';
+  const host = '$root/vega-host', fixture = '$root/examples/desktop_fixture';
+  testWidgets(
+    'paired MainApp: R5 quantum, same-frame descent, pinned scenes and revocation',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final tablet = Session();
+      tablet.screen.setMotion(false);
+      final local = Session();
+      final boundary = GlobalKey();
+      late String id;
+      late Process mock;
+      late StreamIterator<String> output;
+      await tester.runAsync(() async {
+        for (final (family, asset) in [
+          ('Vega', 'assets/NotoSansCJKsc-Bold.otf'),
+          ('Arimo', 'assets/Arimo.ttf'),
+          ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
+        ]) {
+          await (FontLoader(family)..addFont(rootBundle.load(asset))).load();
+        }
+        final home = await Directory.systemTemp.createTemp('vega-r5-');
+        addTearDown(() => home.delete(recursive: true));
+        final downloads = await Directory('${home.path}/Downloads').create();
+        await File('${home.path}/user-dirs.dirs')
+            .writeAsString('XDG_DOWNLOAD_DIR="\$HOME/Downloads"\n');
+        mock = await Process.start(fixture, []);
+        addTearDown(() async {
+          mock.stdin.writeln('quit');
+          await mock.exitCode;
+        });
+        output = StreamIterator(
+          mock.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+        );
+        final pass = Random.secure().nextInt(1 << 30).toString();
+        mock.stdin
+          ..writeln(pass)
+          ..writeln('r5')
+          ..writeln('counts');
+        expect(await output.moveNext(), isTrue);
+        final port = int.parse(output.current);
+        expect(
+          await output.moveNext(),
+          isTrue,
+          reason: 'rebuild desktop_fixture with R5 support',
+        );
+        final pipe = await PipeHost.start(
+          host,
+          environment: {
+            'VEGA_DISABLE_SAVED_LINK': '1',
+            'HOME': home.path,
+            'XDG_CONFIG_HOME': home.path,
+          },
+        );
+        addTearDown(pipe.quit);
+        addTearDown(local.dispose);
+        await local.startup(pipe);
+        await local.connect({'port': port, 'secret': pass, 'remember': false});
+        await local.share('127.0.0.1');
+        final report = local.sharing!;
+        final name = await pipe.request('certificate', {'id': report['id']});
+        final rootCA = await File('${downloads.path}/$name').readAsBytes();
+        expect(
+          sha256.convert(rootCA).toString().toUpperCase(),
+          report['fingerprint'],
+        );
+        await tablet.pair(
+          report['origin'],
+          rootCA,
+          report['invite']['code'],
+          'tablet',
+        );
+        await waitFor(() => tablet.remote!.proof.isNotEmpty);
+        await local.manage('details');
+        final device = (local.sharing!['devices'] as List).single;
+        expect(device['proof'], tablet.remote!.proof);
+        expect(tablet.screen.frame.state, isEmpty);
+        id = device['id'];
+        await local.manage('approve', id, 'flight');
+        await waitFor(() => tablet.screen.frame.number('speed') != null);
+        local.visibility(false);
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MainApp(session: tablet),
+        ),
+      );
+      // Wait for the same packaged layers used at runtime before taking a
+      // screenshot. pumpAndSettle alone does not await async image decoding.
+      final context = tester.element(find.byType(MainApp));
+      await tester.runAsync(() async {
+        for (final asset in ['art/horizon.webp', 'art/planet.webp']) {
+          await precacheImage(AssetImage(asset), context);
+        }
+      });
+      Future<void> scene(bool Function(Frame) matches) async {
+        await tester.runAsync(
+          () => waitFor(() => matches(tablet.screen.frame)),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(tablet.remote!.approved, isTrue);
+        expect(tablet.screen.frame.state.keys, isNot(contains('uec')));
+        expect(tablet.screen.frame.state.keys, isNot(contains('crime')));
+        expect(find.byTooltip('关闭至托盘'), findsNothing);
+      }
+
+      Future<void> capture(String name) async {
+        if (!const bool.fromEnvironment('VEGA_R5_PROOF')) return;
+        await tester.pump();
+        final layer =
+            boundary.currentContext!.findRenderObject()
+                as RenderRepaintBoundary;
+        await tester.runAsync(() async {
+          final image = await layer.toImage();
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          image.dispose();
+          final dir = await Directory('build/p1-evidence')
+              .create(recursive: true);
+          await File('${dir.path}/$name.png')
+              .writeAsBytes(data!.buffer.asUint8List());
+        });
+      }
+
+      await scene(
+        (f) =>
+            f.number('speed') != null &&
+            f.state['phase'] == null &&
+            !f.state.containsKey('crime'),
+      );
+      expect(find.text('未共享'), findsNWidgets(2));
+      await capture('remote');
+      await scene(
+        (f) =>
+            f.mode == 'align' &&
+            f.progress('calibration') != null &&
+            f.progress('calibration')! < 100,
+      );
+      expect(find.text('99%'), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
+      await capture('align');
+      await scene(
+        (f) => f.mode == 'align' && f.progress('calibration') == null,
+      );
+      expect(find.text('未提供目标校准进度'), findsOneWidget);
+      await capture('partial');
+      await scene((f) => f.mode == 'align' && f.progress('calibration') == 100);
+      expect(find.textContaining('等待游戏进入航行'), findsOneWidget);
+      await capture('ready');
+      await scene((f) => f.mode == 'travel');
+      expect(find.text('00:01:48'), findsOneWidget);
+      await capture('travel');
+      await scene((f) => f.state['phase'] == 5);
+      expect(find.text('量子冷却'), findsOneWidget);
+      await capture('cooldown');
+      await tester.tap(find.text('工程'));
+      await tester.pumpAndSettle();
+      await scene((f) => f.state['sinkWarning'] == true);
+      expect(tablet.screen.station, 'engineering');
+      expect(find.textContaining('24 m / −6.2 m/s　请减小下降率'), findsOneWidget);
+      await capture('sink');
+      await tester.tap(find.text('驾驶舱'));
+      await tester.pumpAndSettle();
+      for (final (reason, station, file) in [
+        ('步行', 'life', 'foot'),
+        ('炮塔', 'combat', 'turret'),
+      ]) {
+        await scene((f) => f.unavailable?.reason == reason);
+        expect(tablet.screen.pinned, 'flight');
+        expect(find.text('推进储备'), findsNothing);
+        await capture(file);
+        await tester.tap(find.text('查看当前场景'));
+        await tester.pumpAndSettle();
+        expect(tablet.screen.station, station);
+        await tester.tap(find.text('驾驶舱'));
+        await tester.pumpAndSettle();
+      }
+      await scene((f) => f.state['game'] == 1);
+      expect(find.text('查看性能'), findsOneWidget);
+      await tester.runAsync(() async {
+        await local.manage('remove', id);
+        await waitFor(() => tablet.remote!.ended);
+        mock.stdin.writeln('counts');
+        expect(await output.moveNext(), isTrue);
+        expect(output.current, matches(r'^1 \d+ 0$'));
+        await local.disconnect();
+      });
+      await tester.pumpAndSettle();
+      expect(tablet.screen.frame.state, isEmpty);
+      expect(find.text('提交配对'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+    skip:
+        Platform.isWindows ||
+        !File(host).existsSync() ||
+        !File(fixture).existsSync(),
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+}

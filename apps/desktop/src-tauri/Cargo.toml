@@ -3,6 +3,7 @@ name = "vega-deck"
 version = "2.1.8"
 edition = "2021"
 publish = false
+default-run = "vega-deck"
 
 [lib]
 name = "vega_deck_lib"
@@ -22,6 +23,8 @@ tonic = "0.14"
 tonic-prost = "0.14"
 prost = "0.14"
 axum = "0.8"
+dirs = "6"
+tower-http = { version = "0.6", features = ["fs"] }
 async-stream = "0.3"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
