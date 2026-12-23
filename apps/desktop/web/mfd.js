@@ -997,8 +997,7 @@
       "fuel",
       fuelDial("氢燃料", s.hydrogen, "hydrogen") +
         fuelDial("量子燃料", s.quantum, "drive") +
-        fuelDial("加力储备", s.boost, "engines") +
-        `<small class="line">氢续航 · 估算 <b>${clock(s.endurance)}</b></small>`,
+        fuelDial("加力储备", s.boost, "engines"),
     );
     if (source !== "mirror") {
       const manual = armed && s.pilot && status === "connected" && linkInfo?.action_state === "ready";

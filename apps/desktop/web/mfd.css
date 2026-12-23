@@ -697,13 +697,6 @@ main.flight {
   font: 600 clamp(18px, min(1.65vw, 2.65vh), 30px)/1 var(--digits);
   padding-top: 0.85em;
 }
-#fuel > small {
-  grid-column: 1 / -1;
-  margin-top: var(--brief-gap);
-}
-#fuel > small b {
-  color: var(--ink);
-}
 #brief-engineering,
 .trio,
 .threats {
@@ -2810,9 +2803,6 @@ main.log {
   .brief h2 button,
   .shipBar {
     min-height: 40px;
-  }
-  #fuel > small {
-    margin-top: 6px;
   }
   #brief-engineering {
     gap: 5px;

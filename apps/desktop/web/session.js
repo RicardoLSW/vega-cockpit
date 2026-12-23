@@ -333,25 +333,6 @@ const Vega = (() => {
         s.time > this.previousSample.time
       )
         s.recovery = ((s.shield - this.previousSample.shield) * 1000) / (s.time - this.previousSample.time);
-      // Extrapolate only from 30–60 s of continuous airborne fuel use, never across a refuel.
-      s.endurance = null;
-      if (
-        !same ||
-        !s.pilot ||
-        s.landed !== false ||
-        s.hydrogen == null ||
-        prev.hydrogen == null ||
-        s.hydrogen > prev.hydrogen
-      )
-        this.burn = [];
-      if (s.pilot && s.landed === false && s.hydrogen != null) {
-        const lastBurn = this.burn.at(-1);
-        if (!lastBurn || s.time - lastBurn.time >= 1000) this.burn.push({ time: s.time, level: s.hydrogen });
-        while (s.time - this.burn[0].time > 60000) this.burn.shift();
-        const elapsed = (s.time - this.burn[0].time) / 1000,
-          used = this.burn[0].level - s.hydrogen;
-        if (elapsed >= 30 && used >= 0.1) s.endurance = (s.hydrogen * elapsed) / used;
-      }
       this.alerts(prev, same);
       const defend = s.missile || s.faces.some((face) => face.low);
       if (defend) s.approach = false;

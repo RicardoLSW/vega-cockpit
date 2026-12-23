@@ -116,7 +116,7 @@
 
 | 工作站 | 字段与口径 |
 | --- | --- |
-| 驾驶 | `vehicle.state.flight.instruments` 速度 m/s、雷达高度/可选海拔 m、垂速 m/s、航向 °、密度 kg/m³、G 表与燃料比值；氢续航按连续 30–60 秒下降率估算，加油、切船或断流重算。机体为原有通用示意，不是实际机型资产。 |
+| 驾驶 | `vehicle.state.flight.instruments` 速度 m/s、雷达高度/可选海拔 m、垂速 m/s、航向 °、密度 kg/m³、G 表与燃料比值。机体为原有通用示意，不是实际机型资产。 |
 | 防御 | `shields.faces` 仅接受 1、2、4 面，顺序前后左右；`health` 是综合完整度，`annunciators` 的 3–6 为告警，关闭/未知不作安全结论。`weapons` 的 `preset_*`、`ready_to_fire`、`is_powered`、`countermeasures` 为原始状态。盾变化率和库存下降为估算，不推断导弹方位、距离或命中时间。 |
 | 工程 | `power` 九组开关、`annunciators` 指示，与损伤分开。`force_feedback.angular/linear` 六轴阻力和阻尼；可用设备对 `gunfire` / `stick_shaker` 的上升沿发短振，不是六轴电机驱动。 |
 | 量子 | `quantum_travel` 3 对准、4 航行、5 冷却；`remaining_distance_m` 转 km，`eta_seconds` 加帧 UTC 时间显示本地抵达时刻。航段耗量按燃料百分比差估算。 |

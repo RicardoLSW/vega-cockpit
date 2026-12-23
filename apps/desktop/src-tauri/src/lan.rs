@@ -310,7 +310,7 @@ fn public_frame(snapshot: &str) -> Result<Arc<str>, &'static str> {
         "approach sinkWarning landed gear speed heading altitude radar vertical density g hydrogen quantum boost ",
         "hull shield missile hit prox decoy noise preset phase spool calibration destination eta remaining ",
         "jurisdiction safe heart health oxygen food water temperature intoxication pressure gravity external ",
-        "radiation breathable recovery down endurance"));
+        "radiation breathable recovery down"));
     state["power"]=fields(&s["power"],"powerplants engines weapons coolers life_support gravity_generators sensors shield_generators shield_emitters");
     state["indicators"] = fields(
         &s["indicators"],
