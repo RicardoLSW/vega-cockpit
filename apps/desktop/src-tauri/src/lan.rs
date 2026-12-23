@@ -522,6 +522,9 @@ async fn start(network: Network, creds: tls::Credentials) -> Result<Server, &'st
 }
 
 #[cfg(test)]
+mod background;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]
