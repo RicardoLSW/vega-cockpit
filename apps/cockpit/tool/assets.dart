@@ -54,6 +54,21 @@ void main() {
     throw StateError('Missing instruments');
   }
   File('assets/sc-notice.txt').writeAsStringSync(license.toString());
+  // Action names, categories and protected ids for 07. This is display help
+  // only; Games Telemetry Actions always remains the source of the roster.
+  final catalog = RegExp(
+    r'<script id="catalog" type="application/json">([\s\S]*?)</script>',
+  ).firstMatch(html)![1]!;
+  final decoded = jsonDecode(catalog);
+  if (decoded is! Map<String, dynamic> ||
+      decoded['feedback'] is! Map ||
+      decoded['labels'] is! Map ||
+      decoded['protected'] is! List) {
+    throw StateError('Malformed desktop catalog');
+  }
+  File('assets/catalog.json').writeAsStringSync(
+    '${const JsonEncoder.withIndent(' ').convert(decoded)}\n',
+  );
   File('../desktop/src-tauri/icons/icon.ico').copySync('assets/icon.ico');
   // Metric-compatible with the prototype's Arial readouts on all targets.
   pinned(

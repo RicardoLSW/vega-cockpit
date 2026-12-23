@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'deck.dart';
 import 'instruments.dart';
 import 'model.dart';
 import 'skyline.dart';
@@ -32,6 +33,12 @@ const _titles = [
   '航行日志',
 ];
 
+bool _typing() {
+  final focus = FocusManager.instance.primaryFocus;
+  return focus?.context?.findAncestorStateOfType<EditableTextState>() != null ||
+      focus?.context?.widget is EditableText;
+}
+
 class Panel extends StatelessWidget {
   const Panel({
     super.key,
@@ -40,12 +47,14 @@ class Panel extends StatelessWidget {
     required this.onSettings,
     this.banner,
     this.window,
+    this.deckStore,
   });
   final ScreenModel model;
   final bool remote;
   final VoidCallback onSettings;
   final Widget? banner;
   final WindowActions? window;
+  final DeckOrderStore? deckStore;
   @override
   Widget build(BuildContext context) => Scaffold(
     body: CallbackShortcuts(
@@ -53,10 +62,12 @@ class Panel extends StatelessWidget {
         for (int i = 0; i < 9; i++)
           SingleActivator(
             LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
-          ): () =>
-              model.select(stations.keys.elementAt(i)),
-        const SingleActivator(LogicalKeyboardKey.digit0): () =>
-            model.select(null),
+          ): () {
+            if (!_typing()) model.select(stations.keys.elementAt(i));
+          },
+        const SingleActivator(LogicalKeyboardKey.digit0): () {
+          if (!_typing()) model.select(null);
+        },
       },
       child: Focus(
         autofocus: true,
@@ -134,6 +145,7 @@ class Panel extends StatelessWidget {
                                           remote,
                                           motion,
                                           constraints.maxHeight,
+                                          deckStore,
                                         ),
                                       ),
                                     ),
@@ -480,10 +492,17 @@ class _Navigation extends StatelessWidget {
 }
 
 class _Station extends StatelessWidget {
-  const _Station(this.model, this.remote, this.motion, this.height);
+  const _Station(
+    this.model,
+    this.remote,
+    this.motion,
+    this.height,
+    this.deckStore,
+  );
   final ScreenModel model;
   final bool remote, motion;
   final double height;
+  final DeckOrderStore? deckStore;
   @override
   Widget build(BuildContext context) {
     final f = model.frame;
@@ -515,6 +534,15 @@ class _Station extends StatelessWidget {
             ],
           ),
         ),
+      );
+    }
+    if (model.station == 'deck') {
+      return DeckStation(
+        model: model,
+        remote: remote,
+        motion: motion,
+        height: height,
+        store: deckStore,
       );
     }
     if (model.station != 'flight') return _detail(wings, core, f);
@@ -716,12 +744,6 @@ class _Station extends StatelessWidget {
                           ),
                         ],
                       ),
-              'deck' => Column(
-                children: [
-                  StatusStrip(model),
-                  const Text('当前版本仅显示游戏反馈，尚未接入动作通道。请使用原版 Windows 操控台。'),
-                ],
-              ),
               _ => const Text('此版本未接入历史记录。请在原版 Windows 黑匣子查看，设备配对不授予历史权限。'),
             },
           ],

@@ -63,12 +63,72 @@ fn observation(sequence: u64) -> TelemetryStreamResponse {
     }
 }
 
+// Synthetic allowlist only. This must never be used as a production button fallback.
+fn deck_actions() -> sc_telemetry_mock::ListActions {
+    let ids = [
+        "v_toggle_landing_system",
+        "v_lights",
+        "v_light_amplification_toggle",
+        "v_invoke_ping",
+        "v_ifcs_vector_decoupling_toggle",
+        "v_ifcs_speed_limiter_toggle",
+        "v_ifcs_toggle_gforce_safety",
+        "v_toggle_all_doors",
+        "v_power_toggle_thrusters",
+        "v_power_toggle_weapons",
+        "v_power_toggle_shields",
+        "v_eject",
+    ];
+    sc_telemetry_mock::ListActions::Ok(
+        ids.into_iter()
+            .map(|name| TriggerableAction {
+                action_name: name.into(),
+                category: if name.starts_with("v_power") {
+                    "power"
+                } else {
+                    "flight"
+                }
+                .into(),
+                holdable: name == "v_invoke_ping",
+            })
+            .collect(),
+    )
+}
+
 // Each two-second segment repeats in a 20 s loop. Keep the vehicle present
 // on the gunner frame so the display must check the seat, not just data presence.
 fn r5(sequence: u64) -> TelemetryStreamResponse {
     let mut frame = observation(sequence);
     let actor = frame.actor.as_mut().unwrap().state.as_mut().unwrap();
     let ship = frame.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+    let active = |active| {
+        Some(Availability {
+            enabled: true,
+            active,
+        })
+    };
+    ship.flight.as_mut().unwrap().settings = Some(VehicleFlightSettings {
+        ifcs_coupled: active(true),
+        ifcs_speed_limiter: active(true),
+        ifcs_g_safe: active(true),
+        ifcs_cruise_mode: active(false),
+        ..Default::default()
+    });
+    ship.doors = Some(VehicleDoorState {
+        open_state: 2,
+        lock_state: 2,
+    });
+    ship.power = Some(VehiclePowerState {
+        powerplants: true,
+        engines: true,
+        weapons: true,
+        coolers: true,
+        life_support: true,
+        gravity_generators: true,
+        sensors: true,
+        shield_generators: true,
+        shield_emitters: true,
+    });
     let phase = (sequence - 1) / 40 % 10;
     match phase {
         1..=5 => {
@@ -205,6 +265,7 @@ async fn main() -> io::Result<()> {
             // R5 verification via the actual reducer, pairing and SSE projection.
             "r5" => mock.reconfigure(|b| {
                 b.frames = (1..=1800).map(r5).collect();
+                b.list_actions = deck_actions();
             }),
             "rescue" => mock.reconfigure(|b| rescue_sequence(&mut b.frames)),
             "counts" => {

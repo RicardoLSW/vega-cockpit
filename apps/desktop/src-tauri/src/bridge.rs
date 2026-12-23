@@ -1,5 +1,11 @@
 //! One private request/reply pipe inherited from Flutter. No admin HTTP port.
-use crate::{credentials, host::Host, lan, Selection};
+use crate::{
+    credentials,
+    host::Host,
+    lan,
+    telemetry::{Deck, Gesture},
+    Selection,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -20,11 +26,22 @@ enum Request {
         port: u16,
         secret: String,
         remember: bool,
+        #[serde(default)]
+        manual: bool,
     },
-    Saved,
+    Saved {
+        #[serde(default)]
+        manual: bool,
+    },
+    Action {
+        command: Gesture,
+    },
     Forget,
     Disconnect,
-    Read,
+    Read {
+        #[serde(default)]
+        refresh: bool,
+    },
     Summary,
     Addresses,
     Share {
@@ -47,6 +64,7 @@ struct Bridge {
     host: Arc<Host>,
     dir: PathBuf,
     ready: bool,
+    deck: Option<Arc<Deck>>,
 }
 type Result<T> = std::result::Result<T, &'static str>;
 impl Bridge {
@@ -68,27 +86,47 @@ impl Bridge {
                 port,
                 secret,
                 remember,
+                manual,
             } => {
                 host.switch(Selection::Manual {
                     port,
                     secret,
                     remember,
-                    armed: false,
+                    armed: manual,
                 })?;
+                self.deck = host.local_deck(manual);
             }
-            Request::Saved => {
-                host.switch(Selection::Saved { armed: false })?;
+            Request::Saved { manual } => {
+                host.switch(Selection::Saved { armed: manual })?;
+                self.deck = host.local_deck(manual);
+            }
+            Request::Action { command } => {
+                let owner = self.deck.as_ref().ok_or("请在电脑主动连接游戏")?;
+                return Ok(Deck::submit(Arc::downgrade(owner), command).await);
             }
             Request::Forget => host.link.forget()?,
             Request::Disconnect => {
                 host.switch(Selection::Disconnect)?;
+                self.deck = None;
             }
-            Request::Read => return host.cockpit().await,
+            Request::Read { refresh } => {
+                if refresh && self.deck.is_some() {
+                    self.deck = host.local_deck(true);
+                }
+                return host.cockpit(self.deck.as_deref()).await;
+            }
             Request::Summary => return Ok(json!(host.summary())),
             Request::Addresses => return Ok(json!(lan::lan_addresses()?)),
             Request::Share { address, confirmed } => {
                 return Ok(json!(
-                    lan::open(&host.lan, address, confirmed, self.dir.join("display-tls")).await?
+                    lan::open(
+                        &host.lan,
+                        address,
+                        confirmed,
+                        self.dir.join("display-tls"),
+                        self.deck.as_deref()
+                    )
+                    .await?
                 ))
             }
             Request::Devices {
@@ -123,6 +161,7 @@ pub fn run() -> io::Result<()> {
         host: host.clone(),
         dir,
         ready: false,
+        deck: None,
     };
     let result = serve(&mut bridge, &rt);
     host.shutdown().map_err(io::Error::other)?;

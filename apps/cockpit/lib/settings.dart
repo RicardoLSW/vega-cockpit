@@ -98,7 +98,7 @@ class _SettingsState extends State<Settings> {
   List<Widget> computer() => [
     if (!link.active) ...[
       Text(
-        '只访问本机游戏 · Local Only。请核对 SDK 5.0.4，并开启 Game Telemetry。× 收至托盘，不可用时最小化。',
+        '只访问本机游戏 · Local Only。请核对 SDK 5.0.4，开启 Game Telemetry。主动连接包含本次手动操控，需在游戏开启 Game Telemetry Actions。× 收至托盘，不可用时最小化。',
         style: type(15, dim),
       ),
       field(port, '本机端口', numeric: true, max: 5),
@@ -116,7 +116,12 @@ class _SettingsState extends State<Settings> {
         if (n < 1024 || n > 65535) throw const LinkError('端口须在 1024–65535 之间');
         final pass = secret.text;
         secret.clear();
-        await link.connect({'secret': pass, 'port': n, 'remember': remember});
+        await link.connect({
+          'secret': pass,
+          'port': n,
+          'remember': remember,
+          'manual': true,
+        });
       }, primary: true),
       if (link.saved) action('使用已保存的口令', () => link.connect()),
     ] else ...[
@@ -243,6 +248,7 @@ class _SettingsState extends State<Settings> {
               Text('${d['label']}  ${d['proof']}', style: type(16)),
               const Spacer(),
               Text(d['online'] ? '在线' : '离线', style: type(13, dim)),
+              if (d['manual'] == true) glyph('deck', 17, good),
             ],
           ),
           Wrap(
@@ -296,7 +302,7 @@ class _SettingsState extends State<Settings> {
     }
     return [
       Text(
-        '在 Windows 的「连接设置 → 我的设备」开启共享。配对只允许查看实时数据；不要在此输入游戏口令。',
+        '在 Windows 的「连接设置 → 我的设备」开启共享。请在电脑核对设备并确认本次手动操控。不要在此输入游戏口令。',
         style: type(15, dim),
       ),
       if (!kIsWeb) ...[
@@ -421,7 +427,9 @@ class _SettingsState extends State<Settings> {
                         proof: d['proof'],
                         close: closeReview,
                         reject: () => decide('remove'),
-                        approve: () => decide('approve'),
+                        capable: d['capable'] == true,
+                        approve: () =>
+                            decide(d['capable'] == true ? 'grant' : 'approve'),
                       )
                     : _Sheet(title, link.connected ? widget.close : null, [
                         if (!link.active)
@@ -457,7 +465,7 @@ class _SettingsState extends State<Settings> {
                           ],
                         ),
                         Text(
-                          '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。配对不授予游戏操作或历史权限。',
+                          '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。操控只在本次明确授权后可用，不含历史权限。',
                           style: type(13, dim),
                         ),
                         Align(
@@ -582,7 +590,9 @@ class ReviewDevice extends StatelessWidget {
     required this.reject,
     required this.approve,
     required this.close,
+    this.capable = false,
   });
+  final bool capable;
   final String label, proof;
   final VoidCallback close, approve, reject;
   @override
@@ -592,14 +602,19 @@ class ReviewDevice extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 19),
       child: _proof(proof, 3),
     ),
-    Text('配对后，该设备可查看实时数据。可从托盘随时停止共享。', style: type(15, dim)),
+    Text(
+      capable
+          ? '这台设备可查看实时数据并手动操控游戏，仅限本次会话，最长 8 小时。可随时从托盘断开。'
+          : '仅共享实时数据。旧版设备或自动恢复的连接不含操控；请主动连接游戏，用新版客户端重新配对。',
+      style: type(15, dim),
+    ),
     const SizedBox(height: 2),
     Wrap(
       alignment: WrapAlignment.end,
       spacing: 12,
       children: [
         _button('拒绝', reject),
-        _button('确认配对', approve, primary: true),
+        _button(capable ? '确认配对并允许操控' : '确认配对', approve, primary: true),
       ],
     ),
   ]);

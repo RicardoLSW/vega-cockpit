@@ -1,4 +1,5 @@
 //! Pairing state is scoped to a single server session.
+use crate::telemetry::Deck;
 use serde::Serialize;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -24,6 +25,12 @@ pub(super) struct Device {
     pub label: &'static str,
     pub proof: String,
     pub approved: bool,
+    pub capable: bool,
+    pub manual: bool,
+    #[serde(skip)]
+    pub screen: String,
+    #[serde(skip)]
+    pub stream: std::sync::Weak<Deck>,
     pub panel: String,
     pub revision: u32,
     pub online: bool,
@@ -32,12 +39,20 @@ pub(super) struct Device {
     #[serde(skip)]
     v3: bool,
     #[serde(skip)]
-    deadline: Instant,
+    pub deadline: Instant,
     #[serde(skip)]
     seen: Instant,
 }
+impl Device {
+    pub fn revoke(&self) {
+        if let Some(stream) = self.stream.upgrade() {
+            stream.revoke();
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Book {
+    pub feed: std::sync::Weak<crate::telemetry::Feed>,
     pub devices: Vec<Device>,
     pub ticket: Option<Ticket>,
 }
@@ -46,7 +61,13 @@ impl Book {
         if self.ticket.as_ref().is_some_and(|t| t.deadline <= now) {
             self.ticket = None;
         }
-        self.devices.retain(|d| d.approved || d.deadline > now);
+        self.devices.retain(|d| {
+            if d.deadline > now || (d.approved && !d.manual) {
+                return true;
+            }
+            d.revoke();
+            false
+        });
         for slot in &mut self.devices {
             slot.online = now.saturating_duration_since(slot.seen) < Duration::from_secs(4);
         }
@@ -70,14 +91,14 @@ impl Book {
         Ok(self.ticket.as_ref().unwrap())
     }
     pub fn claim(&mut self, value: &str, class: &str, now: Instant) -> Result<String, ()> {
-        self.claim_for(value, class, now, false)
+        self.claim_for(value, class, now, None)
     }
     pub fn claim_for(
         &mut self,
         value: &str,
         class: &str,
         now: Instant,
-        v3: bool,
+        screen: Option<&str>,
     ) -> Result<String, ()> {
         self.prune(now);
         let t = self.ticket.as_mut().ok_or(())?;
@@ -98,7 +119,11 @@ impl Book {
         self.devices.push(Device {
             id: secret(),
             key: key.clone(),
-            v3,
+            v3: screen.is_some(),
+            capable: screen.is_some_and(|s| !s.is_empty()) && self.feed.upgrade().is_some(),
+            manual: false,
+            screen: screen.unwrap_or_default().to_owned(),
+            stream: Default::default(),
             label,
             proof: digits()[..6].to_owned(),
             approved: false,
@@ -140,25 +165,32 @@ impl Book {
             .position(|d| d.id == id)
             .ok_or("该配对已过期或已撤销")?;
         if action == "remove" {
-            self.devices.remove(idx);
+            self.devices.remove(idx).revoke();
             return Ok(());
         }
         let d = &mut self.devices[idx];
-        if !matches!((action, d.approved), ("approve", false) | ("assign", true))
-            || !matches!(
-                panel,
-                "resume"
-                    | "follow"
-                    | "flight"
-                    | "combat"
-                    | "engineering"
-                    | "quantum"
-                    | "mission"
-                    | "life"
-                    | "perf"
-            )
+        let grant = action == "grant" && d.capable && !d.approved;
+        if !(grant || matches!((action, d.approved), ("approve", false) | ("assign", true)))
+            || !(d.v3 && panel == "deck"
+                || matches!(
+                    panel,
+                    "resume"
+                        | "follow"
+                        | "flight"
+                        | "combat"
+                        | "engineering"
+                        | "quantum"
+                        | "mission"
+                        | "life"
+                        | "perf"
+                ))
         {
-            return Err("不可用的只读面板或操作");
+            return Err("不可用的面板或操作");
+        }
+        // Pairing or an old display approval alone can never grant a control session.
+        if grant {
+            d.manual = true;
+            d.deadline = now + Duration::from_secs(8 * 3600);
         }
         d.approved = true;
         d.panel = panel.to_owned();
@@ -179,6 +211,12 @@ mod tests {
         assert!(book.claim(&code, "phone", now).is_err());
         let slot = book.lookup(&key, now).unwrap();
         assert!(!slot.approved);
+        assert!(book.change(&slot.id, "grant", "resume", now).is_err());
+        let code = book.issue(now).unwrap().code.clone();
+        let old = book.claim_for(&code, "browser", now, Some("")).unwrap();
+        let prior = book.cockpit(&old, now).unwrap();
+        assert!(!prior.capable);
+        assert!(book.change(&prior.id, "grant", "resume", now).is_err());
         let id = slot.id.clone();
         assert!(book.change(&id, "approve", "deck", now).is_err());
         book.change(&id, "approve", "engineering", now).unwrap();

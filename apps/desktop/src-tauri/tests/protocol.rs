@@ -240,10 +240,19 @@ async fn a_removed_action_cannot_run_in_the_periodic_refresh_window() {
         .actions([("v_lights", "flight")])
         .start()
         .await;
-    let feed = Feed::start(server.addr(), String::new(), true);
-    server.wait_for_frames_sent(4, Duration::from_secs(4)).await;
-    let batch = feed.drain();
-    assert!(batch.armed);
+    let feed = std::sync::Arc::new(Feed::start(server.addr(), String::new(), true));
+    let batch = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let batch = Feed::next_batch(std::sync::Arc::downgrade(&feed))
+                .await
+                .unwrap();
+            if batch.armed {
+                break batch;
+            }
+        }
+    })
+    .await
+    .unwrap();
     server.reconfigure(|b| b.list_actions = sc_telemetry_mock::ListActions::Ok(vec![]));
     assert!(feed.tap("v_lights", 0, batch.epoch).await.is_err());
     assert!(server.counters().trigger_calls.is_empty());
