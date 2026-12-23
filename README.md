@@ -32,6 +32,12 @@
 
 **证书与清理**：每个所选 IPv4 单独生成本机签发链，签发私钥签完一次就释放。服务端密钥由 Windows 当前用户 DPAPI 保护，保存在本地应用数据目录 `local.vega.flightdeck/display-tls/`，不含游戏口令。证书有效期约一年；换 IP、重建或到期后需核对并信任新证书。停用时请移除手机上对应的 VEGA Local Display 证书和导出的公开副本。要重建，退出 VEGA 后移走该地址的 `.dpapi` 文件。自检为临时身份，不做长期信任。
 
+## Windows 后台运行（源码构建）
+
+- **最小化**留在任务栏；**点 ×** 收到系统托盘，首次会说明去向。双击图标或右键「还原 VEGA」返回原窗口。托盘不可用则回退到任务栏。不会设置开机启动，也不会阻止 Windows 休眠。
+- 这两种收起方式都不改变连接、已开启的共享、只读授权或记录选择。桌面暂停绘制与本屏语音；主机继续处理收到的遥测，已授权的副屏仍可独立切屏、看告警。还原不重订阅或重新配对。断流照常清空当前读数、锁定操控；只有重新收到有效输入才恢复。
+- 托盘显示连接、本机共享、设备授权数和记录状态。**停止全部共享**关闭本机浏览器副屏和 HTTPS 设备共享并撤销授权，不停止本机采集或记录。**退出 VEGA**（托盘或设置）结束会话，收尾记录并释放监听。下次启动不恢复操控、记录或共享，记住的连接只读。
+
 ## 连接状态与操作
 
 - 未保存口令时，启动只打开连接面板，不访问游戏。未连接时无实时读数、操作按钮或预填航程；收到有效数据后才可开启记录与副屏。浏览器只用于打开客户端提供的共享地址。
@@ -159,6 +165,8 @@ node --test --experimental-test-coverage apps/desktop/*.test.cjs
 python -I apps/desktop/mfd_test.py
 cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+# 另跑真实时间的 60 秒无桌面读取测试（不需要 Windows，不等于托盘实测）。
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --lib headless_minute -- --ignored
 cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo build --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 # Windows 成品验收：专用官方 Mock，仅随机回环端口，进程内临时合成口令。
@@ -167,6 +175,17 @@ python -I apps/desktop/game_link_test.py
 # 用测试虚拟环境（另需 numpy、zxing-cpp）在 127.0.0.1 读取真实二维码并核对双副屏授权。
 python -I apps/desktop/lan_test.py
 ```
+
+### KKPA-586 后台链路复验
+
+`host.rs` 的单一读取任务驱动 `session.rs`，向已开启的两种只读服务发布快照，记录由单个有界 SQLite 写入线程收尾。桌面 `frames` 只取得当前状态，不消耗 SDK 帧。`session_fixture.cjs` 是原版规则的测试参考，不随 WebView 或副屏分发。`headless_host` / `headless_minute` 用官方 Mock、回环 TLS/SSE 和临时数据库验证不读取桌面快照时的更新、事件、失联清屏、重连、恢复和退出。`mfd_test.py` 模拟窗口可见性，不能验证 Windows Shell。
+
+**Windows 手工验收**（使用独立测试账户，勿连游戏）：
+
+1. 构建上述 Windows 程序和 `desktop_fixture`。在终端运行 `apps/desktop/src-tauri/target/debug/examples/desktop_fixture.exe`，第一行输入一次性合成测试串，记下返回的随机端口，再输入 `background`。此模式提供约五分钟合成遥测。
+2. 用 `VEGA_DISABLE_SAVED_LINK=1` 环境变量启动 `vega-deck.exe`，仅用测试串和该端口只读连接。开启记录，设备管理选择「仅本机自检」，在隔离的测试浏览器配对并批准。检查告警、当前速度和托盘授权数。
+3. 最小化、从任务栏还原，再点 ×，确认首次说明和托盘入口。保持收起至少 60 秒，副屏速度应每秒增加 1 m/s，每 20 秒出现约 3 秒导弹告警。反复还原不应要求配对；Mock 输入 `counts`，应只开启一次遥测流（第一列），零次动作（第三列）。
+4. 托盘停止共享，副屏应清屏，旧配对失效，本机接收和记录继续。重新开启、配对，再从托盘退出，确认进程结束、旧地址不能读数。重开应无共享、记录或手动权限，黑匣子能回看一条连续记录。另在托盘不可用环境核对 × 回退到任务栏、设置可退出。最后在 Mock 输入 `quit`。
 
 KKPA-560 测试依据：旧版无 `Session` / `Feed` 且只有三个导航入口；新增测试先复现了缺少接口、跨船断点丢失、重生锁定、冷却帧漏算和事件被普通采样挤出，再以合成帧、官方 Mock、SQLite 内存库和 Playwright 回归。`apps/desktop/telemetry_fixture.cjs` 是 Node 和浏览器测试专用的合成帧输入，位于客户端资源目录之外；Windows 验收使用独立的 `desktop_fixture` 官方 Mock 进程。未完成真实游戏帧率与延迟基准、移动真机、语音输出或实体外设实测。
 

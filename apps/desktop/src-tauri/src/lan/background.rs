@@ -9,7 +9,7 @@ use tokio_rustls::{
     TlsConnector,
 };
 
-fn frame(sequence: u64) -> TelemetryStreamResponse {
+fn frame(sequence: u64, end: u64) -> TelemetryStreamResponse {
     TelemetryStreamResponse {
         header: Some(FrameHeader {
             sequence,
@@ -32,6 +32,12 @@ fn frame(sequence: u64) -> TelemetryStreamResponse {
             state: Some(VehicleState {
                 class_name: "fixture".into(),
                 flight: Some(VehicleFlight {
+                    // The final frame is a transition, not an ordinary sample that
+                    // could legally be coalesced with its predecessor under CI jitter.
+                    state: Some(VehicleFlightState {
+                        gear: Some(if sequence == end { 3 } else { 1 }),
+                        ..Default::default()
+                    }),
                     instruments: Some(VehicleFlightInstruments {
                         speed: sequence as f32,
                         ..Default::default()
@@ -57,10 +63,20 @@ async fn journey(seconds: u64) {
     let host = Cockpit::new(None, Some(dir.clone()));
     assert!(host.lan.0.lock().unwrap().server.is_none());
     assert!(host.record(true).is_err());
+    let credentials = tls::prepare(Ipv4Addr::LOCALHOST, &dir).unwrap();
+    let mut roots = RootCertStore::empty();
+    roots.add(credentials.public_root.clone().into()).unwrap();
+    let config = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     let end = seconds * 10 + 10;
     let mock = MockServer::builder()
         .interval(Duration::from_millis(100))
-        .frames((1..=end).map(frame))
+        .frames((1..=end).map(|n| frame(n, end)))
         .hang()
         .start()
         .await;
@@ -84,16 +100,6 @@ async fn journey(seconds: u64) {
     assert_eq!(first["action_state"], "readonly");
     assert!(first.get("frames").is_none());
     host.record(true).unwrap();
-    let credentials = tls::prepare(Ipv4Addr::LOCALHOST, &dir).unwrap();
-    let mut roots = RootCertStore::empty();
-    roots.add(credentials.public_root.clone().into()).unwrap();
-    let config = ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_root_certificates(roots)
-    .with_no_client_auth();
     let server = start(Network::local(), credentials).await.unwrap();
     let addr = server.origin.strip_prefix("https://").unwrap().to_string();
     let hub = server.hub.clone();
@@ -120,7 +126,8 @@ async fn journey(seconds: u64) {
         .await
         .unwrap();
     let mut lines = BufReader::new(socket).lines();
-    // Minimize, then hide: the desktop stops requesting snapshots entirely.
+    // Model the effect of minimize/hide: no desktop snapshot reads until restore.
+    assert!(host.summary().contains("只读授权 1"));
     let start = Instant::now();
     let (mut last, mut missing, mut alert, mut approvals) = (0, false, false, 0);
     loop {
@@ -188,6 +195,7 @@ async fn journey(seconds: u64) {
     assert!(mock.counters().trigger_calls.is_empty());
     host.shutdown().unwrap();
     assert!(hub.book.lock().unwrap().devices.is_empty());
+    assert!(host.summary().contains("设备共享已关"));
     timeout(Duration::from_secs(2), async {
         while lines.next_line().await.is_ok_and(|s| s.is_some()) {}
     })

@@ -56,11 +56,8 @@ impl Run {
         }
         self.last_publish = Some(Instant::now());
         let snap = &self.session.snapshot;
-        if let Err(err) = host
-            .lan
-            .publish(snap)
-            .and_then(|_| host.display.publish(snap))
-        {
+        // The two projections are independent. A failed LAN server must not starve loopback.
+        if let Err(err) = host.lan.publish(snap).and(host.display.publish(snap)) {
             self.error = Some(err);
         }
     }
@@ -262,5 +259,88 @@ impl Host {
             ""
         };
         format!("{status} · {local} · {remote}{recording}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sc_telemetry_mock::MockServer;
+    use sc_telemetry_proto::v1::{FrameHeader, GameFrame, TelemetryStreamResponse};
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn stop_sharing_keeps_recording_but_reload_and_exit_release_the_feed() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let server = MockServer::builder()
+            .frames((1..=200).map(|n| TelemetryStreamResponse {
+                header: Some(FrameHeader {
+                    sequence: n,
+                    game_time_unix_ms: n as i64 * 50,
+                }),
+                game: Some(GameFrame {
+                    state: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }))
+            .start()
+            .await;
+        let host = Host::new(None, Some(dir.clone()));
+        let connect = || {
+            host.switch(Selection::Manual {
+                port: server.addr().port(),
+                secret: Uuid::new_v4().to_string(),
+                armed: false,
+                remember: false,
+            })
+        };
+        assert!(host.summary().contains("未连接"));
+        connect().unwrap();
+        timeout(Duration::from_secs(3), async {
+            while host.frames().await.unwrap()["status"] != "connected" {}
+        })
+        .await
+        .unwrap();
+        assert!(!dir.exists());
+        let feed = Arc::downgrade(&host.link.active.lock().unwrap().as_ref().unwrap().feed);
+        host.record(true).unwrap();
+        host.record(true).unwrap();
+        let url = host.display.set_enabled(true).await.unwrap();
+        let addr = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        assert!(host.summary().contains("本机共享中"));
+        let before = host.frames().await.unwrap()["received"].as_u64().unwrap();
+        server
+            .wait_for_frames_sent(before as usize + 8, Duration::from_secs(2))
+            .await;
+        host.stop_sharing();
+        host.stop_sharing();
+        assert!(host.summary().contains("记录中"));
+        let view = host.frames().await.unwrap();
+        assert_eq!(view["sharing"], false);
+        assert!(view["received"].as_u64().unwrap() > before);
+        assert_eq!(server.counters().stream_opens, 1);
+        tokio::task::yield_now().await;
+        assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+        host.clear().unwrap();
+        host.reload();
+        assert!(feed.upgrade().is_none());
+        assert!(archive::access(&dir, "read", None).unwrap().is_empty());
+        assert!(host.record(true).is_err());
+        connect().unwrap();
+        let fresh = host.frames().await.unwrap();
+        assert_eq!(fresh["recording"], false);
+        assert_eq!(fresh["lan"], false);
+        assert!(!fresh["armed"].as_bool().unwrap_or(false));
+        host.shutdown().unwrap();
+        host.shutdown().unwrap();
+        assert!(connect().is_err());
+        server.shutdown().await;
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

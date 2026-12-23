@@ -171,6 +171,7 @@
     first = null,
     pending = false,
     recording = false,
+    archiveRevision = 0,
     sharing = false,
     hiddenByHost = false,
     suspended = false,
@@ -1632,10 +1633,15 @@
         `${local(latest.time)} · ${fmt(latest[key], key === "hull" ? "%" : "")}`;
     };
   }
+  function eventText(event) {
+    // New native receipts store the SDK identifier. Older recordings already use labels.
+    if (event.kind !== "操控") return event.text;
+    return event.text.replace(/^[!-~]+(?= · )/, actionLabel);
+  }
   function events(list, dropped) {
     put(
       "events",
-      `<div class="feed">${list.map((e) => `<div><small>${local(e.time)}　${esc(e.kind)}</small>${esc(e.text)}</div>`).join("") || "<p>暂无事件</p>"}</div>` +
+      `<div class="feed">${list.map((e) => `<div><small>${local(e.time)}　${esc(e.kind)}</small>${esc(eventText(e))}</div>`).join("") || "<p>暂无事件</p>"}</div>` +
         (dropped ? `<p>较早的 ${dropped} 条记录已移出</p>` : ""),
     );
   }
@@ -1920,9 +1926,11 @@
     $("url").onclick = () => $("url").select();
     $("quit").onclick = () => invoke("quit").catch((err) => notice(String(err)));
     async function archive(mode) {
+      const owner = session;
       $("record").disabled = $("purge").disabled = true;
       try {
         await invoke("archive", { mode });
+        if (owner !== session) return;
         recording = mode === "start";
         if (mode === "clear") {
           saved = [];
@@ -1933,6 +1941,7 @@
       } catch (err) {
         $("result").textContent = String(err);
       } finally {
+        archiveRevision++;
         $("record").checked = recording;
         $("purge").disabled = false;
         render();
@@ -1960,10 +1969,20 @@
     try {
       if (swapping) return;
       if (source === "live") {
-        const localOpen = sharing, lanOpen = devices.active;
+        const localOpen = sharing, lanOpen = devices.active, archiveAtRead = archiveRevision;
         const batch = await invoke("frames");
         if (swapping || session !== owner) return;
         if (!batch) throw Error("missing link");
+        // Never apply an IPC reply that was frozen with the WebView. Keep only
+        // one-shot notifications and the roster (valid for exactly one epoch).
+        if (batch.credential) owner.credential = batch.credential;
+        if (batch.error) owner.error = batch.error;
+        if (batch.actions) owner.roster = { epoch: batch.epoch, actions: batch.actions };
+        if (suspended || started !== visibility) return;
+        if (owner.roster?.epoch === batch.epoch) batch.actions = owner.roster?.actions;
+        batch.credential = owner.credential;
+        batch.error = owner.error;
+        owner.credential = owner.error = owner.roster = null;
         boundary = session.generation !== batch.generation || epoch !== batch.epoch || batch.dropped > 0;
         session.generation = batch.generation;
         const listState = updateActions(batch, epoch !== batch.epoch || status !== batch.status);
@@ -1980,7 +1999,8 @@
         status = batch.status;
         if (!batch.snapshot || (status === "connected" && batch.snapshot.state.time == null)) throw Error("missing snapshot");
         Object.assign(session, batch.snapshot);
-        if (!$("purge").disabled) recording = $("record").checked = !!batch.recording;
+        if (archiveRevision === archiveAtRead && !$("purge").disabled)
+          recording = $("record").checked = !!batch.recording;
         if (localOpen && !batch.sharing) shareUI("");
         if (lanOpen && !batch.lan) devices.reset();
         if (batch.error) notice(batch.error);
@@ -2013,12 +2033,6 @@
         status = snap.status;
         Object.assign(session, snap);
       }
-      if (suspended || started !== visibility) {
-        // A read dispatched before suspension may have settled while JS was frozen.
-        // Never paint it or unlock actions on restore. Read the host again first.
-        armed = false;
-        return;
-      }
       const s = session.state,
         now = performance.now();
       const urgent =
@@ -2038,7 +2052,7 @@
       if (urgent || now - lastUI >= 190) render();
       else if (previous !== s) present(s);
     } catch {
-      if (owner !== session) return;
+      if (owner !== session || suspended || started !== visibility || swapping) return;
       if (source === "mirror") {
         session = new Session();
         replay = null;

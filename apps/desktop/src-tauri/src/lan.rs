@@ -265,12 +265,8 @@ pub fn lan_export(
 }
 
 // Do not send the desktop session object, credentials, commands, balances, identity or historical logs.
-fn public_frame(snapshot: &str) -> Result<Arc<str>, &'static str> {
+fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
     let err = "副屏快照格式错误";
-    if snapshot.len() > 131072 {
-        return Err("副屏快照过大");
-    }
-    let data: Value = serde_json::from_str(snapshot).map_err(|_| err)?;
     fn fields(input: &Value, keys: &str) -> Value {
         let mut result = serde_json::Map::new();
         for key in keys.split_ascii_whitespace() {
@@ -353,10 +349,14 @@ fn public_frame(snapshot: &str) -> Result<Arc<str>, &'static str> {
             }
         }
     }
-    let mut result = fields(&data, "view trip status");
+    let mut result = fields(data, "view trip status");
     result["alarms"] = strings(&data["alarms"]);
     result["state"] = state;
-    Ok(result.to_string().into())
+    let payload = result.to_string();
+    if payload.len() > 131072 {
+        return Err("副屏快照过大");
+    }
+    Ok(payload.into())
 }
 impl Lan {
     pub fn summary(&self) -> Option<(usize, usize)> {
@@ -375,7 +375,7 @@ impl Lan {
         if s.task.is_finished() {
             return Err(NO_SERVER);
         }
-        let payload = public_frame(&snapshot.public_input().to_string())?;
+        let payload = public_frame(&snapshot.public_input())?;
         let _ = s.hub.frames.send((Instant::now(), payload));
         Ok(())
     }
@@ -413,29 +413,34 @@ fn live(hub: Arc<Hub>, headers: HeaderMap) -> Response {
         .to_owned();
     let mut frames = hub.frames.subscribe();
     let stream = async_stream::stream! {
-        let mut version=None;
-        let mut last:Option<Instant>=None;
+        let mut version = None;
+        let mut last: Option<Instant> = None;
         loop {
-            let slot=hub.book.lock().unwrap().lookup(&key,Instant::now());
-            let Some(slot)=slot else {yield Ok::<Event,Infallible>(Event::default().event("denied").data("closed"));break;};
-            if version!=Some(slot.revision){
-                version=Some(slot.revision);
+            let slot = hub.book.lock().unwrap().lookup(&key, Instant::now());
+            let Some(slot) = slot else {
+                yield Ok::<Event, Infallible>(Event::default().event("denied").data("closed"));
+                break;
+            };
+            if version != Some(slot.revision) {
+                // Don't release a backlog collected before desktop approval.
+                if slot.approved && last.is_none() { frames = hub.frames.subscribe(); }
+                version = Some(slot.revision);
                 yield Ok(Event::default().event("access").data(serde_json::to_string(&slot).unwrap()));
             }
-            // Discard pre-approval frames. A slow reader gets an explicit gap, not an
-            // unbounded replay or silent loss of a short-lived alarm between two states.
-            match timeout(Duration::from_millis(600),frames.recv()).await {
-                Ok(Ok((at,payload))) if slot.approved=>{
-                    if at.elapsed()>=Duration::from_secs(2){yield Ok(Event::default().event("stale").data("stale"));break;}
-                    if hub.book.lock().unwrap().lookup(&key,Instant::now()).is_none(){continue;}
-                    last=Some(at);
+            // A slow reader gets an explicit gap, not an unbounded replay or silent
+            // loss of a short-lived alarm between two ordinary snapshots.
+            match timeout(Duration::from_millis(600), frames.recv()).await {
+                Ok(Ok((at, payload))) if slot.approved && at.elapsed() < Duration::from_secs(2) => {
+                    if hub.book.lock().unwrap().lookup(&key, Instant::now()).is_none() { continue; }
+                    last = Some(at);
                     yield Ok(Event::default().event("frame").data(payload.as_ref()));
-                },
-                Ok(Err(_))=>{yield Ok(Event::default().event("stale").data("stale"));break;},
-                Err(_) if last.is_some_and(|at|at.elapsed()>=Duration::from_secs(2))=>{
-                    yield Ok(Event::default().event("stale").data("stale"));break;
-                },
-                _=>()
+                }
+                Ok(Ok(_)) if !slot.approved => continue,
+                Err(_) if last.is_none_or(|at| at.elapsed() < Duration::from_secs(2)) => continue,
+                _ => {
+                    yield Ok(Event::default().event("stale").data("stale"));
+                    break;
+                }
             }
         }
     };
@@ -598,7 +603,7 @@ mod tests {
     }
     #[test]
     fn displays_receive_confirmed_shield_flags_not_private_fields() {
-        let packet = public_frame(r#"{"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}}"#).unwrap();
+        let packet = public_frame(&json!({"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}})).unwrap();
         let frame: serde_json::Value = serde_json::from_str(&packet).unwrap();
         assert_eq!(
             frame["state"]["faces"],
@@ -623,7 +628,7 @@ mod tests {
             assert!(!net.accepts(addr));
         }
         assert!(!Network::local().accepts(net.ip));
-        let projected=public_frame(r#"{"state":{"speed":0,"player":"hidden","uec":"hidden","debug":{"shard_id":"hidden","network":{"token":"hidden"}},"weapons":[{"name":"synthetic","key":"hidden"}],"contract":{"current_objective":{"text":"text","id":"hidden"}},"secret":"hidden"},"history":["hidden"],"log":["hidden"],"status":{"secret":"hidden"},"alarms":[{"key":"hidden"}]}"#).unwrap();
+        let projected=public_frame(&json!({"state":{"speed":0,"player":"hidden","uec":"hidden","debug":{"shard_id":"hidden","network":{"token":"hidden"}},"weapons":[{"name":"synthetic","key":"hidden"}],"contract":{"current_objective":{"text":"text","id":"hidden"}},"secret":"hidden"},"history":["hidden"],"log":["hidden"],"status":{"secret":"hidden"},"alarms":[{"key":"hidden"}]})).unwrap();
         assert!(projected.contains("synthetic"));
         assert!(!projected.contains("hidden"));
         assert!(projected.contains("\"speed\":0"));

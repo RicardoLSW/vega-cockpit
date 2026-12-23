@@ -17,14 +17,20 @@ def init_bridge(page, script):
     page.add_init_script(script + '\n;' + reference + r"""
       (() => {
         const invoke = window.__TAURI_INTERNALS__.invoke;
-        let session, reads = 0;
+        let session, reads = 0, recording = false;
+        const replies = ['无有效回执','请求已受理，状态以遥测为准','未知动作','当前场景不可用',
+                         '已限频，请稍后重试','操作失败','不支持长按','操作已被阻止'];
         window.maxReads = 0;
         window.__TAURI_INTERNALS__.invoke = async (name, params) => {
           if (name === 'source') session = new (referenceSession(Vega).Session)();
           if (name === 'trigger') {
             const result = await invoke(name, params);
-            session.record('操控', params.name + (result === 1 ? ' · 请求已受理，状态以遥测为准' : ' · 失败'));
+            session.record('操控', params.name + ' · ' + (replies[result] || '未知回执'));
             return result;
+          }
+          if (name === 'archive' && ['start','stop','clear'].includes(params.mode)) {
+            recording = params.mode === 'start';
+            return [];
           }
           if (name !== 'frames') return invoke(name, params);
           const owner = session;
@@ -35,7 +41,14 @@ def init_bridge(page, script):
             owner.generation = batch.generation;
             for (const frame of frames) owner.accept(frame);
             const {state, alarms, history, log, stats, view, trip, incident, dropped} = owner;
-            return {...batch, snapshot: structuredClone({state, alarms, history, log, stats, view, trip, incident, dropped})};
+            const flags = {recording, sharing: false, lan: false, error: null};
+            if (window.delayReads) await new Promise((resolve, reject) => {
+              window.releaseRead = (fail) => {
+                delete window.releaseRead;
+                if (fail) reject(Error('synthetic IPC failure')); else resolve();
+              };
+            });
+            return {...batch, ...flags, snapshot: structuredClone({state, alarms, history, log, stats, view, trip, incident, dropped})};
           } finally { reads--; }
         };
       })();
@@ -939,6 +952,18 @@ if __name__ == '__main__':
             page.evaluate('vegaBackground(false); vegaBackground(false); vegaBackground(false)')
             page.wait_for_function('(n) => calls.length > n + 2', arg=reads)
             assert page.evaluate('calls.filter(c=>c==="source").length') == 2  # startup + manual
+            page.evaluate('window.delayReads = true')
+            page.wait_for_function('() => !!window.releaseRead')
+            page.click('#settings')
+            page.check('#record')
+            expect(page.locator('#record')).to_be_enabled()
+            page.evaluate('releaseRead(false)')  # response predates the record command
+            page.wait_for_function('() => !!window.releaseRead')
+            assert page.is_checked('#record')
+            page.evaluate('vegaBackground(true); vegaBackground(false); releaseRead(true)')
+            page.wait_for_function('() => !!window.releaseRead')
+            assert page.locator('#source').text_content() == '游戏已连接'
+            page.evaluate('window.delayReads = false; releaseRead(false)')
             assert page.evaluate('window.maxReads') == 1
             page.close()
             live_action_browser(browser.new_page())

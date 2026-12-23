@@ -234,6 +234,21 @@ impl State {
             ..Default::default()
         }
     }
+    fn station(&self, actor: bool, defend: bool) -> &'static str {
+        if matches!(self.game, Some(1 | 2)) || !actor {
+            "perf"
+        } else if self.down {
+            "life"
+        } else if self.turret || defend {
+            "combat"
+        } else if !self.seated {
+            "life"
+        } else if self.in_quantum() {
+            "quantum"
+        } else {
+            "flight"
+        }
+    }
     fn landing(&self) -> bool {
         self.game == Some(3)
             && self.menu == Some(false)
@@ -338,6 +353,9 @@ pub struct Transitions {
     alarms: Vec<String>,
     view: &'static str,
     key: Option<String>,
+    seat: Option<String>,
+    role: Option<i32>,
+    missile: Option<bool>,
     approach: bool,
     landed: Option<bool>,
     gear: Option<i32>,
@@ -349,6 +367,9 @@ impl Snapshot {
             alarms: self.alarms.clone(),
             view: self.view,
             key: s.key.clone(),
+            seat: s.seat.clone(),
+            role: s.role,
+            missile: s.missile,
             approach: s.approach,
             landed: s.landed,
             gear: s.gear,
@@ -439,110 +460,15 @@ impl Session {
             t.previous_sample = None;
             snap.trip = None;
         }
-        let stats = &mut snap.stats;
-        let dt = elapsed.unwrap_or(0) as f64 / 1000.;
-        stats.online += dt;
-        if elapsed.is_some() && !changed {
-            if let (Some(now), Some(before)) = (&s.uec, &prev.uec) {
-                let balance = |n: &str| n.parse::<i128>().unwrap_or_default();
-                stats.uec = Some(
-                    (stats.uec.as_deref().map_or(0, balance) + balance(now) - balance(before))
-                        .to_string(),
-                );
-            }
-        }
-        if s.pilot && s.landed == Some(false) {
-            if s.speed > stats.max_speed {
-                stats.max_speed = s.speed;
-            }
-            if s.g > stats.peak {
-                stats.peak = s.g;
-            }
-            if same && prev.pilot && prev.landed == Some(false) && !stats.legs.is_empty() {
-                stats.legs[0].seconds += dt;
-                stats.flight += dt;
-                if let Some((a, b)) = prev.speed.zip(s.speed) {
-                    *stats.distance.get_or_insert(0.) += (a + b) * dt / 2.;
-                }
-            } else {
-                stats.legs.insert(0, Leg { time, seconds: 0. });
-                stats.legs.truncate(20);
-            }
-        }
-        let mut defense = vec![];
-        if same {
-            for (name, before, now, total) in [
-                ("诱饵弹", prev.decoy, s.decoy, &mut stats.decoy),
-                ("噪声场", prev.noise, s.noise, &mut stats.noise),
-            ] {
-                if let Some((a, b)) = before.zip(now) {
-                    let used = a.saturating_sub(b);
-                    *total.get_or_insert(0) += used;
-                    if used > 0 {
-                        defense.push(format!("{name} 减少 {used} · 余 {b}"));
-                    }
-                }
-            }
-            if let Some((a, b)) = prev.hull.zip(s.hull).filter(|(a, b)| a > b) {
-                defense.push(format!("舰体下降 {:.1} 个百分点", a - b));
-            }
-            for (before, now, total) in [
-                (prev.hydrogen, s.hydrogen, &mut stats.hydrogen),
-                (prev.quantum, s.quantum, &mut stats.quantum),
-            ] {
-                if let Some((a, b)) = before.zip(now) {
-                    *total.get_or_insert(0.) += (a - b).max(0.);
-                }
-            }
-        }
-        let continuing = s.in_quantum() && prev.in_quantum() && s.destination == prev.destination;
-        let arrival = s.phase == Some(5) && prev.phase == Some(4);
-        if s.quantum.is_none() || (!continuing && s.phase != Some(5)) {
-            snap.trip = None;
-        }
-        if same && (continuing || arrival) {
-            if let Some((a, b)) = prev.quantum.zip(s.quantum) {
-                *snap.trip.get_or_insert(0.) += (a - b).max(0.);
-            }
-        }
-        if s.shield_paused {
-            t.last_quantum = Some(time);
-        } else if matches!(s.phase, Some(1 | 2 | 5)) {
-            t.last_quantum = None;
-        } else {
-            s.shield_paused = t
-                .last_quantum
-                .is_some_and(|p| time.saturating_sub(p) <= 1000);
-        }
-        if s.shield_paused || prev.shield_paused {
-            t.previous_sample = None;
-        }
-        if let Some(((at, before), now)) = t
-            .previous_sample
-            .zip(s.shield)
-            .filter(|((at, _), _)| time > *at)
-        {
-            s.recovery = Some((now - before) * 1000. / time.saturating_sub(at) as f64);
-        }
+        let defense = snap.stats.update(s, &prev, time, elapsed, changed, same);
+        t.quantum(s, &prev, &mut snap.trip, time, same);
         if s.missile == Some(true) && (!same || prev.missile != Some(true)) {
-            stats.missiles += 1;
+            snap.stats.missiles += 1;
         }
         let alarms = alerts(s, &prev, same);
         let defend = s.missile == Some(true) || s.faces.iter().any(|f| f.low);
         s.approach = s.landing() && !defend;
-        snap.view = if matches!(s.game, Some(1 | 2)) || raw.actor.is_none() {
-            "perf"
-        } else if s.down {
-            "life"
-        } else if s.turret || defend {
-            "combat"
-        } else if !s.seated {
-            "life"
-        } else if s.in_quantum() {
-            "quantum"
-        } else {
-            "flight"
-        };
+        snap.view = s.station(raw.actor.is_some(), defend);
         t.ship_break |= !same;
         t.heart_break |= elapsed.is_none() || s.heart.is_none() || prev.heart.is_none();
         let incident =
@@ -563,6 +489,119 @@ impl Session {
             t.cooldown.insert(text.clone(), time.saturating_add(8000));
         }
         snap.alarms = alarms;
+        t.sample(snap, time, incident)
+    }
+}
+
+impl Stats {
+    fn update(
+        &mut self,
+        s: &State,
+        prev: &State,
+        time: i64,
+        elapsed: Option<i64>,
+        changed: bool,
+        same: bool,
+    ) -> Vec<String> {
+        let dt = elapsed.unwrap_or(0) as f64 / 1000.;
+        self.online += dt;
+        if elapsed.is_some() && !changed {
+            if let (Some(now), Some(before)) = (&s.uec, &prev.uec) {
+                let balance = |n: &str| n.parse::<i128>().unwrap_or_default();
+                self.uec = Some(
+                    (self.uec.as_deref().map_or(0, balance) + balance(now) - balance(before))
+                        .to_string(),
+                );
+            }
+        }
+        if s.pilot && s.landed == Some(false) {
+            if s.speed > self.max_speed {
+                self.max_speed = s.speed;
+            }
+            if s.g > self.peak {
+                self.peak = s.g;
+            }
+            if same && prev.pilot && prev.landed == Some(false) && !self.legs.is_empty() {
+                self.legs[0].seconds += dt;
+                self.flight += dt;
+                if let Some((a, b)) = prev.speed.zip(s.speed) {
+                    *self.distance.get_or_insert(0.) += (a + b) * dt / 2.;
+                }
+            } else {
+                self.legs.insert(0, Leg { time, seconds: 0. });
+                self.legs.truncate(20);
+            }
+        }
+        let mut defense = vec![];
+        if same {
+            for (name, before, now, total) in [
+                ("诱饵弹", prev.decoy, s.decoy, &mut self.decoy),
+                ("噪声场", prev.noise, s.noise, &mut self.noise),
+            ] {
+                if let Some((a, b)) = before.zip(now) {
+                    let used = a.saturating_sub(b);
+                    *total.get_or_insert(0) += used;
+                    if used > 0 {
+                        defense.push(format!("{name} 减少 {used} · 余 {b}"));
+                    }
+                }
+            }
+            if let Some((a, b)) = prev.hull.zip(s.hull).filter(|(a, b)| a > b) {
+                defense.push(format!("舰体下降 {:.1} 个百分点", a - b));
+            }
+            for (before, now, total) in [
+                (prev.hydrogen, s.hydrogen, &mut self.hydrogen),
+                (prev.quantum, s.quantum, &mut self.quantum),
+            ] {
+                if let Some((a, b)) = before.zip(now) {
+                    *total.get_or_insert(0.) += (a - b).max(0.);
+                }
+            }
+        }
+        defense
+    }
+}
+
+impl Continuity {
+    fn quantum(
+        &mut self,
+        s: &mut State,
+        prev: &State,
+        trip: &mut Option<f64>,
+        time: i64,
+        same: bool,
+    ) {
+        let continuing = s.in_quantum() && prev.in_quantum() && s.destination == prev.destination;
+        let arrival = s.phase == Some(5) && prev.phase == Some(4);
+        if s.quantum.is_none() || (!continuing && s.phase != Some(5)) {
+            *trip = None;
+        }
+        if same && (continuing || arrival) {
+            if let Some((a, b)) = prev.quantum.zip(s.quantum) {
+                *trip.get_or_insert(0.) += (a - b).max(0.);
+            }
+        }
+        if s.shield_paused {
+            self.last_quantum = Some(time);
+        } else if matches!(s.phase, Some(1 | 2 | 5)) {
+            self.last_quantum = None;
+        } else {
+            s.shield_paused = self
+                .last_quantum
+                .is_some_and(|p| time.saturating_sub(p) <= 1000);
+        }
+        if s.shield_paused || prev.shield_paused {
+            self.previous_sample = None;
+        }
+        if let Some(((at, before), now)) = self
+            .previous_sample
+            .zip(s.shield)
+            .filter(|((at, _), _)| time > *at)
+        {
+            s.recovery = Some((now - before) * 1000. / time.saturating_sub(at) as f64);
+        }
+    }
+    fn sample(&mut self, snap: &mut Snapshot, time: i64, incident: bool) -> bool {
         if incident {
             snap.incident = snap
                 .history
@@ -574,7 +613,7 @@ impl Session {
                 })
                 .cloned()
                 .collect();
-            t.incident_until = Some(time.saturating_add(10000));
+            self.incident_until = Some(time.saturating_add(10000));
             snap.record("系统", "事故片段 · 保留此前约 60 秒及随后 10 秒");
         }
         if !incident
@@ -587,17 +626,22 @@ impl Session {
             return false;
         }
         let s = &snap.state;
-        let point = json!({"time":time,"speed":s.speed,"g":s.g,"radar":s.radar,"vertical":s.vertical,"landed":s.landed,"gear":s.gear,"altitude":s.altitude,"shield":s.shield,"hull":s.hull,"heart":s.heart,"faces":s.faces,"alarms":snap.alarms,"break":t.ship_break,"heartBreak":t.heart_break});
-        t.ship_break = false;
-        t.heart_break = false;
-        if t.incident_until.is_some_and(|until| time <= until) && snap.incident.len() < 72 {
+        let point = json!({
+            "time": time, "speed": s.speed, "g": s.g, "radar": s.radar, "vertical": s.vertical,
+            "landed": s.landed, "gear": s.gear, "altitude": s.altitude, "shield": s.shield,
+            "hull": s.hull, "heart": s.heart, "faces": s.faces, "alarms": snap.alarms,
+            "break": self.ship_break, "heartBreak": self.heart_break,
+        });
+        self.ship_break = false;
+        self.heart_break = false;
+        if self.incident_until.is_some_and(|until| time <= until) && snap.incident.len() < 72 {
             snap.incident.push(point.clone());
         }
         snap.history.push(point);
         if snap.history.len() > 61 {
             snap.history.remove(0);
         }
-        t.previous_sample = s.shield.map(|value| (time, value));
+        self.previous_sample = s.shield.map(|value| (time, value));
         true
     }
 }
@@ -721,4 +765,217 @@ fn alerts(s: &mut State, prev: &State, same: bool) -> Vec<String> {
         }
     }
     active
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(n: u64) -> TelemetryStreamResponse {
+        let gauge = Gauge {
+            current: 95.,
+            max: 100.,
+        };
+        let place = LocationName {
+            id: "site".into(),
+            display_name: "合成地点".into(),
+        };
+        let switch = Availability {
+            active: true,
+            enabled: true,
+        };
+        TelemetryStreamResponse {
+            header: Some(FrameHeader {
+                sequence: n,
+                game_time_unix_ms: n as i64 * 500,
+            }),
+            game: Some(GameFrame {
+                state: 3,
+                ..Default::default()
+            }),
+            actor: Some(ActorFrame {
+                state: Some(ActorState {
+                    crew_role: 1,
+                    locomotion: 3,
+                    uec_balance: 9_007_199_254_740_993 + n as i64,
+                    tracked_contract: Some(ActorContract {
+                        revision: 1,
+                        details: (n == 1).then(|| ContractDetails {
+                            title: "任务".into(),
+                            ..Default::default()
+                        }),
+                    }),
+                    location: Some(ActorLocation {
+                        hierarchy: vec![place.clone()],
+                        jurisdiction: Some(place),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                vitals: Some(ActorVitals {
+                    heart_rate: 70.,
+                    health: Some(gauge),
+                    oxygen: Some(gauge),
+                    hunger: Some(gauge),
+                    thirst: Some(gauge),
+                    body_temperature: Some(gauge),
+                    ..Default::default()
+                }),
+                environment: Some(ActorEnvironment::default()),
+            }),
+            vehicle: Some(VehicleFrame {
+                state: Some(VehicleState {
+                    class_name: "mock".into(),
+                    health: Some(1.),
+                    doors: Some(VehicleDoorState {
+                        open_state: 1,
+                        lock_state: 1,
+                    }),
+                    shields: Some(VehicleShields {
+                        level: 0.5,
+                        faces: vec![0.8, 0.1],
+                    }),
+                    power: Some(VehiclePowerState {
+                        weapons: true,
+                        ..Default::default()
+                    }),
+                    flight: Some(VehicleFlight {
+                        state: Some(VehicleFlightState {
+                            gear: Some(3),
+                            ..Default::default()
+                        }),
+                        settings: Some(VehicleFlightSettings {
+                            ifcs_cruise_mode: Some(switch),
+                            ifcs_g_safe: Some(switch),
+                            ifcs_speed_limiter: Some(switch),
+                            ifcs_coupled: Some(switch),
+                            ..Default::default()
+                        }),
+                        instruments: Some(VehicleFlightInstruments {
+                            speed: 100.,
+                            vertical_speed_indicator: -6.,
+                            radar_altitude: 20.,
+                            altitude: Some(f32::MAX),
+                            quantum_fuel: Some(0.75),
+                            g_meter: Some(gauge),
+                            boost: Some(VehicleThrusterBoost::default()),
+                            ..Default::default()
+                        }),
+                    }),
+                    ..Default::default()
+                }),
+            }),
+            weapons: Some(WeaponsFrame {
+                countermeasures: vec![Countermeasures {
+                    r#type: 1,
+                    amount: 8,
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn native_alarms_statistics_and_event_boundaries() {
+        let mut session = Session::default();
+        session.accept(&sample(1));
+        assert!(session.snapshot.alarms.is_empty());
+        let mut next = sample(2);
+        next.weapons.as_mut().unwrap().countermeasures[0].amount = 5;
+        session.accept(&next);
+        let snap = &session.snapshot;
+        assert_eq!(snap.alarms, ["近地下降过快", "后盾过低", "诱饵弹余量低"]);
+        assert_eq!(snap.view, "combat");
+        assert_eq!(snap.stats.distance, Some(50.));
+        assert_eq!(snap.stats.uec.as_deref(), Some("1"));
+        assert_eq!(snap.stats.decoy, Some(3));
+        assert_eq!(snap.stats.noise, None);
+        assert!(snap.state.altitude.is_none());
+        assert_eq!(snap.state.contract.as_ref().unwrap().title, "任务");
+        assert_eq!(snap.state.display["switches"]["coupled"], true);
+        assert_eq!(snap.state.display["path"][0], "合成地点");
+        assert!(!session.accept(&next));
+        assert_eq!(session.snapshot.stats.online, 0.5);
+        let mut landing = sample(3);
+        let ship = landing.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+        ship.flight
+            .as_mut()
+            .unwrap()
+            .state
+            .as_mut()
+            .unwrap()
+            .is_landed = true;
+        ship.health = Some(0.);
+        ship.shields.as_mut().unwrap().faces[1] = 0.22;
+        session.accept(&landing);
+        assert!(session.snapshot.state.faces[1].low);
+        assert!(session.snapshot.log.iter().any(|e| e["kind"] == "着陆"));
+        assert_eq!(session.snapshot.incident.len(), 2);
+        session.accept(&sample(6));
+        assert!(session.snapshot.alarms.is_empty());
+        assert_eq!(session.snapshot.stats.distance, Some(50.));
+        assert_eq!(session.snapshot.history.last().unwrap()["break"], true);
+        let mut menu = sample(7);
+        menu.game.as_mut().unwrap().state = 1;
+        session.accept(&menu);
+        assert!(session.snapshot.state.heart.is_none());
+        assert!(session.snapshot.state.key.is_none());
+        assert_eq!(session.snapshot.view, "perf");
+    }
+    #[test]
+    fn native_quantum_and_rescue_reset_on_fresh_evidence_only() {
+        let mut session = Session::default();
+        for n in 1..=2 {
+            let mut f = sample(n);
+            let v = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+            v.quantum_travel = Some(VehicleQuantumTravel {
+                state: 4,
+                eta_seconds: Some(10.),
+                remaining_distance_m: Some(100.),
+                ..Default::default()
+            });
+            if n == 2 {
+                v.flight
+                    .as_mut()
+                    .unwrap()
+                    .instruments
+                    .as_mut()
+                    .unwrap()
+                    .quantum_fuel = Some(0.5);
+            }
+            session.accept(&f);
+            assert_eq!(session.snapshot.view, "quantum");
+            assert_eq!(session.snapshot.alarms, ["量子航行即将抵达"]);
+        }
+        assert_eq!(session.snapshot.trip, Some(25.));
+        session.accept(&sample(3));
+        assert!(session.snapshot.state.shield_paused);
+        for n in 4..=7 {
+            let mut f = sample(n);
+            f.actor.as_mut().unwrap().state.as_mut().unwrap().locomotion = 1;
+            if n == 4 {
+                f.events = Some(EventsFrame {
+                    events: vec![GameEvent { r#type: 6 }],
+                });
+            }
+            session.accept(&f);
+            assert_eq!(session.snapshot.view, "life");
+            assert_eq!(session.snapshot.state.down, n < 7);
+            assert!(session.snapshot.state.key.is_none());
+        }
+        assert_eq!(session.snapshot.log[0]["text"], "恢复行动能力（推断）");
+        session.disconnect();
+        for n in 1..=140 {
+            session.accept(&sample(n));
+            session.snapshot.record("测试", "合成");
+        }
+        assert_eq!(session.snapshot.history.len(), 61);
+        assert_eq!(session.snapshot.log.len(), 100);
+        assert!(session.snapshot.dropped >= 40);
+        assert!(session
+            .snapshot
+            .log
+            .windows(2)
+            .all(|p| p[0]["id"].as_u64().unwrap() == p[1]["id"].as_u64().unwrap() + 1));
+    }
 }
