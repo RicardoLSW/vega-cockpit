@@ -234,6 +234,23 @@ async fn action_service_denial_does_not_drop_telemetry() {
 }
 
 #[tokio::test]
+async fn a_removed_action_cannot_run_in_the_periodic_refresh_window() {
+    let server = MockServer::builder()
+        .frames((1..=160).map(frame))
+        .actions([("v_lights", "flight")])
+        .start()
+        .await;
+    let feed = Feed::start(server.addr(), String::new(), true);
+    server.wait_for_frames_sent(4, Duration::from_secs(4)).await;
+    let batch = feed.drain();
+    assert!(batch.armed);
+    server.reconfigure(|b| b.list_actions = sc_telemetry_mock::ListActions::Ok(vec![]));
+    assert!(feed.tap("v_lights", 0, batch.epoch).await.is_err());
+    assert!(server.counters().trigger_calls.is_empty());
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn incomplete_frame_is_not_a_connection() {
     let server = MockServer::builder()
         .frames([TelemetryStreamResponse {
