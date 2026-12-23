@@ -602,6 +602,48 @@ mod tests {
         }
     }
     #[test]
+    fn cockpit_requires_version_and_separates_legacy_pairing() {
+        let hub = Hub {
+            book: Mutex::default(),
+            frames: broadcast::channel(2).0,
+        };
+        let code = hub
+            .book
+            .lock()
+            .unwrap()
+            .issue(Instant::now())
+            .unwrap()
+            .code
+            .clone();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-vega-pair", code.parse().unwrap());
+        headers.insert("x-vega-version", "4".parse().unwrap());
+        assert_eq!(
+            pair_v3(&hub, &headers).status(),
+            StatusCode::UPGRADE_REQUIRED
+        );
+        headers.insert("x-vega-version", "3".parse().unwrap());
+        let paired = pair_v3(&hub, &headers);
+        assert_eq!(paired.status(), StatusCode::NO_CONTENT);
+        let cookie = header_value(paired.headers(), "set-cookie");
+        assert!(cookie.starts_with("__Host-vega3="));
+        assert!(cookie.contains("HttpOnly; Secure; SameSite=Strict"));
+        assert_eq!(pair_v3(&hub, &headers).status(), StatusCode::FORBIDDEN);
+        let key = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
+        let mut book = hub.book.lock().unwrap();
+        assert!(book.lookup(key, Instant::now()).is_none());
+        assert!(!book.cockpit(key, Instant::now()).unwrap().approved);
+        let code = book.issue(Instant::now()).unwrap().code.clone();
+        let old = book.claim(&code, "phone", Instant::now()).unwrap();
+        assert!(book.cockpit(&old, Instant::now()).is_none());
+        drop(book);
+        headers.insert("cookie", cookie.parse().unwrap());
+        assert_eq!(leave_v3(&hub, &headers).status(), StatusCode::NO_CONTENT);
+        let mut book = hub.book.lock().unwrap();
+        assert!(book.cockpit(key, Instant::now()).is_none());
+        assert!(book.lookup(&old, Instant::now()).is_some());
+    }
+    #[test]
     fn displays_receive_confirmed_shield_flags_not_private_fields() {
         let packet = public_frame(&json!({"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}})).unwrap();
         let frame: serde_json::Value = serde_json::from_str(&packet).unwrap();
