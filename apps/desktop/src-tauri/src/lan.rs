@@ -88,6 +88,7 @@ pub fn lan_addresses() -> Result<Vec<Ipv4Addr>, &'static str> {
 #[derive(Default)]
 struct Host {
     revision: u64,
+    status: Option<&'static str>,
     server: Option<Server>,
 }
 #[derive(Default, Clone)]
@@ -97,6 +98,7 @@ impl Lan {
         let mut h = self.0.lock().unwrap();
         h.revision += 1;
         h.server.take();
+        h.status = None;
     }
 }
 struct Server {
@@ -115,6 +117,8 @@ impl Drop for Server {
 }
 struct Hub {
     book: Mutex<Book>,
+    // Only connection state is retained across subscriptions, never an old frame.
+    status: Mutex<Option<&'static str>>,
     frames: broadcast::Sender<(Instant, Arc<str>)>,
 }
 
@@ -177,6 +181,19 @@ pub async fn lan_start(
     address: Ipv4Addr,
     confirmed: bool,
 ) -> Result<Report, &'static str> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "本机证书目录不可用")?
+        .join("display-tls");
+    open(&lan, address, confirmed, dir).await
+}
+pub(crate) async fn open(
+    lan: &Lan,
+    address: Ipv4Addr,
+    confirmed: bool,
+    dir: std::path::PathBuf,
+) -> Result<Report, &'static str> {
     if !confirmed {
         return Err("请先确认仅共享给自己的设备");
     }
@@ -195,11 +212,6 @@ pub async fn lan_start(
         }
         h.revision
     };
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "本机证书目录不可用")?
-        .join("display-tls");
     let creds = tokio::task::spawn_blocking(move || tls::prepare(address, &dir))
         .await
         .map_err(|_| "无法初始化证书")??;
@@ -209,12 +221,22 @@ pub async fn lan_start(
         return Err("会话已切换，未启用共享");
     }
     let report = server.report(true)?;
+    *server.hub.status.lock().unwrap() = h.status;
     h.server = Some(server);
     Ok(report)
 }
 #[tauri::command]
 pub fn lan_manage(
     lan: tauri::State<'_, Lan>,
+    id: String,
+    action: String,
+    device: Option<String>,
+    panel: Option<String>,
+) -> Result<Option<Report>, &'static str> {
+    manage(&lan, id, action, device, panel)
+}
+pub(crate) fn manage(
+    lan: &Lan,
     id: String,
     action: String,
     device: Option<String>,
@@ -251,6 +273,13 @@ pub fn lan_export(
     id: String,
 ) -> Result<String, &'static str> {
     let dir = app.path().download_dir().map_err(|_| "下载目录不可用")?;
+    export(&lan, id, dir)
+}
+pub(crate) fn export(
+    lan: &Lan,
+    id: String,
+    dir: std::path::PathBuf,
+) -> Result<String, &'static str> {
     let h = lan.0.lock().unwrap();
     let server = h.server.as_ref().filter(|s| s.id == id).ok_or(NO_SERVER)?;
     let filename = format!(
@@ -368,13 +397,15 @@ impl Lan {
         Some((approved, book.devices.len() - approved))
     }
     pub fn publish(&self, snapshot: &crate::session::Snapshot) -> Result<(), &'static str> {
-        let h = self.0.lock().unwrap();
+        let mut h = self.0.lock().unwrap();
+        h.status = Some(snapshot.status);
         let Some(s) = h.server.as_ref() else {
             return Ok(());
         };
         if s.task.is_finished() {
             return Err(NO_SERVER);
         }
+        *s.hub.status.lock().unwrap() = Some(snapshot.status);
         let payload = public_frame(&snapshot.public_input())?;
         let _ = s.hub.frames.send((Instant::now(), payload));
         Ok(())
@@ -387,36 +418,79 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
 }
-fn claim(hub: &Hub, headers: &HeaderMap) -> Response {
+const COCKPIT: &str = "__Host-vega3=";
+fn key<'a>(headers: &'a HeaderMap, cookie: &str) -> &'a str {
+    header_value(headers, "cookie")
+        .split(';')
+        .find_map(|c| c.trim().strip_prefix(cookie))
+        .unwrap_or("")
+}
+fn compatible(headers: &HeaderMap) -> bool {
+    header_value(headers, "x-vega-version") == "3"
+}
+fn leave_v3(hub: &Hub, headers: &HeaderMap) -> Response {
+    if !compatible(headers) {
+        return StatusCode::UPGRADE_REQUIRED.into_response();
+    }
+    let mut book = hub.book.lock().unwrap();
+    if let Some(device) = book.cockpit(key(headers, COCKPIT), Instant::now()) {
+        book.devices.retain(|d| d.id != device.id);
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(
+            header::SET_COOKIE,
+            format!("{COCKPIT}; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict"),
+        )],
+    )
+        .into_response()
+}
+fn pair_v3(hub: &Hub, headers: &HeaderMap) -> Response {
+    if !compatible(headers) {
+        return StatusCode::UPGRADE_REQUIRED.into_response();
+    }
+    claim(hub, headers, COCKPIT)
+}
+fn claim(hub: &Hub, headers: &HeaderMap, cookie: &str) -> Response {
     let token = header_value(headers, "x-vega-pair");
     let class = header_value(headers, "x-vega-device");
     if token.is_empty() {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let Ok(key) = hub.book.lock().unwrap().claim(token, class, Instant::now()) else {
+    let mut book = hub.book.lock().unwrap();
+    let result = if cookie == COCKPIT {
+        book.claim_for(token, class, Instant::now(), true)
+    } else {
+        book.claim(token, class, Instant::now())
+    };
+    let Ok(key) = result else {
         return StatusCode::FORBIDDEN.into_response();
     };
     (
         StatusCode::NO_CONTENT,
         [(
             header::SET_COOKIE,
-            format!("{COOKIE}{key}; Path=/; HttpOnly; Secure; SameSite=Strict"),
+            format!("{cookie}{key}; Path=/; HttpOnly; Secure; SameSite=Strict"),
         )],
     )
         .into_response()
 }
-fn live(hub: Arc<Hub>, headers: HeaderMap) -> Response {
-    let key = header_value(&headers, "cookie")
-        .split(';')
-        .find_map(|c| c.trim().strip_prefix(COOKIE))
-        .unwrap_or("")
-        .to_owned();
+fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
+    if cookie == COCKPIT && !compatible(&headers) {
+        return StatusCode::UPGRADE_REQUIRED.into_response();
+    }
+    let key = key(&headers, cookie).to_owned();
+    let lookup = if cookie == COCKPIT {
+        Book::cockpit
+    } else {
+        Book::lookup
+    };
     let mut frames = hub.frames.subscribe();
     let stream = async_stream::stream! {
         let mut version = None;
         let mut last: Option<Instant> = None;
         loop {
-            let slot = hub.book.lock().unwrap().lookup(&key, Instant::now());
+            let slot = lookup(&mut hub.book.lock().unwrap(), &key, Instant::now());
             let Some(slot) = slot else {
                 yield Ok::<Event, Infallible>(Event::default().event("denied").data("closed"));
                 break;
@@ -426,17 +500,25 @@ fn live(hub: Arc<Hub>, headers: HeaderMap) -> Response {
                 if slot.approved && last.is_none() { frames = hub.frames.subscribe(); }
                 version = Some(slot.revision);
                 yield Ok(Event::default().event("access").data(serde_json::to_string(&slot).unwrap()));
+                if cookie == COCKPIT && slot.approved && last.is_none() {
+                    let status = *hub.status.lock().unwrap();
+                    if let Some(status) = status.filter(|s| *s != "connected") {
+                        yield Ok(Event::default().event("status").data(status));
+                    }
+                    last = Some(Instant::now());
+                }
             }
             // A slow reader gets an explicit gap, not an unbounded replay or silent
             // loss of a short-lived alarm between two ordinary snapshots.
             match timeout(Duration::from_millis(600), frames.recv()).await {
                 Ok(Ok((at, payload))) if slot.approved && at.elapsed() < Duration::from_secs(2) => {
-                    if hub.book.lock().unwrap().lookup(&key, Instant::now()).is_none() { continue; }
+                    if lookup(&mut hub.book.lock().unwrap(), &key, Instant::now()).is_none() { continue; }
                     last = Some(at);
                     yield Ok(Event::default().event("frame").data(payload.as_ref()));
                 }
                 Ok(Ok(_)) if !slot.approved => continue,
                 Err(_) if last.is_none_or(|at| at.elapsed() < Duration::from_secs(2)) => continue,
+                Err(_) if cookie == COCKPIT && hub.status.lock().unwrap().is_some_and(|s| s != "connected") => continue,
                 _ => {
                     yield Ok(Event::default().event("stale").data("stale"));
                     break;
@@ -444,15 +526,24 @@ fn live(hub: Arc<Hub>, headers: HeaderMap) -> Response {
             }
         }
     };
-    Sse::new(stream).into_response()
+    Sse::new(stream)
+        .keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(1)))
+        .into_response()
 }
 
 fn routes(origin: String, hub: Arc<Hub>) -> Router {
     let pair = hub.clone();
+    let cockpit_pair = hub.clone();
+    let cockpit_leave = hub.clone();
+    let cockpit_live = hub.clone();
     let host = origin.trim_start_matches("https://").to_owned();
     let mut app=crate::mirror::assets(true)
-        .route("/pair",post(move|headers:HeaderMap|async move{claim(&pair,&headers)}))
-        .route("/live",get(move|headers:HeaderMap|async move{live(hub,headers)}))
+        .route("/api/v3/protocol",get(||async{axum::Json(json!({"version":3,"access":"display"}))}))
+        .route("/api/v3/pair",post(move|headers:HeaderMap|async move{pair_v3(&cockpit_pair,&headers)}))
+        .route("/api/v3/leave",post(move|headers:HeaderMap|async move{leave_v3(&cockpit_leave,&headers)}))
+        .route("/api/v3/live",get(move|headers:HeaderMap|async move{live(cockpit_live,headers,COCKPIT)}))
+        .route("/pair",post(move|headers:HeaderMap|async move{claim(&pair,&headers,COOKIE)}))
+        .route("/live",get(move|headers:HeaderMap|async move{live(hub,headers,COOKIE)}))
         .route("/manifest.webmanifest",get(||async{
             ([(header::CONTENT_TYPE,"application/manifest+json")],json!({
              "name":"VEGA · 只读副屏","short_name":"VEGA","start_url":"/","scope":"/","display":"standalone","lang":"zh-CN",
@@ -475,6 +566,13 @@ fn routes(origin: String, hub: Arc<Hub>) -> Router {
             url,
             get(move || async move { ([(header::CONTENT_TYPE, "image/png")], bytes) }),
         );
+    }
+    // Only the packaged static Flutter bundle, never the working directory or app data.
+    if let Ok(exe) = std::env::current_exe() {
+        let web = exe.with_file_name("cockpit-web");
+        if web.join("index.html").is_file() {
+            app = app.nest_service("/v3", tower_http::services::ServeDir::new(web));
+        }
     }
     app.layer(middleware::from_fn(move |req: Request, next: Next| {
         let request_origin = header_value(req.headers(), "origin");
@@ -505,6 +603,7 @@ async fn start(network: Network, creds: tls::Credentials) -> Result<Server, &'st
     let origin = format!("https://{}", socket.local_addr().map_err(|_| "地址不可用")?);
     let hub = Arc::new(Hub {
         book: Mutex::default(),
+        status: Mutex::default(),
         frames: broadcast::channel(32).0,
     });
     hub.book.lock().unwrap().issue(Instant::now())?;
@@ -605,6 +704,7 @@ mod tests {
     fn cockpit_requires_version_and_separates_legacy_pairing() {
         let hub = Hub {
             book: Mutex::default(),
+            status: Mutex::default(),
             frames: broadcast::channel(2).0,
         };
         let code = hub

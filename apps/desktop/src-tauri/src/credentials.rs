@@ -20,15 +20,18 @@ pub trait Vault: Send + Sync {
 }
 
 pub fn local(_app: &tauri::App) -> Option<Box<dyn Vault>> {
+    use tauri::Manager;
+    for_dir(&_app.path().app_local_data_dir().ok()?)
+}
+
+pub fn for_dir(_dir: &std::path::Path) -> Option<Box<dyn Vault>> {
     #[cfg(windows)]
     {
-        use tauri::Manager;
-        // Isolated WebView2 mock runs must never open a player's saved connection.
+        // Isolated mock runs must never open a player's saved connection.
         if std::env::var_os("VEGA_DISABLE_SAVED_LINK").is_some() {
             return None;
         }
-        let dir = _app.path().app_local_data_dir().ok()?;
-        Some(Box::new(WindowsVault(dir.join("telemetry.dpapi"))))
+        Some(Box::new(WindowsVault(_dir.join("telemetry.dpapi"))))
     }
     #[cfg(not(windows))]
     None

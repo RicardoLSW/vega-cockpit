@@ -1,0 +1,166 @@
+import 'dart:async';
+
+import 'package:cockpit/main.dart';
+import 'package:cockpit/model.dart';
+import 'package:cockpit/panel.dart';
+import 'package:cockpit/remote.dart';
+import 'package:cockpit/settings.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class Peripheral extends Session {
+  @override
+  bool get desktop => false;
+}
+
+class FakeHost implements LocalHost {
+  @override
+  void Function()? stopped;
+  @override
+  Future<void> quit() async {}
+  @override
+  void summary(String text) {}
+  final calls = <String>[];
+  @override
+  Future<dynamic> request(String op, [Json args = const {}]) async {
+    calls.add(op);
+    return switch (op) {
+      'hello' => {'version': 3, 'vault': true},
+      'addresses' => ['192.168.0.2'],
+      'share' => {
+        'id': 'mock',
+        'origin': 'https://127.0.0.1:45454',
+        'fingerprint': 'synthetic',
+        'invite': {'code': 'synthetic'},
+        'devices': [
+          {'label': '平板', 'proof': 'synthetic', 'approved': false, 'id': 'one'},
+        ],
+      },
+      'read' => Completer<Json>().future,
+      _ => null,
+    };
+  }
+}
+
+void main() {
+  testWidgets(
+    'mobile does not expose a game passphrase or enable submit without trust',
+    (tester) async {
+      await tester.pumpWidget(MainApp(session: Peripheral()));
+      await tester.pumpAndSettle();
+      expect(find.text('连接游戏'), findsNothing);
+      expect(find.text('选择电脑导出的 .cer 证书'), findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'host validates port, only shares on explicit confirmation and supports forget',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final pipe = FakeHost();
+      final link = Session();
+      await link.run(() => link.startup(pipe));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ListenableBuilder(
+            listenable: link,
+            builder: (_, child) => Settings(session: link, close: () {}),
+          ),
+        ),
+      );
+      Future<void> tap(String text) async {
+        final button = find.text(text);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(find.byType(TextField).first, '0');
+      await tap('连接游戏');
+      expect(pipe.calls, ['hello']);
+      expect(find.textContaining('端口须'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, '12345');
+      await tap('记住本机口令，下次只读连接');
+      await tap('连接游戏');
+      expect(pipe.calls, contains('connect'));
+      await tap('查找私网地址');
+      expect(pipe.calls, isNot(contains('share')));
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      await tap('开启共享并生成邀请');
+      expect(pipe.calls, contains('share'));
+      expect(find.textContaining('/v3/'), findsOneWidget);
+      await tap('核对一致，确认配对');
+      expect(pipe.calls, contains('devices'));
+      await tap('断开游戏并停止共享');
+      await tap('忘记本机口令');
+      expect(pipe.calls.last, 'forget');
+      await tester.pumpWidget(const SizedBox());
+      link.dispose();
+    },
+  );
+  testWidgets(
+    'navigation, live warnings, independent halves, ship change and travel',
+    (tester) async {
+      final screen = ScreenModel();
+      void send(int phase, {String key = 'A', double? calibration}) =>
+          screen.receive({
+            'status': 'connected',
+            'view': 'flight',
+            'alarms': ['合成告警'],
+            'state': {
+              'seated': true,
+              'key': key,
+              'speed': key == 'A' ? 777 : 0,
+              'phase': phase,
+              'spool': 100,
+              'calibration': calibration,
+              'eta': 61,
+              'faces': [
+                {'name': '全向', 'value': 92},
+              ],
+              'power': {'engines': false},
+              'uec': '9007199254740993',
+              'crime': 0,
+            },
+          });
+      send(1);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: screen, remote: false, onSettings: () {}),
+        ),
+      );
+      expect(find.text('9007199254740993 UEC'), findsOneWidget);
+      expect(find.text('777'), findsOneWidget);
+      send(3, key: 'B', calibration: 100);
+      await tester.pump();
+      expect(find.text('777'), findsNothing);
+      expect(find.text('两项已就绪'), findsOneWidget);
+      send(3, key: 'B');
+      await tester.pump();
+      expect(find.text('两项已就绪'), findsNothing);
+      send(4);
+      await tester.pump();
+      expect(find.text('00:01:01'), findsOneWidget);
+      for (final id in stations.keys) {
+        await tester.tap(find.text(stations[id]!).last);
+        await tester.pumpAndSettle();
+        expect(screen.pinned, id);
+        expect(find.text('合成告警'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(find.text('已固定'));
+      await tester.pump();
+      expect(screen.pinned, isNull);
+      expect(clock(-5), '—');
+    },
+  );
+}

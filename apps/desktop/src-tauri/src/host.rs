@@ -235,6 +235,18 @@ impl Host {
         view["sharing"] = json!(self.display.active());
         Ok(view)
     }
+    // Same Rust reducer as LAN, without the action catalogue, history or a second reader.
+    pub async fn cockpit(&self) -> Result<Value> {
+        let _ = timeout(Duration::from_millis(200), self.changed.notified()).await;
+        let mut run = self.run.lock().unwrap();
+        if run.pump.is_none() {
+            return Err("连接已关闭");
+        }
+        Ok(
+            json!({"frame":run.session.snapshot.public_input(),"credential":run.credential.take(),
+            "warning":run.error.take(),"devices":self.lan.summary()}),
+        )
+    }
     pub fn summary(&self) -> String {
         let run = self.run.lock().unwrap();
         let status = if run.pump.is_some() {
