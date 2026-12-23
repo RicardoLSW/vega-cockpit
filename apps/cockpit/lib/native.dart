@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:tray_manager/tray_manager.dart';
@@ -10,6 +11,10 @@ import 'package:window_manager/window_manager.dart';
 import 'model.dart';
 
 bool get desktop => Platform.isWindows;
+const _alerts = MethodChannel('vega/local-alerts');
+Future<bool> output(String method, Object? value) async =>
+    await _alerts.invokeMethod<bool>(method, value) ?? false;
+
 bool trustFailure(Object error) => error is TlsException;
 http.Client client(List<int> ca) {
   // Trust only the root transferred by the player, never an unverified leaf.

@@ -1,3 +1,7 @@
+import 'dart:io' show ProcessInfo;
+
+import 'package:cockpit/reminders.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cockpit/model.dart';
 import 'package:cockpit/panel.dart';
 import 'package:cockpit/wings.dart';
@@ -85,6 +89,218 @@ Json packet(int second, [Json overrides = const {}]) => {
 };
 
 void main() {
+  test('one host edge, priority, cancellation and no game calls', () async {
+    final calls = <(String, Object?)>[];
+    final alerts = Reminders((method, arg) async {
+      calls.add((method, arg));
+      return true;
+    });
+    final m = ScreenModel(reminders: alerts)
+      ..sendAction = (_) => fail('unsolicited action');
+    addTearDown(m.dispose);
+    m.receive(packet(0));
+    expect(calls, isEmpty);
+    alerts.setVoice(true);
+    alerts.setVibration(true);
+    await Future<void>.delayed(Duration.zero);
+    calls.clear();
+    m.receive(
+      packet(0, {
+        'feedback': {'gunfire': 0},
+      })..['alarms'] = [],
+    );
+    m.receive(
+      packet(1, {
+        'feedback': {'gunfire': .5},
+      }),
+    );
+    m.receive(
+      packet(1, {
+        'feedback': {'gunfire': .5},
+      }),
+    );
+    m.receive(
+      packet(2, {
+        'feedback': {'gunfire': .8},
+      }),
+    );
+    m.receive(
+      packet(3)
+        ..['notices'] = [
+          {'time': 1800000003000, 'text': '舰体受击', 'alarm': true},
+        ],
+    );
+    expect(calls, [('speak', '导弹来袭，请采取对抗措施'), ('vibrate', 80)]);
+    m.receive(packet(4)..['alarms'] = ['舰体受击']);
+    expect(calls.last, ('speak', null));
+    m.receive(packet(5)); // Re-entry during cooldown: no new host edge.
+    expect(calls.length, 3);
+    m.clear('撤权');
+    expect(calls.last, ('vibrate', 0));
+    expect(m.live.timeline, isEmpty);
+    expect(m.live.pulse, isEmpty);
+  });
+  testWidgets('speech timeout cancels a slow native initializer', (
+    tester,
+  ) async {
+    final calls = <Object?>[];
+    final alerts = Reminders((_, value) async {
+      calls.add(value);
+      if (value != null) await Future<void>.delayed(const Duration(seconds: 5));
+      return true;
+    });
+    addTearDown(alerts.dispose);
+    alerts.setVoice(true);
+    await tester.pump(const Duration(seconds: 4));
+    expect(alerts.voice, isFalse);
+    expect(calls.last, isNull);
+    await tester.pump(const Duration(seconds: 1));
+  });
+  test('a delayed batch does not replay cleared or stale alerts', () {
+    final calls = <Object?>[];
+    final alerts = Reminders((_, arg) async {
+      calls.add(arg);
+      return true;
+    });
+    final m = ScreenModel(reminders: alerts);
+    addTearDown(m.dispose);
+    alerts.setVoice(true);
+    m.receive(packet(0));
+    final old = packet(1)['notices'];
+    m.receive(packet(6)..['notices'] = old);
+    expect(calls, ['中文告警已开启', null]);
+    m.receive(
+      packet(7)
+        ..['alarms'] = ['舰体受击']
+        ..['notices'] = [
+          {'time': 1800000006700, 'text': '导弹来袭，请采取对抗措施', 'alarm': true},
+          {'time': 1800000007000, 'text': '舰体受击', 'alarm': true},
+        ],
+    );
+    expect(calls.last, '舰体受击');
+  });
+  test(
+    'missing hardware or offline voice leaves visual alerts intact',
+    () async {
+      final alerts = Reminders((_, _) async => false)
+        ..setVoice(true)
+        ..setVibration(true);
+      addTearDown(alerts.dispose);
+      await Future<void>.delayed(Duration.zero);
+      expect(alerts.voice, isFalse);
+      expect(alerts.vibration, isFalse);
+      expect(alerts.voiceHint, contains('离线'));
+      expect(alerts.vibrationHint, isNotEmpty);
+    },
+  );
+  test('two screens share only incoming state, samples bound memory and preserve gaps', () {
+    final a = ScreenModel()..select('life'), b = ScreenModel();
+    addTearDown(a.dispose);
+    addTearDown(b.dispose);
+    for (int i = 0; i < 80; i++) {
+      final p = packet(i, {if (i == 78) 'heart': null})
+        ..['notices'] = [
+          {'time': 1800000000000 + i * 1000, 'text': '样本 $i', 'alarm': false},
+        ];
+      a.receive(p);
+      b.receive(p);
+    }
+    expect(a.station, 'life');
+    expect(b.station, 'combat');
+    expect(a.live.pulse.length, 60);
+    expect(a.live.pulse.elementAt(58).bpm, isNull);
+    expect(a.live.timeline.length, 24);
+    expect(a.live.timeline.first.text, '样本 79');
+    expect(a.live.timeline.toList(), b.live.timeline.toList());
+    a.receive(packet(80, {'scene': 2})..['noticeGap'] = true);
+    expect(a.live.timeline.single.text, contains('不完整'));
+    expect(a.live.pulse.length, 1);
+    b.receive({'status': 'stale'});
+    expect(b.live.timeline, isEmpty);
+    expect(b.live.delta, isEmpty);
+    b.receive(packet(82));
+    expect(b.live.pulse.length, 1);
+  });
+  testWidgets(
+    'circuit drill-down, BPM inspection freezes only the trace and table',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final m = ScreenModel()
+        ..setMotion(false)
+        ..select('engineering')
+        ..receive(packet(0));
+      addTearDown(m.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: m, remote: true, onSettings: () {}),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('circuit-1')));
+      await tester.pump();
+      expect(find.textContaining('02  引擎'), findsOneWidget);
+      m.select('life');
+      m.receive(packet(1));
+      m.receive(packet(2));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('样本表'));
+      await tester.pump();
+      tester.widget<Slider>(find.byType(Slider)).onChanged!(0);
+      await tester.pump();
+      m.receive(packet(3));
+      await tester.pump();
+      expect(find.textContaining('检查　'), findsOneWidget);
+      expect(find.textContaining('›  '), findsWidgets);
+      expect(find.textContaining('   83 BPM'), findsNothing);
+      expect(find.text('83 BPM'), findsWidgets);
+      await tester.tap(find.text('回到实时'));
+      await tester.pump();
+      expect(find.textContaining('   83 BPM'), findsWidgets);
+      m.receive(packet(4, {'seated': false, 'heart': null}));
+      await tester.pump();
+      expect(find.textContaining('等待心率样本'), findsOneWidget);
+    },
+  );
+  if (const bool.fromEnvironment('VEGA_STATION_BENCH')) {
+    testWidgets('station pump sample, synthetic 20 Hz timestamps', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final m = ScreenModel()..setMotion(false);
+      addTearDown(m.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: m, remote: true, onSettings: () {}),
+        ),
+      );
+      int i = 0;
+      for (final station in [
+        'combat',
+        'engineering',
+        'quantum',
+        'mission',
+        'life',
+        'perf',
+      ]) {
+        m.select(station);
+        final samples = <int>[];
+        for (int j = 0; j < 110; j++, i++) {
+          final frame = packet(i ~/ 20, {'time': 1800000000000 + i * 50})
+            ..['notices'] = [];
+          final elapsed = Stopwatch()..start();
+          m.receive(frame);
+          await tester.pump(const Duration(milliseconds: 50));
+          if (j >= 10) samples.add(elapsed.elapsedMicroseconds);
+        }
+        samples.sort();
+        debugPrint(
+          'BENCH $station n=100 p50=${samples[49]}us p95=${samples[94]}us ${kIsWeb ? '' : 'rss=${ProcessInfo.currentRss}B'}',
+        );
+      }
+    });
+  }
+
   for (final remote in [false, true]) {
     testWidgets(
       'same live sequence, portrait and landscape (remote: $remote)',
@@ -132,11 +348,6 @@ void main() {
           }.entries) {
             m.select(entry.key);
             await tester.pumpAndSettle();
-            expect(
-              tester.takeException(),
-              isNull,
-              reason: '${entry.key}: $size',
-            );
             for (final text in entry.value) {
               expect(
                 find.textContaining(text),
@@ -145,16 +356,18 @@ void main() {
               );
             }
             expect(find.textContaining('导弹来袭，请采取对抗措施　·　舰体受击'), findsOneWidget);
-            if (entry.key == 'life' || entry.key == 'mission')
+            if (entry.key == 'life' || entry.key == 'mission') {
               expect(
                 find.textContaining('9,007,199,254,740,993'),
                 remote ? findsNothing : findsWidgets,
               );
-            if (entry.key == 'perf')
+            }
+            if (entry.key == 'perf') {
               expect(
                 find.textContaining('private-shard'),
                 remote ? findsNothing : findsOneWidget,
               );
+            }
           }
         }
       },

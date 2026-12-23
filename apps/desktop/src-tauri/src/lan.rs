@@ -343,7 +343,7 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
         "approach sinkWarning landed gear speed heading altitude radar vertical density g hydrogen quantum boost ",
         "hull shield missile hit prox decoy noise preset phase spool calibration destination eta remaining ",
         "jurisdiction safe heart health oxygen food water temperature intoxication pressure gravity external ",
-        "radiation breathable recovery down"));
+        "radiation breathable recovery down aid scene shieldPaused tracking"));
     state["power"]=fields(&s["power"],"powerplants engines weapons coolers life_support gravity_generators sensors shield_generators shield_emitters");
     state["indicators"] = fields(
         &s["indicators"],
@@ -365,7 +365,10 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
             "fps frame_time_ms main_thread_ms render_thread_ms gpu_ms",
         );
         state["debug"]["vram"] = fields(&debug["vram"], "used_mb budget_mb");
-        state["debug"]["server"] = fields(&debug["server"], "fps hitch_count");
+        state["debug"]["server"] = fields(
+            &debug["server"],
+            "fps hitch_count min_frame_time_ms max_frame_time_ms",
+        );
         state["debug"]["network"] = fields(
             &debug["network"],
             "ping_ms packet_loss_percent bits_per_second_in bits_per_second_out",
@@ -389,6 +392,7 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
     }
     let mut result = fields(data, "view trip status");
     result["alarms"] = strings(&data["alarms"]);
+    result["notices"] = list(&data["notices"], "time text alarm");
     result["state"] = state;
     let payload = result.to_string();
     if payload.len() > 131072 {

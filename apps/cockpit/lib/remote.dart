@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'browser.dart' if (dart.library.io) 'native.dart' as platform;
 import 'model.dart';
+import 'reminders.dart';
 
 Uri displayOrigin(String value) {
   const invalid = LinkError('请输入电脑显示的 HTTPS 私网地址与端口');
@@ -274,7 +275,7 @@ class Remote {
 
 /// Coordinates only the current screen. The Rust pump continues when no UI reads.
 class Session extends ChangeNotifier {
-  final screen = ScreenModel();
+  final screen = ScreenModel(reminders: Reminders(platform.output));
   Session() {
     screen.sendAction = (command) async {
       if (!connected || !visible || busy) throw const LinkError('本屏操作已锁定');

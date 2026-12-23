@@ -103,7 +103,7 @@ class _FlightState extends State<FlightInstrument> {
                             height: high,
                             child: tape('速度', 'speed', near ? 2 : 10),
                           ),
-                          Expanded(child: _Ship(f, landing)),
+                          Expanded(child: ShipInstrument(f, landing)),
                           SizedBox(
                             width: side,
                             height: high,
@@ -557,8 +557,8 @@ class _Scale extends CustomPainter {
       old.left != left;
 }
 
-class _Ship extends StatelessWidget {
-  const _Ship(this.f, this.landing);
+class ShipInstrument extends StatelessWidget {
+  const ShipInstrument(this.f, this.landing, {super.key});
   final Frame f;
   final bool landing;
   @override

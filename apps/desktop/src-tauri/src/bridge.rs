@@ -113,7 +113,7 @@ impl Bridge {
                 if refresh && self.deck.is_some() {
                     self.deck = host.local_deck(true);
                 }
-                return host.cockpit(self.deck.as_deref()).await;
+                return host.cockpit(self.deck.as_deref(), refresh).await;
             }
             Request::Summary => return Ok(json!(host.summary())),
             Request::Addresses => return Ok(json!(lan::lan_addresses()?)),

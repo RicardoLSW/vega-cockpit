@@ -56,15 +56,47 @@ class _DemoState extends State<Demo> {
     final now = DateTime(2026, 1, 1, 14, 26, 8).millisecondsSinceEpoch;
     model.receive({
       'status': 'connected',
-      'view': 'flight',
+      'view': scene == 5 ? 'combat' : 'flight',
+      if (scene == 5 && tick == 0)
+        'notices': [
+          for (final text in ['导弹来袭，请采取对抗措施', '后盾过低'])
+            {'time': now, 'text': text, 'alarm': true},
+        ],
       'alarms': landing
           ? ['近地下降过快']
           : scene == 5
-          ? ['导弹来袭 · 后盾 16%　请在游戏内应对']
+          ? ['导弹来袭，请采取对抗措施', '后盾过低']
           : [],
       if (scene == 3) 'trip': 2.4,
       'state': {
         'ship': '游隼 07',
+        'game': 3,
+        'movement': 3,
+        'shieldPaused': quantum,
+        'indicators': {
+          for (final k in [
+            'pwr',
+            'wpn',
+            'thr',
+            'shld',
+            'cool',
+            'qdrv',
+            'radr',
+            'hit',
+            'prox',
+          ])
+            k: 1,
+          'misl': scene == 5 ? 5 : 1,
+        },
+        'feedback': {
+          for (final group in ['angular', 'linear'])
+            group: {
+              for (final axis in ['x', 'y', 'z'])
+                axis: {'resistance': .18, 'damping': .42},
+            },
+          'gunfire': 0,
+          'stick_shaker': 0,
+        },
         'mode': quantum ? 'NAV' : 'SCM',
         'seated': true,
         'pilot': true,
@@ -98,7 +130,13 @@ class _DemoState extends State<Demo> {
         'hit': false,
         'prox': false,
         'weapons': [
-          for (int i = 0; i < 3; i++) {'ready_to_fire': i < 2},
+          for (int i = 0; i < 3; i++)
+            {
+              'name': ['脉冲炮 · 左舷', '脉冲炮 · 右舷', '机腹动能炮'][i],
+              'is_powered': true,
+              'contained_in_preset': i < 2,
+              'ready_to_fire': i < 2,
+            },
         ],
         'faces': [
           for (final (name, n) in [
@@ -119,10 +157,13 @@ class _DemoState extends State<Demo> {
         'spool': math.min(100, 36 + tick * .6),
         'calibration': math.min(100, 14 + tick * .5),
         'eta': math.max(0, 108 - tick * .05),
-        'destination': '弧光星',
+        if (quantum) 'destination': '弧光星',
         'remaining': 7142000000,
         'path': ['斯坦顿', '微科星'],
+        'jurisdiction': '微科集团',
+        'safe': false,
         'contract': {
+          'giver_name': '新巴贝奇物流中心',
           'title': '向新巴贝奇运送物资',
           'current_objective': {'text': '前往星际航空港货运区'},
           'objectives_total': 4,
@@ -133,7 +174,12 @@ class _DemoState extends State<Demo> {
         'oxygen': 99,
         'food': 76,
         'water': 84,
-        'heart': 84,
+        'heart': 84 + (wave * 6).round(),
+        'external': -22.6,
+        'pressure': .89,
+        'gravity': 1,
+        'breathable': true,
+        'intoxication': 0,
         'temperature': 36.8,
         'radiation': .016,
         'crime': 0,
@@ -142,10 +188,27 @@ class _DemoState extends State<Demo> {
           for (final k in switches.keys)
             k: k == 'gear' ? landing : ['coupled', 'gsafe', 'lock'].contains(k),
         },
-        'debug': {
-          'fps': 68,
-          'network': {'ping_ms': 24},
-        },
+        if (!missing)
+          'debug': {
+            'fps': 68 + tick ~/ 20 % 5,
+            'frame_time_ms': 14.7,
+            'main_thread_ms': 8.3,
+            'render_thread_ms': 5.1,
+            'gpu_ms': 12.2,
+            'vram': {'used_mb': 8192, 'budget_mb': 12288},
+            'server': {
+              'fps': 26,
+              'min_frame_time_ms': 21,
+              'max_frame_time_ms': 62,
+              'hitch_count': 0,
+            },
+            'network': {
+              'ping_ms': 24,
+              'packet_loss_percent': 0,
+              'bits_per_second_in': 172200,
+              'bits_per_second_out': 64000,
+            },
+          },
       },
     });
   }

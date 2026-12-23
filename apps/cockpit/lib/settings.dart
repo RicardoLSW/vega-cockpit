@@ -454,6 +454,7 @@ class _SettingsState extends State<Settings> {
                           children: [
                             Expanded(child: Text('仪表动效', style: type(14, dim))),
                             Switch(
+                              key: const ValueKey('instrument-motion'),
                               value: screen.motion,
                               onChanged: (v) =>
                                   setState(() => screen.setMotion(v)),
@@ -470,6 +471,54 @@ class _SettingsState extends State<Settings> {
                               ),
                           ],
                         ),
+                        if (screen.reminders case final alerts?)
+                          ListenableBuilder(
+                            listenable: alerts,
+                            builder: (_, _) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '本屏中文告警 · 仅离线语音',
+                                        style: type(14, dim),
+                                      ),
+                                    ),
+                                    Switch(
+                                      value: alerts.voice,
+                                      onChanged: alerts.setVoice,
+                                    ),
+                                  ],
+                                ),
+                                if (alerts.voiceHint.isNotEmpty)
+                                  Text(alerts.voiceHint, style: type(13, warn)),
+                                if (kIsWeb ||
+                                    defaultTargetPlatform ==
+                                        TargetPlatform.android) ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '开火与失速振动 · 支持的设备',
+                                          style: type(14, dim),
+                                        ),
+                                      ),
+                                      Switch(
+                                        value: alerts.vibration,
+                                        onChanged: alerts.setVibration,
+                                      ),
+                                    ],
+                                  ),
+                                  if (alerts.vibrationHint.isNotEmpty)
+                                    Text(
+                                      alerts.vibrationHint,
+                                      style: type(13, warn),
+                                    ),
+                                ],
+                              ],
+                            ),
+                          ),
                         Text(
                           '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。操控只在本次明确授权后可用，不含历史权限。',
                           style: type(13, dim),

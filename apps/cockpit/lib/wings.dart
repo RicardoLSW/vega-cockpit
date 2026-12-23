@@ -236,10 +236,11 @@ class Wings {
       life,
     ],
   );
-  Widget get life => Column(
+  Widget get life => personal();
+  Widget personal({bool detail = false}) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      cap('helmet', '个人状态', 'life'),
+      cap('helmet', '个人状态', detail ? null : 'life'),
       SizedBox(height: gap),
       for (final pair in [
         [('health', '生命', 'health'), ('oxygen', '血氧', 'oxygen')],
@@ -311,7 +312,8 @@ class Wings {
         ),
     ],
   );
-  Widget get mission {
+  Widget get mission => contract();
+  Widget contract({bool detail = false}) {
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'], time = s['time'];
     final total = task?['objectives_total'],
@@ -327,24 +329,31 @@ class Wings {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        cap('navigate', '追踪任务', 'mission'),
+        cap('navigate', '追踪任务', detail ? null : 'mission'),
         SizedBox(height: compact ? 4 : 9),
-        Row(
-          children: [
-            glyph('location', 17),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                location == null || location.isEmpty ? '—' : location,
-                style: type(14, dim),
-                overflow: TextOverflow.ellipsis,
+        if (!detail)
+          Row(
+            children: [
+              glyph('location', 17),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  location == null || location.isEmpty ? '—' : location,
+                  style: type(14, dim),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         SizedBox(height: gap),
         Text(
-          title == null || title.isEmpty ? '未收到追踪任务' : title,
+          title == null || title.isEmpty
+              ? (task != null
+                    ? '任务名称 —'
+                    : s['tracking'] == true
+                    ? '等待任务详情'
+                    : '未收到追踪任务')
+              : title,
           style: type(
             (title?.length ?? 0) > 12
                 ? 17
@@ -354,8 +363,8 @@ class Wings {
                 ? 20
                 : 23,
           ).copyWith(letterSpacing: .7),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+          maxLines: detail ? null : 2,
+          overflow: detail ? null : TextOverflow.ellipsis,
         ),
         if (task != null) ...[
           SizedBox(height: compact ? 7 : 15),
@@ -364,8 +373,8 @@ class Wings {
           Text(
             task['current_objective']?['text'] ?? '—',
             style: type(15),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+            maxLines: detail ? null : 2,
+            overflow: detail ? null : TextOverflow.ellipsis,
           ),
           SizedBox(height: gap),
           if (valid)
@@ -391,7 +400,9 @@ class Wings {
                 Text(' 距截止', style: type(13, dim)),
                 const Spacer(),
                 Text(
-                  end is num && time is num ? clock((end - time) / 1000) : '—',
+                  end is num && time is num
+                      ? clock(((end - time) / 1000).clamp(0, double.infinity))
+                      : '—',
                   style: type(
                     19,
                     warn,

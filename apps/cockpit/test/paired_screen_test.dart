@@ -175,6 +175,33 @@ void main() {
       );
       expect(find.text('未共享'), findsNWidgets(2));
       await capture('remote');
+      Future<void> station(String name, String expected) async {
+        await tester.tap(find.text(stations[name]!).last);
+        await tester.pumpAndSettle();
+        expect(find.textContaining(expected), findsWidgets);
+        expect(find.textContaining('private-test-shard'), findsNothing);
+        expect(
+          tablet.screen.frame.state['debug'].containsKey('shard_name'),
+          isFalse,
+        );
+        await capture(name);
+        if (name == 'combat' || name == 'life') {
+          tester.view.physicalSize = name == 'combat'
+              ? const Size(390, 844)
+              : const Size(800, 1280);
+          await tester.pumpAndSettle();
+          expect(tablet.screen.station, name);
+          expect(find.textContaining(expected), findsWidgets);
+          await capture('$name-portrait');
+          tester.view.physicalSize = const Size(1280, 800);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('驾驶舱').last);
+        await tester.pumpAndSettle();
+      }
+
+      await station('mission', '新巴贝奇物流中心');
+      await station('perf', '6144 MiB');
       await scene(
         (f) =>
             f.mode == 'align' &&
@@ -184,6 +211,8 @@ void main() {
       expect(find.text('99%'), findsOneWidget);
       expect(find.text('100%'), findsOneWidget);
       await capture('align');
+      expect(tablet.screen.frame.state['shieldPaused'], isTrue);
+      await station('quantum', '弧光星');
       await scene(
         (f) => f.mode == 'align' && f.progress('calibration') == null,
       );
@@ -195,9 +224,13 @@ void main() {
       await scene((f) => f.mode == 'travel');
       expect(find.text('00:01:48'), findsOneWidget);
       await capture('travel');
+      expect(tablet.screen.frame.state['trip'], closeTo(2, .01));
+      await station('life', '心率趋势');
       await scene((f) => f.state['phase'] == 5);
       expect(find.text('量子冷却'), findsOneWidget);
       await capture('cooldown');
+      await station('combat', '诱饵弹 减少 4 · 余 20');
+      await station('engineering', '已供电 / 已知');
       await tester.tap(find.text('工程'));
       await tester.pumpAndSettle();
       await scene((f) => f.state['sinkWarning'] == true);

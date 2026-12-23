@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-typedef Json = Map<String, dynamic>;
+import 'live.dart';
+import 'reminders.dart';
+export 'live.dart';
 
 abstract interface class LocalHost {
   Future<dynamic> request(String op, [Json args = const {}]);
@@ -159,6 +161,8 @@ typedef WindowActions = ({
 });
 
 class ScreenModel extends ChangeNotifier {
+  ScreenModel({this.reminders});
+  final Reminders? reminders;
   Future<Json> Function(Json)? sendAction;
   List<Json> actions = const [];
   String deckState = 'readonly', receipt = '';
@@ -246,12 +250,14 @@ class ScreenModel extends ChangeNotifier {
   void dispose() {
     deckRevision++;
     sendAction = null;
+    reminders?.dispose();
     super.dispose();
   }
 
   WindowActions? window;
   Future<bool> Function()? confirmTray;
   VoidCallback? openDevices;
+  final live = LiveReadings();
   Frame frame = const Frame('未连接');
   String? pinned;
   // R5 follows quantum *inside* station 01. Only the player's selection opens
@@ -305,12 +311,22 @@ class ScreenModel extends ChangeNotifier {
       samples++;
     }
     _updateDeck(next.state.isEmpty ? null : packet['deck'] as Json?);
+    final prior = live.generation;
+    final edges = live.accept(next.state, packet);
+    if (frame.state.isNotEmpty &&
+        next.state.isNotEmpty &&
+        prior != live.generation) {
+      reminders?.stop();
+    }
+    reminders?.update(next.state, next.alarms, edges);
     frame = next;
     notifyListeners();
   }
 
   void clear(String message) {
     _updateDeck(null);
+    live.clear();
+    reminders?.stop();
     frame = Frame(message);
     notifyListeners();
   }
