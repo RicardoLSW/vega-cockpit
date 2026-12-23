@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'instruments.dart';
 import 'panel.dart';
 import 'remote.dart';
 import 'settings.dart';
+import 'skyline.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,36 +44,35 @@ class _AppState extends State<MainApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'VEGA · 多屏座舱',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      brightness: Brightness.dark,
-      fontFamily: 'Vega',
-      scaffoldBackgroundColor: night,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: ice,
-        brightness: Brightness.dark,
-        primary: ice,
-        surface: night,
-      ),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-      ),
-      materialTapTargetSize: MaterialTapTargetSize.padded,
-    ),
+    theme: cockpitTheme(),
     home: ListenableBuilder(
       listenable: session,
-      builder: (_, child) {
-        if (settings || !session.connected) {
-          return Settings(
-            session: session,
-            close: () => setState(() => settings = false),
-          );
-        }
-        return Panel(
-          model: session.screen,
-          remote: !session.desktop,
-          onSettings: () => setState(() => settings = true),
-        );
-      },
+      builder: (_, child) => Stack(
+        fit: StackFit.expand,
+        children: [
+          if (session.connected)
+            ExcludeSemantics(
+              excluding: settings,
+              child: ExcludeFocus(
+                excluding: settings,
+                child: TickerMode(
+                  enabled: !settings,
+                  child: Panel(
+                    model: session.screen,
+                    remote: !session.desktop,
+                    onSettings: () => setState(() => settings = true),
+                    window: settings ? null : session.screen.window,
+                  ),
+                ),
+              ),
+            ),
+          if (settings || !session.connected)
+            Settings(
+              session: session,
+              close: () => setState(() => settings = false),
+            ),
+        ],
+      ),
     ),
   );
 }

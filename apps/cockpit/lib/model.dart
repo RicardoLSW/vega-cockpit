@@ -84,7 +84,7 @@ class Frame {
     final alarms = packet['alarms'];
     return Frame(
       '实时',
-      data,
+      packet['trip'] == null ? data : {...data, 'trip': packet['trip']},
       alarms is List ? alarms.whereType<String>().toList() : const [],
       stations.containsKey(packet['view'])
           ? packet['view'] as String
@@ -93,11 +93,49 @@ class Frame {
   }
 }
 
+typedef WindowActions = ({
+  VoidCallback drag,
+  VoidCallback minimize,
+  VoidCallback close,
+});
+
 class ScreenModel extends ChangeNotifier {
+  WindowActions? window;
   Frame frame = const Frame('未连接');
   String? pinned;
-  String get station => pinned ?? frame.view;
+  // R5 follows quantum *inside* station 01. Only the player's selection opens
+  // detail 04. Higher-priority combat/survival recommendations still win.
+  String get station =>
+      pinned ??
+      (frame.view == 'quantum' &&
+              (frame.mode == 'align' || frame.mode == 'travel')
+          ? 'flight'
+          : frame.view);
   bool motion = true;
+  bool ambient = true;
+  // Count distinct displayed samples, not UI repaints or a game frame rate.
+  int samples = 0;
+  List<String> slots = const [
+    'gear',
+    'doors',
+    'lock',
+    'lights',
+    'cruise',
+    'coupled',
+    'night',
+    'gsafe',
+  ];
+  void setSlots(List<String> selected) {
+    if (selected.isEmpty || selected.length > 8) return;
+    slots = List.unmodifiable(selected);
+    notifyListeners();
+  }
+
+  void setAmbient(bool enabled) {
+    ambient = enabled;
+    notifyListeners();
+  }
+
   void select(String? id) {
     if (id != null && !stations.containsKey(id)) return;
     pinned = id;
@@ -110,7 +148,12 @@ class ScreenModel extends ChangeNotifier {
   }
 
   void receive(Json packet) {
-    frame = Frame.parse(packet);
+    final next = Frame.parse(packet);
+    if (next.state['time'] != null &&
+        next.state['time'] != frame.state['time']) {
+      samples++;
+    }
+    frame = next;
     notifyListeners();
   }
 

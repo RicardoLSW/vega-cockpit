@@ -88,7 +88,7 @@ void main() {
             'eta': 108,
             'calibration': 54,
             'spool': 85,
-          }),
+          })..['view'] = 'quantum',
         );
         await tester.pump();
         expect(find.text('286'), findsNothing);
@@ -115,6 +115,37 @@ void main() {
       model.receive(sample({'approach': true, 'key': 'another'}));
       await tester.pump();
       expect(find.text('查看护盾'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'R5 strip editing is local, bounded, and never sends a game action',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final left = ScreenModel()
+        ..setMotion(false)
+        ..receive(sample());
+      final other = ScreenModel();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: left, remote: false, onSettings: () {}),
+        ),
+      );
+      await tester.tap(find.byTooltip('自定义状态栏'));
+      await tester.pumpAndSettle();
+      final limit = find.widgetWithText(FilterChip, '速度限制');
+      expect(tester.widget<FilterChip>(limit).onSelected, isNull);
+      await tester.tap(find.widgetWithText(FilterChip, '起落架'));
+      await tester.pumpAndSettle();
+      await tester.tap(limit);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存布局'));
+      await tester.pumpAndSettle();
+      expect(left.slots.last, 'limit');
+      expect(left.slots, hasLength(8));
+      expect(other.slots.first, 'gear');
+      expect(find.text('速度限制'), findsOneWidget);
     },
   );
   for (final size in [

@@ -23,6 +23,7 @@ class FakeHost implements LocalHost {
   final calls = <String>[];
   @override
   Future<dynamic> request(String op, [Json args = const {}]) async {
+    if (op == 'devices' && args['action'] == 'details') return request('share');
     calls.add(op);
     return switch (op) {
       'hello' => {'version': 3, 'vault': true},
@@ -59,6 +60,32 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('compact desktop settings retain both window controls', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final link = Session()
+      ..host = FakeHost()
+      ..active = true;
+    final calls = <String>[];
+    link.screen.window = (
+      drag: () {},
+      minimize: () => calls.add('min'),
+      close: () => calls.add('close'),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Settings(session: link, close: () {}),
+      ),
+    );
+    await tester.tap(find.byTooltip('最小化'));
+    await tester.tap(find.byTooltip('关闭至托盘'));
+    expect(calls, ['min', 'close']);
+    await tester.pumpWidget(const SizedBox());
+    link.dispose();
+  });
   testWidgets(
     'host validates port, only shares on explicit confirmation and supports forget',
     (tester) async {
@@ -77,7 +104,9 @@ void main() {
         ),
       );
       Future<void> tap(String text) async {
-        final button = find.text(text);
+        final button = text == '连接游戏'
+            ? find.widgetWithText(FilledButton, text)
+            : find.text(text);
         await tester.ensureVisible(button);
         await tester.tap(button);
         await tester.pumpAndSettle();
@@ -98,7 +127,10 @@ void main() {
       await tap('开启共享并生成邀请');
       expect(pipe.calls, contains('share'));
       expect(find.textContaining('/v3/'), findsOneWidget);
-      await tap('核对一致，确认配对');
+      await tap('核对 平板 的配对');
+      expect(find.text('连接 平板？'), findsOneWidget);
+      expect(pipe.calls, isNot(contains('devices')));
+      await tap('确认配对');
       expect(pipe.calls, contains('devices'));
       await tap('断开游戏并停止共享');
       await tap('忘记本机口令');
@@ -138,7 +170,7 @@ void main() {
           home: Panel(model: screen, remote: false, onSettings: () {}),
         ),
       );
-      expect(find.text('9007199254740993 UEC'), findsOneWidget);
+      expect(find.text('9,007,199,254,740,993 UEC'), findsOneWidget);
       expect(find.text('777'), findsOneWidget);
       send(3, key: 'B', calibration: 100);
       await tester.pump();

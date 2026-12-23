@@ -6,9 +6,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'instruments.dart';
-import 'remote.dart';
 import 'model.dart';
+import 'panel.dart';
+import 'remote.dart';
+import 'skyline.dart';
+import 'status_strip.dart';
 
 class Settings extends StatefulWidget {
   const Settings({super.key, required this.session, required this.close});
@@ -26,6 +28,7 @@ class _SettingsState extends State<Settings> {
   bool remember = false, trust = false, confirmed = false, refreshing = false;
   List<String> addresses = ['127.0.0.1'];
   String selected = '127.0.0.1';
+  String? reviewing;
   List<int> root = [];
   Timer? timer;
   Session get link => widget.session;
@@ -65,43 +68,39 @@ class _SettingsState extends State<Settings> {
     Future<void> Function() work, {
     bool enabled = true,
     bool primary = false,
-  }) {
-    final press = link.busy || !enabled ? null : () => link.run(work);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: primary
-          ? FilledButton(onPressed: press, child: Text(label))
-          : OutlinedButton(onPressed: press, child: Text(label)),
-    );
-  }
-
+    bool destructive = false,
+  }) => _button(
+    label,
+    link.busy || !enabled ? null : () => link.run(work),
+    primary: primary,
+    destructive: destructive,
+  );
   Widget field(
     TextEditingController ctrl,
     String text, {
     bool hide = false,
     bool numeric = false,
     int max = 128,
-  }) => Padding(
-    padding: const EdgeInsets.only(top: 14, bottom: 6),
-    child: TextField(
-      controller: ctrl,
-      obscureText: hide,
-      autocorrect: false,
-      enableSuggestions: false,
-      enableIMEPersonalizedLearning: false,
-      keyboardType: numeric ? TextInputType.number : TextInputType.text,
-      inputFormatters: [
-        if (numeric) FilteringTextInputFormatter.digitsOnly,
-        LengthLimitingTextInputFormatter(max),
-      ],
-      decoration: InputDecoration(labelText: text),
-    ),
+  }) => TextField(
+    controller: ctrl,
+    obscureText: hide,
+    autocorrect: false,
+    enableSuggestions: false,
+    enableIMEPersonalizedLearning: false,
+    keyboardType: numeric ? TextInputType.number : TextInputType.text,
+    inputFormatters: [
+      if (numeric) FilteringTextInputFormatter.digitsOnly,
+      LengthLimitingTextInputFormatter(max),
+    ],
+    decoration: InputDecoration(labelText: text),
   );
+
   List<Widget> computer() => [
-    const Text(
-      '只访问本机游戏 · Local Only。首次使用请核对 SDK 5.0.4，开启 Game Telemetry。× 收至托盘，不可用时最小化。',
-    ),
     if (!link.active) ...[
+      Text(
+        '只访问本机游戏 · Local Only。请核对 SDK 5.0.4，并开启 Game Telemetry。× 收至托盘，不可用时最小化。',
+        style: type(15, dim),
+      ),
       field(port, '本机端口', numeric: true, max: 5),
       field(secret, '遥测口令 · 非账号密码', hide: true),
       CheckboxListTile(
@@ -121,10 +120,39 @@ class _SettingsState extends State<Settings> {
       }, primary: true),
       if (link.saved) action('使用已保存的口令', () => link.connect()),
     ] else ...[
-      action('断开游戏并停止共享', link.disconnect),
-      if (link.saved) action('使用已保存的口令重新连接（停止共享）', () => link.connect()),
-      const SizedBox(height: 12),
-      Text('我的设备', style: type(19)),
+      ListenableBuilder(
+        listenable: link.screen,
+        builder: (_, child) => Row(
+          children: [
+            Expanded(
+              child: Text(
+                link.screen.frame.state.isEmpty
+                    ? link.screen.frame.message
+                    : '本机已连接 · 本屏样本 #${link.screen.samples}',
+                style: type(15),
+              ),
+            ),
+            Text('Local Only', style: type(13, dim).copyWith(letterSpacing: 1)),
+          ],
+        ),
+      ),
+      Wrap(
+        children: [_button('自定义状态栏', () => editStrip(context, link.screen))],
+      ),
+      Row(
+        spacing: 8,
+        children: [
+          glyph('pad'),
+          Text('我的设备', style: type(16)),
+          const Spacer(),
+          Text(
+            link.sharing == null
+                ? '未开启'
+                : '${(link.sharing!['devices'] as List).length} / 8　共享中',
+            style: type(13, dim),
+          ),
+        ],
+      ),
       if (link.sharing == null) ...[
         action('查找私网地址', () async {
           final list = await link.host!.request('addresses') as List;
@@ -169,61 +197,108 @@ class _SettingsState extends State<Settings> {
       ] else
         ...devices(link.sharing!),
     ],
-    if (link.vault) action('忘记本机口令', link.forget),
-    if (link.host != null) action('退出 VEGA', link.host!.quit),
+    Wrap(
+      spacing: 9,
+      runSpacing: 8,
+      children: [
+        if (link.active)
+          action('断开游戏并停止共享', link.disconnect, destructive: true),
+        if (link.vault) action('忘记本机口令', link.forget),
+      ],
+    ),
+    Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 10,
+      runSpacing: 8,
+      children: [
+        if (link.sharing != null)
+          action('停止共享', () => link.manage('stop'), destructive: true),
+        if (link.host != null)
+          action('彻底退出', link.host!.quit, destructive: true),
+        if (link.connected) _button('返回', widget.close),
+      ],
+    ),
   ];
   List<Widget> devices(Json report) => [
-    SelectableText(
-      'Android 主机：${report['origin']}\n新版网页：${report['origin']}/v3/\n旧版网页：${report['origin']}/',
-    ),
-    const SizedBox(height: 12),
-    const Text('通过可信渠道传送公开证书，并逐字核对 SHA-256。不要忽略网页证书警告。'),
-    SelectableText(report['fingerprint'], style: type(13, ice)),
-    action('导出公开证书', () async {
-      final name = await link.host!.request('certificate', {
-        'id': report['id'],
-      });
-      link.message = '已保存到下载目录：$name';
-    }),
     if (report['invite'] != null)
-      Text(
-        '邀请码  ${report['invite']['code']}   ·   ${report['remaining']} 秒',
-        style: type(18),
-      ),
-    action('生成新邀请', () => link.manage('invite')),
-    for (final device in report['devices'])
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        children: [
-          Text(
-            '${device['label']}  ${device['proof']} · ${device['approved']
-                ? device['online']
-                      ? '在线'
-                      : '离线'
-                : '请核对设备上的六位码'}',
+      _card([
+        Text('单次邀请码 · ${report['remaining']} 秒有效', style: type(13, dim)),
+        _proof(report['invite']['code'], 4),
+      ])
+    else
+      action('添加设备', () => link.manage('invite')),
+    for (final d in report['devices'])
+      if (d['approved'] != true)
+        _button(
+          '核对 ${d['label']} 的配对',
+          () => setState(() => reviewing = d['id']),
+          primary: true,
+        )
+      else
+        _card([
+          Row(
+            spacing: 8,
+            children: [
+              glyph('pad', 19, ink),
+              Text('${d['label']}  ${d['proof']}', style: type(16)),
+              const Spacer(),
+              Text(d['online'] ? '在线' : '离线', style: type(13, dim)),
+            ],
           ),
-          if (!device['approved'])
-            action('核对一致，确认配对', () => link.manage('approve', device['id'])),
-          action(
-            device['approved'] ? '断开设备' : '拒绝',
-            () => link.manage('remove', device['id']),
+          Wrap(
+            children: [
+              action(
+                '断开设备',
+                () => link.manage('remove', d['id']),
+                destructive: true,
+              ),
+            ],
           ),
-        ],
+        ]),
+    _card([
+      SelectableText(
+        'Android 主机：${report['origin']}\n新版网页：${report['origin']}/v3/\n旧版网页：${report['origin']}/',
+        style: type(14),
       ),
-    action('停止共享', () => link.manage('stop')),
+      Text('通过可信渠道传送公开证书，核对完整 SHA-256。不要忽略网页证书警告。', style: type(14, dim)),
+      SelectableText(report['fingerprint'], style: type(13, ice)),
+      action('导出公开证书', () async {
+        final name = await link.host!.request('certificate', {
+          'id': report['id'],
+        });
+        link.message = '已保存到下载目录：$name';
+      }),
+    ]),
   ];
   List<Widget> mobile() {
     final remote = link.remote;
     if (remote != null && !remote.ended) {
       return [
-        Text(remote.approved ? '设备已连接' : '在电脑核对配对码', style: type(21)),
-        if (!remote.approved) Text(remote.proof, style: type(34, ice)),
-        action(remote.approved ? '断开设备' : '取消配对', link.disconnect),
+        if (remote.approved) ...[
+          _card([
+            Text('Windows 主机', style: type(17)),
+            Text(
+              '本屏　${link.screen.pinned == null ? '跟随场景' : '固定 · ${stations[link.screen.station]}'}',
+              style: type(15, dim),
+            ),
+          ]),
+          _button('自定义状态栏', () => editStrip(context, link.screen)),
+        ] else ...[
+          Text('在电脑核对配对码', style: type(16, dim)),
+          _proof(remote.proof, 3),
+        ],
+        action(
+          remote.approved ? '断开本屏' : '取消配对',
+          link.disconnect,
+          destructive: remote.approved,
+        ),
       ];
     }
     return [
-      const Text('在 Windows 的「连接设置 → 我的设备」开启共享。配对只允许查看实时数据；不要在此输入游戏口令。'),
+      Text(
+        '在 Windows 的「连接设置 → 我的设备」开启共享。配对只允许查看实时数据；不要在此输入游戏口令。',
+        style: type(15, dim),
+      ),
       if (!kIsWeb) ...[
         field(address, '电脑显示的 https://地址:端口'),
         action('选择电脑导出的 .cer 证书', () async {
@@ -274,104 +349,258 @@ class _SettingsState extends State<Settings> {
     ];
   }
 
+  Future<void> license() async {
+    final text = await Future.wait(
+      [
+        'sc-notice.txt',
+        'OFL.txt',
+        'Arimo-OFL.txt',
+      ].map((name) => rootBundle.loadString('assets/$name')),
+    );
+    if (mounted) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('来源与许可'),
+          content: SingleChildScrollView(child: Text(text.join('\n\n'))),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Stack(
-      children: [
-        const Sky(),
-        SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Material(
-                color: night.withValues(alpha: .94),
-                borderRadius: BorderRadius.circular(26),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 540),
-                  padding: const EdgeInsets.all(22),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          glyph('flight', 28),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'VEGA   /   ${link.desktop ? '本机连接' : '连接主机'}',
-                              style: type(20),
-                            ),
-                          ),
-                          if (link.connected)
-                            IconButton(
-                              tooltip: '返回驾驶舱',
-                              onPressed: widget.close,
-                              icon: const Icon(Icons.close),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      ListenableBuilder(
-                        listenable: link.screen,
-                        builder: (_, child) => Text(
-                          link.screen.frame.message,
-                          style: type(15, ice),
-                        ),
-                      ),
-                      if (link.message.isNotEmpty)
-                        SelectableText(
-                          link.message,
-                          style: type(15, const Color(0xffffcc91)),
-                        ),
-                      if (link.busy) const LinearProgressIndicator(),
-                      const SizedBox(height: 14),
-                      if (link.desktop) ...computer() else ...mobile(),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('仪表动效'),
-                        value: link.screen.motion,
-                        onChanged: (v) =>
-                            setState(() => link.screen.setMotion(v)),
-                      ),
-                      const Text(
-                        '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。配对不授予游戏操作或历史权限。',
-                      ),
-                      TextButton(
-                        onPressed: () async {
-                          final legal = await Future.wait(
-                            ['sc-notice.txt', 'OFL.txt'].map(
-                              (name) => rootBundle.loadString('assets/$name'),
-                            ),
-                          );
-                          if (context.mounted) {
-                            showDialog<void>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: const Text('来源与许可'),
-                                content: SingleChildScrollView(
-                                  child: Text(legal.join('\n\n')),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx),
-                                    child: const Text('关闭'),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }
-                        },
-                        child: const Text('非官方应用 · 星际公民图标与字体许可'),
-                      ),
-                    ],
+  Widget build(BuildContext context) {
+    final d = (link.sharing?['devices'] as List?)
+        ?.where((item) => item['id'] == reviewing && item['approved'] == false)
+        .firstOrNull;
+    final screen = link.screen;
+    void closeReview() => setState(() => reviewing = null);
+    void decide(String action) {
+      final id = reviewing;
+      closeReview();
+      unawaited(link.run(() => link.manage(action, id)));
+    }
+
+    final title = link.desktop
+        ? (link.active ? 'Windows · 设备管理' : '连接游戏')
+        : (link.connected ? '本屏 · 连接设置' : '连接到 Windows');
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          if (!link.connected) const Sky(),
+          const Positioned.fill(child: ColoredBox(color: Color(0xcc030810))),
+          if (screen.window != null)
+            SafeArea(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (_) => screen.window!.drag(),
+                child: SizedBox(
+                  height: 48,
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: WindowButtons(screen.window!),
                   ),
                 ),
               ),
             ),
+          SafeArea(
+            minimum: EdgeInsets.only(top: screen.window == null ? 0 : 48),
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(12),
+                child: d != null
+                    ? ReviewDevice(
+                        label: d['label'],
+                        proof: d['proof'],
+                        close: closeReview,
+                        reject: () => decide('remove'),
+                        approve: () => decide('approve'),
+                      )
+                    : _Sheet(title, link.connected ? widget.close : null, [
+                        if (!link.active)
+                          ListenableBuilder(
+                            listenable: screen,
+                            builder: (_, child) => Text(
+                              screen.frame.message,
+                              style: type(14, ice),
+                            ),
+                          ),
+                        if (link.message.isNotEmpty)
+                          SelectableText(link.message, style: type(15, warn)),
+                        if (link.busy) const LinearProgressIndicator(),
+                        if (link.desktop) ...computer() else ...mobile(),
+                        Row(
+                          children: [
+                            Expanded(child: Text('仪表动效', style: type(14, dim))),
+                            Switch(
+                              value: screen.motion,
+                              onChanged: (v) =>
+                                  setState(() => screen.setMotion(v)),
+                            ),
+                            if (screen.motion)
+                              TextButton(
+                                onPressed: () => setState(
+                                  () => screen.setAmbient(!screen.ambient),
+                                ),
+                                child: Text(
+                                  screen.ambient ? '完整动效' : '仅仪表',
+                                  style: type(14, ice),
+                                ),
+                              ),
+                          ],
+                        ),
+                        Text(
+                          '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。配对不授予游戏操作或历史权限。',
+                          style: type(13, dim),
+                        ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            onPressed: license,
+                            child: Text(
+                              '▶  星际公民图标与字体 · 来源与许可',
+                              style: type(14, ice),
+                            ),
+                          ),
+                        ),
+                      ]),
+              ),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
+    );
+  }
+}
+
+Widget _button(
+  String label,
+  VoidCallback? onTap, {
+  bool primary = false,
+  bool destructive = false,
+}) {
+  if (primary) return FilledButton(onPressed: onTap, child: Text(label));
+  return TextButton(
+    style: TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      backgroundColor: destructive
+          ? const Color(0xff422a2a)
+          : const Color(0xff21383e),
+      foregroundColor: destructive ? danger : ink,
+    ),
+    onPressed: onTap,
+    child: Text(label),
+  );
+}
+
+Widget _card(List<Widget> children) => Material(
+  color: const Color(0xff102332),
+  borderRadius: BorderRadius.circular(20),
+  child: Padding(
+    padding: const EdgeInsets.all(14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: children,
+    ),
+  ),
+);
+Widget _proof(String code, int split) => Center(
+  child: Text(
+    code.length == 2 * split
+        ? '${code.substring(0, split)} ${code.substring(split)}'
+        : code,
+    style: type(31, warn, FontWeight.bold).copyWith(letterSpacing: 3),
+  ),
+);
+
+class _Sheet extends StatelessWidget {
+  const _Sheet(this.title, this.close, this.contents);
+  final String title;
+  final VoidCallback? close;
+  final List<Widget> contents;
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 570),
+    child: Material(
+      color: const Color(0xff101f26),
+      borderRadius: BorderRadius.circular(26),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ColoredBox(
+            color: const Color(0xff1a3039),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+              child: Row(
+                children: [
+                  Expanded(child: Text(title, style: type(21))),
+                  if (close != null)
+                    IconButton(
+                      tooltip: '关闭面板',
+                      onPressed: close,
+                      style: IconButton.styleFrom(
+                        backgroundColor: const Color(0xff21383e),
+                      ),
+                      icon: const Icon(Icons.close, size: 15),
+                    )
+                  else
+                    logo(),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 14,
+              children: contents,
+            ),
+          ),
+        ],
+      ),
     ),
   );
+}
+
+class ReviewDevice extends StatelessWidget {
+  const ReviewDevice({
+    super.key,
+    required this.label,
+    required this.proof,
+    required this.reject,
+    required this.approve,
+    required this.close,
+  });
+  final String label, proof;
+  final VoidCallback close, approve, reject;
+  @override
+  Widget build(BuildContext context) => _Sheet('连接 $label？', close, [
+    Text('核对 $label 上的六位数字。仅连接你自己的设备。', style: type(15, dim)),
+    Padding(
+      padding: const EdgeInsets.symmetric(vertical: 19),
+      child: _proof(proof, 3),
+    ),
+    Text('配对后，该设备可查看实时数据。可从托盘随时停止共享。', style: type(15, dim)),
+    const SizedBox(height: 2),
+    Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 12,
+      children: [
+        _button('拒绝', reject),
+        _button('确认配对', approve, primary: true),
+      ],
+    ),
+  ]);
 }

@@ -1,39 +1,36 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'instruments.dart';
 import 'model.dart';
+import 'skyline.dart';
+import 'status_strip.dart';
+import 'wings.dart';
 
-const icons = {
-  'flight': 'flight',
-  'combat': 'combat',
-  'engineering': 'power',
-  'quantum': 'quantum',
-  'mission': 'navigate',
-  'life': 'helmet',
-  'perf': 'cpu',
-};
-const circuits = {
-  'powerplants': '发电机',
-  'engines': '引擎',
-  'weapons': '武器',
-  'coolers': '冷却器',
-  'life_support': '生命维持',
-  'gravity_generators': '重力',
-  'sensors': '传感器',
-  'shield_generators': '盾发生器',
-  'shield_emitters': '盾发射器',
-};
-const switches = {
-  'gear': ('起落架', '放下', '收起'),
-  'doors': ('舱门', '打开', '关闭'),
-  'lock': ('门锁', '已锁', '解锁'),
-  'lights': ('外部灯光', '开启', '关闭'),
-  'cruise': ('巡航', '开启', '关闭'),
-  'coupled': ('耦合', '开启', '关闭'),
-  'night': ('夜视', '开启', '关闭'),
-  'gsafe': ('过载保护', '开启', '关闭'),
-};
+const _icons = [
+  'flight',
+  'combat',
+  'power',
+  'quantum',
+  'navigate',
+  'health',
+  'deck',
+  'perf',
+  'log',
+];
+const _titles = [
+  '综合驾驶舱',
+  '战斗防御',
+  '舰船工程',
+  '量子航行',
+  '任务导航',
+  '生命维持',
+  '操控台',
+  '性能监控',
+  '航行日志',
+];
 
 class Panel extends StatelessWidget {
   const Panel({
@@ -41,586 +38,656 @@ class Panel extends StatelessWidget {
     required this.model,
     required this.remote,
     required this.onSettings,
+    this.banner,
+    this.window,
   });
   final ScreenModel model;
   final bool remote;
   final VoidCallback onSettings;
+  final Widget? banner;
+  final WindowActions? window;
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: Stack(
+    body: CallbackShortcuts(
+      bindings: {
+        for (int i = 0; i < 9; i++)
+          SingleActivator(
+            LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+          ): () =>
+              model.select(stations.keys.elementAt(i)),
+        const SingleActivator(LogicalKeyboardKey.digit0): () =>
+            model.select(null),
+      },
+      child: Focus(
+        autofocus: true,
+        child: ListenableBuilder(
+          listenable: model,
+          builder: (context, _) {
+            final frame = model.frame;
+            final motion =
+                model.motion && !MediaQuery.disableAnimationsOf(context);
+            final alarm = frame.alarms.isNotEmpty;
+            final id = model.station;
+            final bright = id == 'flight' || id == 'quantum';
+            return Stack(
+              children: [
+                Sky(
+                  active: bright,
+                  moving:
+                      bright &&
+                      motion &&
+                      model.ambient &&
+                      !alarm &&
+                      frame.state.isNotEmpty,
+                  warp: frame.mode == 'travel',
+                ),
+                SafeArea(
+                  child: LayoutBuilder(
+                    builder: (_, box) {
+                      final w = box.maxWidth;
+                      final pad = w <= 370
+                          ? 10.0
+                          : w <= 680
+                          ? 14.0
+                          : w < 1020
+                          ? 22.0
+                          : w < 1200
+                          ? 18.0
+                          : (w * .03).clamp(20.0, 64.0);
+                      return Column(
+                        children: [
+                          ?banner,
+                          Padding(
+                            padding: EdgeInsets.symmetric(horizontal: pad),
+                            child: _Header(model, onSettings, window),
+                          ),
+                          if (alarm)
+                            Padding(
+                              padding: EdgeInsets.symmetric(horizontal: pad),
+                              child: _Alarm(model),
+                            ),
+                          Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: pad),
+                              child: LayoutBuilder(
+                                builder: (_, constraints) =>
+                                    SingleChildScrollView(
+                                      key: ValueKey(id),
+                                      child: TweenAnimationBuilder<double>(
+                                        duration: Duration(
+                                          milliseconds: motion && !alarm
+                                              ? 245
+                                              : 0,
+                                        ),
+                                        curve: timing,
+                                        tween: Tween(begin: 0, end: 1),
+                                        builder: (_, v, child) =>
+                                            Transform.translate(
+                                              offset: Offset(
+                                                id == 'deck' ? 0 : (1 - v) * 14,
+                                                0,
+                                              ),
+                                              child: child,
+                                            ),
+                                        child: _Station(
+                                          model,
+                                          remote,
+                                          motion,
+                                          constraints.maxHeight,
+                                        ),
+                                      ),
+                                    ),
+                              ),
+                            ),
+                          ),
+                          _Navigation(model, onSettings, pad),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+class _Header extends StatelessWidget {
+  const _Header(this.model, this.settings, this.window);
+  final ScreenModel model;
+  final VoidCallback settings;
+  final WindowActions? window;
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context), w = size.width;
+    final phone = w <= 680;
+    final frame = model.frame;
+    final s = frame.state;
+    final active = s.isNotEmpty;
+    final seat = s['pilot'] == true
+        ? '驾驶席'
+        : s['turret'] == true
+        ? '炮塔'
+        : frame.seated
+        ? '在座'
+        : s['game'] == 1
+        ? '主菜单'
+        : s['movement'] == null
+        ? '—'
+        : '离座';
+    final n = stations.keys.toList().indexOf(model.station);
+    final fixed = model.pinned != null;
+    final gap = phone
+        ? 4.0
+        : w >= 1200
+        ? w * .0145
+        : 8.0;
+    final caption = Row(
+      spacing: gap,
       children: [
-        const Sky(),
-        SafeArea(
-          child: CallbackShortcuts(
-            bindings: {
-              for (int i = 0; i < 9; i++)
-                SingleActivator(
-                  LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
-                ): () =>
-                    model.select(stations.keys.elementAt(i)),
-              const SingleActivator(LogicalKeyboardKey.digit0): () =>
-                  model.select(null),
-            },
-            child: Focus(
-              autofocus: true,
-              child: ListenableBuilder(
-                listenable: model,
-                builder: (context, _) {
-                  final f = model.frame;
-                  final wide = MediaQuery.sizeOf(context).width >= 1000;
-                  final id = model.station;
-                  final motion =
-                      model.motion && !MediaQuery.disableAnimationsOf(context);
-                  final title =
-                      '0${stations.keys.toList().indexOf(id) + 1} / ${id == 'flight' ? '综合驾驶舱' : stations[id]}';
-                  return Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: wide ? 32 : 10,
-                      vertical: 6,
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            if (wide) ...[
-                              const Icon(
-                                Icons.keyboard_double_arrow_down_rounded,
-                                size: 38,
-                                color: ice,
-                              ),
-                              Text(
-                                'VEGA     ',
-                                style: type(20).copyWith(
-                                  letterSpacing: 3,
-                                  fontStyle: FontStyle.italic,
-                                ),
-                              ),
-                            ],
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(title, style: type(17)),
-                                  Text(
-                                    [
-                                      f.message,
-                                      if (f.seated && f.state['ship'] != null)
-                                        f.state['ship'],
-                                      if (f.state['mode'] != null)
-                                        f.state['mode'],
-                                    ].join('   ·   '),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: type(12, dim),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            TextButton.icon(
-                              onPressed: () => model.select(
-                                model.pinned == null ? id : null,
-                              ),
-                              icon: Icon(
-                                model.pinned == null
-                                    ? Icons.explore_outlined
-                                    : Icons.push_pin,
-                              ),
-                              label: Text(model.pinned == null ? '跟随' : '已固定'),
-                            ),
-                            IconButton(
-                              tooltip: '连接设置',
-                              onPressed: onSettings,
-                              icon: const Icon(Icons.tune),
-                            ),
-                          ],
-                        ),
-                        if (f.alarms.isNotEmpty)
-                          Semantics(
-                            liveRegion: true,
-                            child: Row(
-                              children: [
-                                const Icon(Icons.warning_amber, color: danger),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    f.alarms.join('   ·   '),
-                                    style: type(15, danger),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        Expanded(
-                          child: SingleChildScrollView(
-                            key: ValueKey(id),
-                            child: TweenAnimationBuilder<double>(
-                              duration: Duration(
-                                milliseconds: motion && f.alarms.isEmpty
-                                    ? 245
-                                    : 0,
-                              ),
-                              curve: timing,
-                              tween: Tween(begin: 0, end: 1),
-                              builder: (_, v, child) => Transform.translate(
-                                offset: Offset(0, (1 - v) * 10),
-                                child: child,
-                              ),
-                              child: _Station(model, remote, motion),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        _Navigation(model),
-                      ],
-                    ),
-                  );
-                },
+        if (!phone)
+          Row(
+            spacing: w >= 1200 ? 11 : 5,
+            children: [
+              logo(),
+              Text(
+                'VEGA',
+                style: type(
+                  19,
+                  ink,
+                  FontWeight.bold,
+                ).copyWith(fontStyle: FontStyle.italic, letterSpacing: 3.2),
               ),
+            ],
+          ),
+        Text(
+          '0${n + 1} ${phone ? '' : '/ '}${_titles[n]}',
+          style: type(phone ? 15 : 17).copyWith(letterSpacing: .7),
+        ),
+        if (w >= 816 && active) ...[
+          Tooltip(
+            message: '本屏收到的不同时间样本数',
+            child: Text(
+              '#${model.samples}',
+              style: type(13, dim).copyWith(letterSpacing: 1.1),
             ),
           ),
-        ),
+          Text(seat, style: type(14, dim)),
+          if (w >= 1200 && frame.seated)
+            Flexible(
+              child: Text(
+                [s['ship'], s['mode']].whereType<String>().join('　'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type(13, dim),
+              ),
+            ),
+        ],
       ],
+    );
+    final button = TextButton.styleFrom(
+      padding: EdgeInsets.symmetric(horizontal: phone ? 7 : 16),
+      minimumSize: const Size(44, 44),
+    );
+    return SizedBox(
+      height: frame.alarms.isNotEmpty
+          ? 50
+          : phone
+          ? 54
+          : w >= 1020 && size.height <= 850
+          ? 56
+          : 68,
+      child: Row(
+        spacing: gap,
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: window == null ? null : (_) => window!.drag(),
+              child: phone
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(fit: BoxFit.scaleDown, child: caption),
+                    )
+                  : caption,
+            ),
+          ),
+          TextButton(
+            onPressed: () => model.select(fixed ? null : model.station),
+            style: button.copyWith(
+              backgroundColor: WidgetStatePropertyAll(
+                fixed ? const Color(0xff143451) : null,
+              ),
+            ),
+            child: Row(
+              spacing: 6,
+              children: [
+                if (w >= 370)
+                  glyph(fixed ? 'pin' : 'navigate', 18, fixed ? ice : ink),
+                Text(
+                  fixed ? '已固定' : '跟随',
+                  style: type(phone ? 13 : 14, fixed ? ice : ink),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: settings,
+            style: button,
+            child: Row(
+              spacing: 7,
+              children: [
+                if (w >= 370)
+                  glyph(active ? 'link' : 'lock', 18, active ? good : warn),
+                Text(
+                  active ? '已连接' : '未就绪',
+                  style: type(phone ? 13 : 14, active ? good : warn),
+                ),
+                if (!phone)
+                  ExcludeSemantics(child: Text('　›', style: type(14, good))),
+              ],
+            ),
+          ),
+          if (window != null) WindowButtons(window!),
+        ],
+      ),
+    );
+  }
+}
+
+class WindowButtons extends StatelessWidget {
+  const WindowButtons(this.actions, {super.key});
+  final WindowActions actions;
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: '最小化',
+        onPressed: actions.minimize,
+        icon: const Icon(Icons.remove),
+      ),
+      IconButton(
+        tooltip: '关闭至托盘',
+        onPressed: actions.close,
+        icon: const Icon(Icons.close, size: 19),
+      ),
+    ],
+  );
+}
+
+class _Alarm extends StatelessWidget {
+  const _Alarm(this.model);
+  final ScreenModel model;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Material(
+      color: const Color(0xff49292a),
+      borderRadius: BorderRadius.circular(26),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 6),
+        child: Row(
+          spacing: 10,
+          children: [
+            glyph('warn', 19, const Color(0xffffd4bf)),
+            Expanded(
+              child: Text(
+                model.frame.alarms.join('　·　'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: type(15, const Color(0xffffd4bf)),
+              ),
+            ),
+            TextButton(
+              onPressed: () => model.select(model.frame.view),
+              style: TextButton.styleFrom(
+                backgroundColor: const Color(0xff603839),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                foregroundColor: const Color(0xffffd4bf),
+              ),
+              child: const Text('查看 ›'),
+            ),
+          ],
+        ),
+      ),
     ),
   );
 }
 
 class _Navigation extends StatelessWidget {
-  const _Navigation(this.model);
+  const _Navigation(this.model, this.settings, this.pad);
   final ScreenModel model;
+  final VoidCallback settings;
+  final double pad;
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, c) {
-      final rows = c.maxWidth < 600 ? 2 : 1;
-      final width = c.maxWidth / (rows == 2 ? 5 : 9);
-      return Wrap(
-        alignment: WrapAlignment.center,
-        children: [
-          for (final id in stations.keys)
-            SizedBox(
-              width: width - .1,
-              height: rows == 2 ? 48 : 56,
-              child: Semantics(
-                selected: id == model.station,
-                child: TextButton(
-                  onPressed: () => model.select(id),
-                  style: TextButton.styleFrom(
-                    backgroundColor: id == model.station
-                        ? const Color(0xff183b5c)
-                        : null,
-                    foregroundColor: id == model.station ? ice : dim,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                  ),
-                  child: FittedBox(
-                    child: Row(
-                      children: [
-                        if (width > 94) ...[
-                          if (icons[id] != null)
-                            glyph(icons[id]!, 20, dim)
-                          else
-                            Icon(
-                              id == 'deck'
-                                  ? Icons.grid_view
-                                  : Icons.inventory_2_outlined,
-                              size: 20,
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context), w = size.width;
+    final phone = w <= 680, tablet = w > 680 && w < 1020;
+    final compact = w >= 1020 && size.height < 850;
+    final columns = phone ? (w >= 600 && size.height <= 520 ? 10 : 5) : 9;
+    return Material(
+      color: const Color(0xf507111b),
+      child: Padding(
+        padding: phone
+            ? const EdgeInsets.symmetric(vertical: 2, horizontal: 5)
+            : tablet
+            ? const EdgeInsets.fromLTRB(8, 4, 8, 7)
+            : EdgeInsets.fromLTRB(pad, compact ? 4 : 8, pad, compact ? 5 : 12),
+        child: LayoutBuilder(
+          builder: (_, c) {
+            final gap = phone ? 0.0 : 5.0;
+            final width = (c.maxWidth - (columns - 1) * gap) / columns - .01;
+            return Wrap(
+              spacing: gap,
+              children: [
+                for (final (i, item) in [
+                  ...stations.entries,
+                  if (phone) const MapEntry('settings', '设置'),
+                ].indexed)
+                  SizedBox(
+                    width: width,
+                    height: phone
+                        ? 48
+                        : compact
+                        ? 55
+                        : 57,
+                    child: Builder(
+                      builder: (_) {
+                        final active = item.key == model.station;
+                        final color = active ? const Color(0xff98d3ff) : dim;
+                        final label = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: phone ? 2 : 5,
+                          children: [
+                            if (i < 9)
+                              Text(
+                                '0${i + 1}',
+                                style: type(
+                                  phone ? 10 : 11,
+                                  color,
+                                  FontWeight.w400,
+                                ),
+                              ),
+                            Text(
+                              item.value,
+                              style: type(phone ? 12 : 15, color),
                             ),
-                          const SizedBox(width: 8),
-                        ],
-                        if (width > 78)
-                          Text(
-                            '0${stations.keys.toList().indexOf(id) + 1}  ',
-                            style: type(11, dim),
+                          ],
+                        );
+                        return Semantics(
+                          selected: active,
+                          child: TextButton(
+                            onPressed: () =>
+                                i == 9 ? settings() : model.select(item.key),
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: phone ? 0 : 3,
+                              ),
+                              backgroundColor: active
+                                  ? const Color(0xff143451)
+                                  : null,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  phone
+                                      ? 18
+                                      : tablet
+                                      ? 22
+                                      : 30,
+                                ),
+                              ),
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Flex(
+                                direction: tablet
+                                    ? Axis.vertical
+                                    : Axis.horizontal,
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: tablet
+                                    ? 5
+                                    : w < 1200
+                                    ? 5
+                                    : 9,
+                                children: [
+                                  if (!phone)
+                                    glyph(
+                                      _icons[i],
+                                      w < 1200 ? 21 : 23,
+                                      active ? ice : dim,
+                                    ),
+                                  label,
+                                ],
+                              ),
+                            ),
                           ),
-                        Text(stations[id]!),
-                      ],
+                        );
+                      },
                     ),
                   ),
-                ),
-              ),
-            ),
-        ],
-      );
-    },
-  );
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
 
 class _Station extends StatelessWidget {
-  const _Station(this.model, this.remote, this.motion);
+  const _Station(this.model, this.remote, this.motion, this.height);
   final ScreenModel model;
   final bool remote, motion;
-  Frame get f => model.frame;
-  Json get s => f.state;
-  Widget title(String text, String id) => Align(
-    alignment: Alignment.centerLeft,
-    child: TextButton.icon(
-      onPressed: () => model.select(id),
-      icon: glyph(icons[id]!),
-      label: Text('$text  ›', style: type(17)),
-    ),
-  );
-  Widget line(String key, String value, {Color color = ink}) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 4),
-    child: Row(
-      children: [
-        Expanded(child: Text(key, style: type(13, dim))),
-        Flexible(child: fitted(value, 15, color)),
-      ],
-    ),
-  );
-  Widget bar(String icon, String key, String label) {
-    final value = s[key];
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              glyph(icon, 17),
-              const SizedBox(width: 6),
-              Expanded(child: fitted(label, 14, dim)),
-              const SizedBox(width: 4),
-              Flexible(child: fitted(reading(value, unit: '%'), 18)),
-            ],
-          ),
-          const SizedBox(height: 7),
-          if (value is num)
-            LinearProgressIndicator(
-              value: (value / 100).clamp(0, 1),
-              color: blue,
-              backgroundColor: const Color(0xff304860),
-              minHeight: 5,
-              borderRadius: BorderRadius.circular(4),
-            )
-          else
-            const SizedBox(height: 5),
-        ],
-      ),
-    );
-  }
-
-  Widget get engineering => Column(
-    children: [
-      title('推进储备', 'engineering'),
-      bar('hydrogen', 'hydrogen', '氢燃料'),
-      bar('drive', 'quantum', '量子燃料'),
-      bar('engines', 'boost', '加力余量'),
-      const SizedBox(height: 18),
-      title('供电回路', 'engineering'),
-      LayoutBuilder(
-        builder: (_, c) => Wrap(
-          runSpacing: 17,
-          children: [
-            for (final e in circuits.entries)
-              SizedBox(
-                width: c.maxWidth / 3 - .2,
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        glyph(
-                          switch (e.key) {
-                            'coolers' => 'temperature',
-                            'life_support' => 'health',
-                            'sensors' => 'ping',
-                            'shield_generators' ||
-                            'shield_emitters' => 'combat',
-                            _ => e.key,
-                          },
-                          22,
-                          dim,
-                        ),
-                        const SizedBox(width: 4),
-                        switch (s['power']?[e.key]) {
-                          true => const Icon(
-                            Icons.check,
-                            size: 16,
-                            color: good,
-                          ),
-                          false => const Icon(
-                            Icons.power_off,
-                            size: 16,
-                            color: danger,
-                          ),
-                          _ => const Text('—'),
-                        },
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    fitted(e.value, 13, dim),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 10),
-      Text('✓ 已供电  ·  — 未知', style: type(12, dim)),
-    ],
-  );
-  Widget get life => Column(
-    children: [
-      title('个人状态', 'life'),
-      for (final pair in [
-        [('health', 'health', '生命'), ('oxygen', 'oxygen', '血氧')],
-        [('food', 'food', '饱食度'), ('water', 'water', '水分')],
-      ])
-        Row(
-          children: [
-            for (final (icon, key, label) in pair)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 5),
-                  child: bar(icon, key, label),
-                ),
-              ),
-          ],
-        ),
-      line('心率', reading(s['heart'], unit: ' BPM')),
-      line('体温', reading(s['temperature'], digits: 1, unit: ' °C')),
-      line('环境辐射率 · 原值', reading(s['radiation'], digits: 3)),
-      line('犯罪等级', remote ? '未共享' : reading(s['crime'])),
-      line(
-        '余额',
-        remote
-            ? '未共享'
-            : s['uec'] == null
-            ? '—'
-            : '${s['uec']} UEC',
-      ),
-    ],
-  );
-  Widget get mission {
-    final task = s['contract'];
-    final end = task?['ends_at_unix_ms'], time = s['time'];
-    final total = task?['objectives_total'],
-        done = task?['objectives_completed'];
-    final path = (s['path'] as List?)?.join('  /  ');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        title('追踪任务', 'mission'),
-        if (path != null && path.isNotEmpty)
-          Text(
-            path,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: type(13, dim),
-          ),
-        Text(
-          task?['title'] ?? '未收到追踪任务',
-          style: type(19),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        if (task != null) ...[
-          line(
-            '目标',
-            total is num && total > 0 && done is num ? '$done / $total' : '—',
-          ),
-          Text(
-            task['current_objective']?['text'] ?? '—',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (total is num && total > 0 && done is num && done <= total)
-            LinearProgressIndicator(value: done / total),
-          line(
-            '距截止 · 推算',
-            end is num && time is num ? clock((end - time) / 1000) : '—',
-          ),
-        ],
-        const SizedBox(height: 12),
-      ],
-    );
-  }
-
-  Widget get indicators => Container(
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: const Color(0xff0e2131),
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: LayoutBuilder(
-      builder: (_, c) => Wrap(
-        runSpacing: 12,
-        children: [
-          for (final e in switches.entries)
-            SizedBox(
-              width:
-                  c.maxWidth /
-                      (c.maxWidth > 800
-                          ? 8
-                          : c.maxWidth > 360
-                          ? 4
-                          : 3) -
-                  .1,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  glyph(e.key, 18, dim),
-                  const SizedBox(width: 7),
-                  Flexible(
-                    child: Column(
-                      children: [
-                        fitted(e.value.$1, 12, dim),
-                        fitted(switch (s['switches']?[e.key]) {
-                          true => e.value.$2,
-                          false => e.value.$3,
-                          _ => '—',
-                        }, 14),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    ),
-  );
-  Widget get combat => Column(
-    children: [
-      title('战斗与防御', 'combat'),
-      line('舰体', reading(f.number('hull'), unit: '%')),
-      line('总盾', reading(f.number('shield'), unit: '%')),
-      for (final face in s['faces'] ?? [])
-        line(
-          '${face['name']}盾',
-          reading(face['value'], unit: '%'),
-          color: face['low'] == true ? danger : ink,
-        ),
-      line('武器预设', s['preset'] ?? '—'),
-      line('诱饵弹 / 噪声场', '${reading(s['decoy'])} / ${reading(s['noise'])}'),
-      for (final (key, label) in [
-        ('missile', '导弹'),
-        ('hit', '受击'),
-        ('prox', '接近'),
-      ])
-        line(label, switch (s[key]) {
-          true => '告警',
-          false => '未报告威胁',
-          _ => '—',
-        }),
-    ],
-  );
-  Widget get performance => Column(
-    children: [
-      title('性能监控', 'perf'),
-      line('客户端', reading(s['debug']?['fps'], unit: ' FPS')),
-      line('服务器', reading(s['debug']?['server']?['fps'], unit: ' FPS')),
-      line('延迟', reading(s['debug']?['network']?['ping_ms'], unit: ' ms')),
-      if (s['debug'] == null)
-        const Text('未收到调试字段 · 请在游戏检查 Telemetry Debug Info'),
-    ],
-  );
+  final double height;
   @override
   Widget build(BuildContext context) {
-    final instrument = FlightInstrument(f, motion: motion, remote: remote);
-    if (model.station != 'flight') {
-      return Center(
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 620),
-          padding: const EdgeInsets.all(18),
+    final f = model.frame;
+    final size = MediaQuery.sizeOf(context), w = size.width;
+    final phone = w <= 680, tablet = w > 680 && w < 1020;
+    final alarm = f.alarms.isNotEmpty && !phone;
+    final compact = !phone && (tablet || size.height <= 850 || alarm);
+    final wings = Wings(model, remote: remote, compact: compact, phone: phone);
+    final core = FlightInstrument(
+      f,
+      motion: motion,
+      remote: remote,
+      openQuantum: model.station == 'quantum'
+          ? null
+          : () => model.select('quantum'),
+    );
+    if (f.state.isEmpty) {
+      return SizedBox(
+        height: height,
+        child: Center(
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              switch (model.station) {
-                'combat' => combat,
-                'engineering' => engineering,
-                'mission' => mission,
-                'life' => life,
-                'perf' => performance,
-                'quantum' =>
-                  f.mode == 'align' || f.mode == 'travel'
-                      ? instrument
-                      : Column(
-                          children: [
-                            line('量子阶段', switch (s['phase']) {
-                              1 => '关闭',
-                              2 => '待机',
-                              5 => '冷却',
-                              _ => '—',
-                            }),
-                            line('目标校准', reading(s['calibration'], unit: '%')),
-                            line('引擎启动', reading(s['spool'], unit: '%')),
-                          ],
-                        ),
-                'deck' => Column(
-                  children: [
-                    indicators,
-                    const Text('当前版本仅显示游戏反馈，尚未接入动作通道。请使用原版 Windows 操控台。'),
-                  ],
-                ),
-                _ => const Text('此版本未接入历史记录。请在原版 Windows 黑匣子查看，设备配对不授予历史权限。'),
-              },
+              glyph('warn', 42, warn),
+              const SizedBox(height: 16),
+              Text(f.message, style: type(20)),
+              const SizedBox(height: 12),
+              Text('实时读数已清除 · 请检查主机或等待新帧', style: type(14, dim)),
             ],
           ),
         ),
       );
     }
-    return LayoutBuilder(
-      builder: (context, c) {
-        final wide = c.maxWidth >= 970;
-        final breathingRoom = wide
-            ? (MediaQuery.sizeOf(context).height - 740).clamp(0.0, 160.0)
-            : 0.0;
-        final right = Column(
-          children: [if (wide) mission, life, if (!wide) mission],
-        );
-        return Column(
-          children: [
-            SizedBox(height: breathingRoom * .2),
-            if (wide)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 22, child: engineering),
-                  const SizedBox(width: 18),
-                  Expanded(flex: 58, child: instrument),
-                  const SizedBox(width: 18),
-                  Expanded(flex: 22, child: right),
-                ],
-              )
-            else ...[
-              instrument,
-              const SizedBox(height: 12),
-              if (c.maxWidth > 570)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: right),
-                    const SizedBox(width: 28),
-                    Expanded(child: engineering),
-                  ],
-                )
-              else ...[
-                right,
-                engineering,
+    if (model.station != 'flight') return _detail(wings, core, f);
+    final vertical = phone
+        ? 7.0
+        : alarm
+        ? 3.0
+        : tablet
+        ? 6.0
+        : compact
+        ? 7.0
+        : (size.height * .016).clamp(8.0, 22.0);
+    final gap = phone
+        ? 15.0
+        : alarm
+        ? 6.0
+        : compact
+        ? 10.0
+        : (size.height * .019).clamp(12.0, 24.0);
+    final available = height - vertical * 2 - gap * 2 - 20 - (alarm ? 50 : 62);
+    final coreMin = phone
+        ? (f.mode == 'align' || f.mode == 'travel' ? 415.0 : 382.0)
+        : 405.0;
+    Widget wing(Widget child, double h) => ConstrainedBox(
+      constraints: BoxConstraints(minHeight: h),
+      child: child,
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: vertical),
+      child: Column(
+        spacing: gap,
+        children: [
+          if (phone)
+            Column(
+              spacing: 24,
+              children: [
+                SizedBox(height: coreMin, child: core),
+                wings.life,
+                wings.port,
+                wings.mission,
               ],
-            ],
-            Padding(
-              padding: EdgeInsets.symmetric(vertical: 14 + breathingRoom * .20),
-              child: Wrap(
-                spacing: 24,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
+            )
+          else if (tablet) ...[
+            SizedBox(height: math.max(coreMin, available - 450), child: core),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: w * .07,
+              children: [
+                Expanded(child: wing(wings.port, 438)),
+                Expanded(child: wing(wings.starboard, 438)),
+              ],
+            ),
+          ] else
+            LayoutBuilder(
+              builder: (_, box) {
+                final gutter = w < 1200 ? 16.0 : (w * .025).clamp(20.0, 58.0);
+                final side = math.max(216.0, (box.maxWidth - 2 * gutter) / 4.7);
+                final h = math.max(available, compact ? 465.0 : 558.0);
+                Widget rack(Widget child, double bottom) => SizedBox(
+                  width: side,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: w * .003),
+                    child: wing(child, h - bottom),
+                  ),
+                );
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: gutter,
+                  children: [
+                    rack(wings.port, size.height * .012),
+                    Expanded(
+                      child: SizedBox(height: h, child: core),
+                    ),
+                    rack(wings.starboard, 2),
+                  ],
+                );
+              },
+            ),
+          SizedBox(height: phone ? null : 20, child: Brief(f)),
+          StatusStrip(model),
+        ],
+      ),
+    );
+  }
+
+  Widget _detail(Wings wings, Widget core, Frame f) {
+    final s = f.state;
+    Widget line(String label, String text) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: type(14, dim))),
+          Flexible(child: fitted(text, 16)),
+        ],
+      ),
+    );
+    return Center(
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 670),
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          children: [
+            switch (model.station) {
+              'engineering' => wings.port,
+              'mission' => wings.mission,
+              'life' => wings.life,
+              'combat' => Column(
                 children: [
-                  Text('武器预设   ${s['preset'] ?? '—'}'),
-                  Text(
-                    '大气密度   ${reading(f.number('density'), digits: 2, unit: ' kg/m³')}',
+                  wings.cap('combat', '战斗与防御'),
+                  line('舰体', reading(f.number('hull'), unit: '%')),
+                  line('总盾', reading(f.number('shield'), unit: '%')),
+                  for (final face in s['faces'] ?? [])
+                    line('${face['name']}盾', reading(face['value'], unit: '%')),
+                  line('武器预设', s['preset'] ?? '—'),
+                  line(
+                    '诱饵弹 / 噪声场',
+                    '${reading(s['decoy'])} / ${reading(s['noise'])}',
                   ),
-                  Text('客户端   ${reading(s['debug']?['fps'], unit: ' FPS')}'),
-                  Text(
-                    '网络   ${reading(s['debug']?['network']?['ping_ms'], unit: ' ms')}',
-                  ),
+                  for (final (key, label) in [
+                    ('missile', '导弹'),
+                    ('hit', '受击'),
+                    ('prox', '接近'),
+                  ])
+                    line(label, switch (s[key]) {
+                      true => '告警',
+                      false => '未报告威胁',
+                      _ => '—',
+                    }),
                 ],
               ),
-            ),
-            indicators,
+              'perf' => Column(
+                children: [
+                  wings.cap('perf', '性能监控'),
+                  line('客户端', reading(s['debug']?['fps'], unit: ' FPS')),
+                  line(
+                    '服务器',
+                    reading(s['debug']?['server']?['fps'], unit: ' FPS'),
+                  ),
+                  line(
+                    '延迟',
+                    reading(s['debug']?['network']?['ping_ms'], unit: ' ms'),
+                  ),
+                  if (s['debug'] == null)
+                    const Text('未收到调试字段 · 请在游戏检查 Telemetry Debug Info'),
+                ],
+              ),
+              'quantum' =>
+                f.mode == 'align' || f.mode == 'travel'
+                    ? SizedBox(
+                        height: (height - 36).clamp(415.0, 680.0),
+                        child: core,
+                      )
+                    : Column(
+                        children: [
+                          line('量子阶段', switch (s['phase']) {
+                            1 => '关闭',
+                            2 => '待机',
+                            5 => '冷却',
+                            _ => '—',
+                          }),
+                          line('目标校准', reading(s['calibration'], unit: '%')),
+                          line('引擎启动', reading(s['spool'], unit: '%')),
+                        ],
+                      ),
+              'deck' => Column(
+                children: [
+                  StatusStrip(model),
+                  const Text('当前版本仅显示游戏反馈，尚未接入动作通道。请使用原版 Windows 操控台。'),
+                ],
+              ),
+              _ => const Text('此版本未接入历史记录。请在原版 Windows 黑匣子查看，设备配对不授予历史权限。'),
+            },
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }

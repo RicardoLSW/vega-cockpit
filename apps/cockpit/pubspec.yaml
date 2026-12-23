@@ -26,7 +26,11 @@ flutter:
   uses-material-design: true
   assets:
     - assets/
+    - art/
   fonts:
+    - family: Arimo
+      fonts:
+        - asset: assets/Arimo.ttf
     - family: Vega
       fonts:
         - asset: assets/NotoSansCJKsc-Bold.otf

@@ -42,6 +42,20 @@ Future<LocalHost> startHost(ScreenModel model) async {
     final tray = _Tray(host);
     await tray.install();
     host._tray = tray;
+    try {
+      await windowManager.setTitleBarStyle(
+        TitleBarStyle.hidden,
+        windowButtonVisibility: false,
+      );
+      model.window = (
+        drag: windowManager.startDragging,
+        minimize: windowManager.minimize,
+        close: windowManager.close,
+      );
+    } catch (_) {
+      // If custom chrome isn't supported keep the standard Windows buttons.
+      model.window = null;
+    }
     return host;
   } catch (_) {
     await windowManager.setPreventClose(false);
