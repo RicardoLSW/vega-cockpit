@@ -889,6 +889,26 @@ mod tests {
         );
     }
     #[test]
+    fn live_station_projection_excludes_private_context() {
+        let payload = public_frame(&json!({
+            "state":{"shieldPaused":true,"tracking":true,"aid":"recovered","crime":"hidden",
+                "debug":{"shard_name":"hidden","server":{"min_frame_time_ms":0,"max_frame_time_ms":40}}},
+            "notices":[{"time":42,"alarm":false,"text":"舰体下降","extra":"hidden"}],
+            "log":["hidden"],"history":["hidden"]
+        })).unwrap();
+        assert!(!payload.contains("hidden"));
+        let frame: Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(frame["state"]["shieldPaused"], true);
+        assert_eq!(frame["state"]["tracking"], true);
+        assert_eq!(frame["state"]["aid"], "recovered");
+        assert_eq!(frame["state"]["debug"]["server"]["min_frame_time_ms"], 0);
+        assert_eq!(
+            frame["notices"],
+            json!([{"time":42,"alarm":false,"text":"舰体下降"}])
+        );
+    }
+
+    #[test]
     fn subnet_and_privacy_boundaries() {
         let net = Network {
             ip: Ipv4Addr::new(192, 168, 7, 8),

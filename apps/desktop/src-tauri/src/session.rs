@@ -876,6 +876,37 @@ mod tests {
         }
     }
     #[test]
+    fn shared_cockpit_trace_matches_session_fixture() {
+        let mut session = Session::default();
+        let trace: Vec<Value> = serde_json::from_str(include_str!("../../stations.json")).unwrap();
+        for (index, row) in trace.into_iter().enumerate() {
+            let mut f = sample(index as u64 + 1);
+            let v = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+            v.flight.as_mut().unwrap().state.as_mut().unwrap().gear = Some(1);
+            v.shields.as_mut().unwrap().faces[1] = row[1].as_f64().unwrap() as f32 / 100.;
+            v.quantum_travel = Some(VehicleQuantumTravel {
+                state: row[0].as_i64().unwrap() as i32,
+                ..Default::default()
+            });
+            v.annunciators = Some(VehicleAnnunciator {
+                misl: if row[2] == true { 5 } else { 1 },
+                ..Default::default()
+            });
+            session.accept(&f);
+            let frame = session.snapshot.public_input();
+            assert_eq!(frame["view"], row[3]);
+            assert_eq!(frame["alarms"], row[4]);
+            let notices: Vec<_> = frame["notices"]
+                .as_array()
+                .expect("live notices")
+                .iter()
+                .map(|n| &n["text"])
+                .collect();
+            assert_eq!(json!(notices), row[5]);
+        }
+    }
+
+    #[test]
     fn native_alarms_statistics_and_event_boundaries() {
         let mut session = Session::default();
         session.accept(&sample(1));

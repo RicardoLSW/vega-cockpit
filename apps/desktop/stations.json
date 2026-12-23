@@ -1,0 +1,11 @@
+[
+  [2, 12, false, "flight", [], []],
+  [2, 10, false, "combat", ["后盾过低"], ["后盾过低"]],
+  [2, 21, false, "combat", ["后盾过低"], []],
+  [3, 0, false, "quantum", [], []],
+  [4, 0, true, "combat", ["导弹来袭，请采取对抗措施"], ["导弹来袭，请采取对抗措施"]],
+  [4, 0, false, "quantum", [], []],
+  [5, 10, false, "flight", [], []],
+  [5, 10, false, "combat", ["后盾过低"], []],
+  [2, 26, false, "flight", [], []]
+]
