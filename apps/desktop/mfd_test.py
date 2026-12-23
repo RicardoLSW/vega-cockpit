@@ -422,10 +422,31 @@ def station_layout(page):
     page.fill('#secret', 'test-only')
     page.click('#connect')
     expect(page.locator('main.flight')).to_be_visible()
+    # Icons are local, decorative, and packaged together with the original asset notice.
+    expect(page.locator('#scNotice pre')).to_contain_text('Copyright (c) Cloud Imperium Games')
+    assert page.locator('#scIcons').evaluate('''bank => {
+        const shapes = new Set(['defs', 'symbol', 'path', 'circle', 'rect', 'line', 'polygon']);
+        const attrs = new Set(['id', 'viewBox', 'd', 'transform', 'points', 'fill-rule',
+                               'x', 'y', 'width', 'height', 'cx', 'cy', 'r']);
+        const ids = [...bank.querySelectorAll('symbol')].map(s => s.id);
+        return ids.length > 0 && new Set(ids).size === ids.length &&
+            [...bank.querySelectorAll('*')].every(el => shapes.has(el.localName) &&
+                el.getAttributeNames().every(name => attrs.has(name))) &&
+            [...document.querySelectorAll('.scIcon use')].every(use =>
+                ids.some(id => use.getAttribute('href') === '#' + id));
+    }''')
+    for mark in ('ship', 'weapons', 'health', 'oxygen', 'food', 'water', 'radiation'):
+        assert page.locator(f'main use[href="#sc-{mark}"]').first.evaluate('''el => {
+            const box = el.getBBox();
+            return box.width > 0 && box.height > 0 && !!el.closest('svg[aria-hidden="true"]');
+        }'''), mark
     for width, height in [(1280, 720), (1440, 900)]:
         page.set_viewport_size({'width': width, 'height': height})
         nav = page.locator('nav').bounding_box()
-        assert nav['x'] + nav['width'] <= page.locator('main').bounding_box()['x']
+        band = page.locator('#flight').bounding_box()
+        assert nav['y'] + nav['height'] <= band['y']
+        assert band['width'] >= width * 0.9
+        assert band['y'] + band['height'] <= page.locator('.vessel').bounding_box()['y']
         expect(page.locator('nav button').last).to_be_in_viewport(ratio=1)
         expect(page.locator('#switches')).to_be_in_viewport(ratio=1)
     # The normal fixture has four faces. Rotation must not collapse their labels onto the ship.
@@ -705,6 +726,14 @@ def exercise(page):
     select_frame(page, 'normal')
     page.click('nav [data-view=engineering]')
     expect(page.locator('#supply [data-system]')).to_have_count(9)
+    expect(page.locator('#busMap [data-node]')).to_have_count(9)
+    assert page.evaluate('''() => {
+        const controls = [...document.querySelectorAll('#supply [data-system]')];
+        return controls.every(button => {
+            const pin = document.querySelector(`#busMap [data-node="${button.dataset.system}"] text`);
+            return pin && pin.textContent === button.querySelector('.index').textContent;
+        });
+    }''')
     select_frame(page, 'outage')
     page.click('[data-system=weapons]')
     expect(page.locator('#systemDetail')).to_contain_text('未供电')

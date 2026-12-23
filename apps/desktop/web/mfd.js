@@ -33,13 +33,17 @@
       el.rendered = html;
     }
   };
-  const rows = (items, cls = "") =>
-    `<dl class="${cls}">${items.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
-  const value = (title, n, unit = "") =>
-    `<div class="figure"><small>${esc(title)}</small><strong>${esc(n)}</strong> ${unit ? `<small>${esc(unit)}</small>` : ""}</div>`;
-  const meter = (title, n) =>
-    `<div class="meter"><div class="line">${esc(title)}<b>${pct(n)}</b></div><progress aria-label="${esc(title)}" max="100" value="${n ?? 0}" ${n == null ? "hidden" : ""} title="${esc(title)} ${pct(n)}"></progress></div>`;
   const { icon, interpolate } = Hud;
+  const caption = (label, mark) => `${mark ? icon(mark) : ""}${esc(label)}`;
+  const rows = (items, cls = "") =>
+    `<dl class="${cls}">${items
+      .map(([key, value, mark]) => `<div><dt>${caption(key, mark)}</dt><dd>${esc(value)}</dd></div>`)
+      .join("")}</dl>`;
+  const value = (title, n, unit = "", mark) =>
+    `<div class="figure"><small>${caption(title, mark)}</small><strong>${esc(n)}</strong> ${unit ? `<small>${esc(unit)}</small>` : ""}</div>`;
+  const meter = (title, n, mark) =>
+    `<div class="meter">${mark ? icon(mark) : ""}<div class="line">${esc(title)}<b>${pct(n)}</b></div>
+      <progress aria-label="${esc(title)}" max="100" value="${n ?? 0}" ${n == null ? "hidden" : ""} title="${esc(title)} ${pct(n)}"></progress></div>`;
   const titles = {
     flight: "FLIGHT",
     fuel: "PROP",
@@ -64,9 +68,28 @@
     diagnostic: "LINK",
     stats: "LOG",
   };
-  const panel = (title, id, cls = "") =>
-    `<section class="panel ${cls}"><h2>${title}<span class="code">${titles[id]}</span></h2><div id="${id}"></div></section>`;
-  const stack = (...children) => `<div class="stack">${children.join("")}</div>`;
+  const panelIcons = {
+    defence: "combat",
+    weapons: "weapons",
+    supply: "powerplants",
+    lights: "impact",
+    axes: "gsafe",
+    contract: "mission",
+    events: "log",
+    trend: "perf",
+    actor: "person",
+    progress: "drive",
+    leg: "navigate",
+    vitals: "health",
+    environment: "helmet",
+    runtime: "cpu",
+    server: "server",
+    net: "signal",
+    diagnostic: "ping",
+    stats: "clock",
+  };
+  const panel = (title, id) => `<section class="panel ${id}Panel">
+    <h2>${caption(title, panelIcons[id])}<span class="code">${titles[id]}</span></h2><div id="${id}"></div></section>`;
   const views = {
     flight: "综合驾驶舱",
     combat: "战斗防御",
@@ -211,10 +234,10 @@
       <section class="profile"><h3>${icon("person")}个人档案</h3>
         <strong>${esc(s.player)}</strong><p>${esc(s.seat || [null, "步行", "舱外活动", "就座"][s.movement])}</p>
         ${rows([
-          ["余额", balance(s.uec)],
-          ["犯罪等级", s.crime],
+          ["余额", balance(s.uec), "credits"],
+          ["犯罪等级", s.crime, "crime"],
         ])}
-        <h3>${icon("life")}生命体征</h3>${meter("生命值", s.health)}${meter("血氧", s.oxygen)}${rows([["心率", fmt(s.heart, " BPM")]])}
+        <h3>${icon("life")}生命体征</h3>${meter("生命值", s.health, "health")}${meter("血氧", s.oxygen, "oxygen")}${rows([["心率", fmt(s.heart, " BPM")]])}
       </section>
       <section class="where"><h3>${icon("location")}当前位置</h3>${Hud.globe}<strong>${esc(s.path.at(-1))}</strong><p>${esc(s.path.slice(0, -1).join("　/　"))}</p></section>
       <section class="objective"><h3>${icon("mission")}追踪任务</h3><strong>${task ? esc(task.title) : contractHint(s)}</strong><p>${esc(task?.giver_name)}</p>
@@ -283,11 +306,12 @@
     $("rememberOption").hidden = !canRemember || state !== "off";
     $("rememberLink").checked = false;
     $("savedLink").hidden = state === "off";
-    $("savedStatus").textContent = {
-      saved: "已记住口令和端口，下次启动时只读连接。忘记口令不会断开当前连接。",
-      pending: "收到有效遥测后才会保存口令。",
-      unreadable: "已保存的口令不可用，请忘记后重新设置。",
-    }[state] || "";
+    $("savedStatus").textContent =
+      {
+        saved: "已记住口令和端口，下次启动时只读连接。忘记口令不会断开当前连接。",
+        pending: "收到有效遥测后才会保存口令。",
+        unreadable: "已保存的口令不可用，请忘记后重新设置。",
+      }[state] || "";
     $("forgetLink").textContent = state === "pending" ? "取消保存" : "忘记口令";
     $("connect").hidden = state === "pending";
     $("armed").closest("label").hidden = state === "pending";
@@ -322,7 +346,8 @@
     $("linkState").className = live && status !== "connected" ? "amber" : "";
     $("endpoint").textContent = "127.0.0.1:" + (activePort ?? ($("port").valueAsNumber || 2942));
     $("disconnect").hidden = !live;
-    $("connect").textContent = ($("armed").checked ? "手动授权 · " : "只读") + (live ? "重新连接" : "连接游戏");
+    $("connect").textContent =
+      ($("armed").checked ? "手动授权 · " : "只读") + (live ? "重新连接" : "连接游戏");
     const tips = {
       connecting: "正在等待第一帧有效遥测…",
       disconnected: "请确认游戏已启动、Game Telemetry 已开启，且端口与游戏一致。",
@@ -414,36 +439,48 @@
     previousHaptic = level;
   }
   const gearText = [null, "收起", "放下中", "已放下", "收起中"];
+  const bearing = `<div id="bearing" aria-label="航向"></div>`;
+  const instrument = (field, title, code, mark, approach = false) =>
+    `<dl class="instrument${approach ? " approachGauge" : ""}"><div>
+      <dt>${icon(mark)}${title}<small>${code}</small></dt><dd id="${field}"></dd>
+    </div></dl>`;
   const gauges = `<div id="flight" role="group" aria-label="飞行仪表">
-    <dl><div class="approachGauge"><dt><b>R-ALT</b> 雷达高度</dt><dd id="radar"></dd></div>
-      <div><dt><b>ALT</b> 海拔高度</dt><dd id="altitude"></dd></div></dl>
     <div class="speedBlock">${Hud.speedTape}<div class="figure">
-      <small><b>SPD</b> 速度 <span id="speedUnit">m/s</span></small>
-      <strong id="velocity"></strong>
-      <small id="density"></small><small class="good" hidden id="touchdown">已接地 · 飞行计时停止</small></div></div>
-    <dl><div class="approachGauge"><dt><b>V/S</b> 垂直速度</dt><dd id="vertical"></dd></div>
-      <div><dt><b>G</b> 实时过载</dt><dd id="loadFactor"></dd></div></dl>
+      <small>${icon("engines")}速度 <b>SPD</b></small>
+      <strong id="velocity"></strong> <span id="speedUnit">m/s</span>
+    </div></div>
+    <div class="heading">${bearing}<small id="density"></small>
+      <small class="good" hidden id="touchdown">已接地 · 飞行计时停止</small></div>
+    ${instrument("radar", "雷达高度", "R-ALT", "radar", true)}
+    ${instrument("altitude", "海拔高度", "ALT", "altitude")}
+    ${instrument("vertical", "垂直速度", "V/S", "vertical", true)}
+    ${instrument("loadFactor", "实时过载", "G", "gravity_generators")}
   </div>`;
   const ship = (instruments = "") => `<section class="core" aria-label="战术投影">
-    <div id="bearing" aria-label="航向"></div>${instruments}
-    <div class="scope">
-      <svg viewBox="-200 -200 400 400" aria-hidden="true">
-        <g id="arcs" fill="none"></g>
-        <path class="shipMark" d="M0-53 9-33 13-8 25 2 28-17 33-8 34 10 43 18 43 28 17 21 13 35 21 43 21 48 0 42 -21 48 -21 43 -13 35 -17 21 -43 28 -43 18 -34 10 -33-8 -28-17 -25 2 -13-8 -9-33Z"/>
-      </svg>
-      <div id="faces"></div><span id="shipTitle"></span>
-    </div>
-    <div id="approach" hidden aria-label="进近仪表"></div><div id="health"></div>
-    <button id="projectionToggle" hidden></button></section>`;
+    ${instruments}
+    <section class="vessel">
+      <div class="shipBar"><h2>${icon("ship")}舰船状态</h2><small id="shipTitle"></small><button id="projectionToggle" hidden></button></div>
+      ${instruments ? "" : bearing}
+      <div class="scope">
+        <svg viewBox="-200 -200 400 400" aria-hidden="true">
+          <g id="arcs" fill="none"></g>
+          <use class="shipMark" href="#sc-ship" x="-58" y="-58" width="116" height="116"/>
+        </svg>
+        <div id="faces"></div>
+      </div>
+      <div id="approach" hidden aria-label="进近仪表"></div><div id="health"></div>
+    </section>
+  </section>`;
   let inspectShields = false;
   const powerMap = `<section class="schematic"><div id="busHeader"></div><div class="projection">${Hud.blueprint()}</div><div id="systemDetail"></div></section>`;
   let selectedSystem = "powerplants";
   const phases = [null, "已关闭", "待机", "启动与校准", "航行中", "冷却"];
   const mission = panel("当前追踪任务", "contract");
-  const locationFocus = `<section class="navFocus"><h2>位置层级 · 非实时星图</h2>
-    ${Hud.globe.replaceAll("azimuth", "navAzimuth")}<div id="location"></div></section>`;
-  const transit = `<section class="navFocus" aria-label="量子航程">
-    ${$("transit").innerHTML}<div id="route"><div id="endpoints" class="endpoints"></div><div id="arrival"></div></div></section>`;
+  const locationFocus = `<section class="panel locationPanel"><h2>${icon("location")}位置层级<span class="code">LOC</span></h2>
+    <div class="positionReadout">${Hud.globe.replaceAll("azimuth", "navAzimuth")}<div id="location"></div></div>
+    <small>仅显示当前位置层级，非实时星图</small></section>`;
+  const transit = `<section class="transit" aria-label="量子航程">
+    <div id="route"><div id="endpoints" class="endpoints"></div><div id="arrival"></div></div></section>`;
   const combat = panel("武器编组", "weapons");
   const defence = panel("自卫系统", "defence");
   const activity = panel("战斗时间轴", "events");
@@ -527,9 +564,8 @@
   };
   const customButton = `<button class="customize" data-custom="deck" aria-haspopup="dialog" aria-label="自定义操控台状态栏" title="自定义操控台状态栏">${icon("settings")}</button>`;
   // Keep navigation controls mounted when only telemetry changes, including keyboard focus.
-  const stationCodes = { engineering: "PWR", life: "VITAL", combat: "DEF", quantum: "QD", mission: "MSN", perf: "PERF" };
   const brief = (key) => `<section class="brief ${key}Brief">
-    <h2><button data-open="${key}" aria-label="打开${views[key]}"><b>${stationCodes[key]}</b>${views[key]}
+    <h2><button data-open="${key}" aria-label="打开${views[key]}">${icon(key)}${views[key]}
       <small id="tag-${key}"></small><span aria-hidden="true">›</span></button></h2>
     <div id="brief-${key}"></div></section>`;
   const deckLink =
@@ -538,37 +574,46 @@
       : `<button class="consoleLink" data-open="deck" aria-label="打开操控台">操控台 ›<small id="tag-deck"></small></button>`;
   const layouts = {
     flight:
-      `<div class="rail portRail">
-      <section class="brief fuelBrief"><h2><b>FUEL</b>燃料与加力</h2><div id="fuel"></div></section>
-      ${brief("engineering")}
-      <section class="brief personBrief"><h2><b>PILOT</b>角色与环境</h2><div id="brief-person"></div></section>
-      ${brief("life")}</div>` +
       ship(gauges) +
-      `<div class="rail starboardRail">${brief("combat")}${brief("quantum")}${brief("mission")}${brief("perf")}</div>
-       <div class="quick wide" id="switches">${deckLink}<div id="switchStates"></div>${customButton}</div>`,
-    combat: stack(defence, combat) + ship() + stack(panel("舰体变化 · %", "trend"), activity),
+      brief("combat") +
+      `<section class="brief fuelBrief"><h2>${icon("fuel")}推进储备</h2><div id="fuel"></div></section>` +
+      brief("engineering") +
+      brief("quantum") +
+      brief("mission") +
+      `<div class="personal">${brief("life")}
+        <section class="brief personBrief"><h2>${icon("helmet")}角色与环境</h2><div id="brief-person"></div></section>
+        ${brief("perf")}</div>
+       <div class="quick" id="switches">${deckLink}<div id="switchStates"></div>${customButton}</div>`,
+    combat: defence + ship() + combat + panel("舰体变化 · %", "trend") + activity,
     engineering:
-      panel("系统供电", "supply") +
       powerMap +
+      panel("系统供电", "supply") +
       panel("告警指示灯", "lights") +
-      panel("六轴反馈 · 阻力 / 阻尼", "axes", "wide"),
-    quantum: stack(panel("量子引擎", "progress"), panel("航段信息", "leg")) + transit + mission,
+      panel("六轴反馈 · 阻力 / 阻尼", "axes"),
+    quantum: transit + panel("量子引擎", "progress") + panel("航段信息", "leg") + mission,
     mission: mission + locationFocus + panel("角色与经济", "actor"),
     life:
-      stack(panel("生命体征", "vitals"), panel("角色信息", "actor")) +
-      stack(panel("心率 · BPM", "trend"), mission) +
-      panel("周围环境", "environment"),
-    deck: `<section class="panel wide"><div class="line"><h2>虚拟操控台</h2><button id="edit">调整顺序</button></div><p id="deckHint"></p><div id="keys"></div></section>`,
+      panel("生命体征", "vitals") +
+      panel("周围环境", "environment") +
+      panel("心率 · BPM", "trend") +
+      panel("角色信息", "actor") +
+      mission,
+    deck: `<section class="panel deckSetup"><h2>${icon("deck")}虚拟操控台</h2>
+       <div id="deckContext"></div><p id="deckHint"></p><button id="edit">调整顺序</button></section>
+       <div id="keys" role="group" aria-label="游戏操作"></div>`,
     perf:
       panel("客户端 · 帧耗时", "runtime") +
       panel("服务器与分片", "server") +
       panel("网络链路", "net") +
-      panel("数据源", "diagnostic", "wide"),
+      panel("数据源", "diagnostic"),
     log:
-      `<section class="panel wide line"><h2>航行记录</h2><select id="records" aria-label="回放记录"><option value="">本次会话</option></select><button id="incident" hidden>查看事故片段</button><button id="freeze">冻结回放</button></section>` +
-      panel("航程统计 · 应用估算", "stats") +
-      `<section class="panel"><h2>飞行回放 · 速度 m/s</h2><div id="trend"></div><input type="range" id="cursor" min="0" value="0" aria-label="回放时间"><div id="point"></div></section>` +
-      panel("事件日志", "events"),
+      `<section class="panel line logControls"><h2>${icon("log")}航行记录</h2>
+      <select id="records" aria-label="回放记录"><option value="">本次会话</option></select>
+      <button id="incident" hidden>查看事故片段</button><button id="freeze">冻结回放</button></section>
+      <section class="panel replayPanel"><h2>${icon("perf")}飞行回放 · 速度 m/s</h2><div id="trend"></div>
+      <input type="range" id="cursor" min="0" value="0" aria-label="回放时间"><div id="point"></div></section>` +
+      panel("事件日志", "events") +
+      panel("航程统计 · 应用估算", "stats"),
   };
   function revealStation() {
     // The selected key may be outside the bottom strip after rotating a tablet or phone.
@@ -648,8 +693,8 @@
     put(
       "approach",
       `<div class="landingReadouts">
-      <div><small>雷达高度　RAD ALT</small><strong id="landingRadar"></strong>${radar == null ? "" : " <span>m</span>"}</div>
-      <div class="${danger}"><small>垂直速度　V/S</small><strong id="landingVertical"></strong> <span>m/s</span></div>
+      <div><small>雷达高度</small><strong id="landingRadar"></strong>${radar == null ? "" : " <span>m</span>"}</div>
+      <div class="${danger}"><small>垂直速度</small><strong id="landingVertical"></strong> <span>m/s</span></div>
     </div><div class="landingScene">${Hud.approach(radar, s.gear, s.sinkWarning)}</div>
     <div class="landingState ${danger}"><b>${icon("gear")}起落架 · ${gearText[s.gear] ?? "—"}</b><span>LANDING</span><strong>${condition}</strong></div>`,
     );
@@ -701,7 +746,7 @@
         )
         .join(""),
     );
-    put("health", meter("舰体完整度", s.hull) + meter("护盾总量", s.shield));
+    put("health", meter("舰体完整度", s.hull, "ship") + meter("护盾总量", s.shield, "combat"));
   }
   // One presentation-only tween. Raw Session frames still drive alarms, logs, controls and mirrors.
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -811,8 +856,8 @@
   const trio = (items) =>
     `<div class="trio">${items
       .map(
-        ([label, reading, warn]) =>
-          `<div class="${warn ? "danger" : ""}"><small>${warn ? "! " : ""}${label}</small><strong>${esc(reading)}</strong></div>`,
+        ([label, reading, mark, warn]) =>
+          `<div class="${warn ? "danger" : ""}">${icon(mark)}<small>${warn ? "! " : ""}${label}</small><strong>${esc(reading)}</strong></div>`,
       )
       .join("")}</div>`;
   const circuitLabels = {
@@ -839,16 +884,16 @@
           const on = s.power[key];
           const state = on == null ? "unknown" : on ? "on" : "off";
           const label = `${powerNames[key]} · ${yes(on, "已供电", "未供电")}`;
-          return `<span role="img" data-power="${key}" data-state="${state}" title="${label}" aria-label="${label}"><b>${yes(on, "✓", "!")}</b>${circuitLabels[key] ?? powerNames[key]}</span>`;
+          return `<span role="img" data-power="${key}" data-state="${state}" title="${label}" aria-label="${label}">${icon(key)}${circuitLabels[key] ?? powerNames[key]}<b>${yes(on, "✓", "!")}</b></span>`;
         })
         .join(""),
     );
 
     text("tag-combat", s.preset || "编组 —");
     const threats = [
-      ["导弹", s.missile, "导弹来袭"],
-      ["受击", s.hit, "舰体受击"],
-      ["接近", s.prox, "接近警告"],
+      ["导弹", s.missile, "导弹来袭", "missile"],
+      ["受击", s.hit, "舰体受击", "impact"],
+      ["接近", s.prox, "接近警告", "proximity"],
     ];
     const ready =
       s.weapons.length && s.weapons.every((w) => typeof w.ready_to_fire === "boolean")
@@ -858,14 +903,14 @@
       "brief-combat",
       `<div class="threats">${threats
         .map(
-          ([name, active, warning]) =>
-            `<span class="${active ? "danger" : active === false ? "clear" : ""}">${active ? `! ${warning}` : `${name} ${active === false ? "无警报" : "—"}`}</span>`,
+          ([name, active, warning, mark]) =>
+            `<span class="${active ? "danger" : active === false ? "clear" : ""}">${icon(mark)}${active ? `! ${warning}` : `${name} ${active === false ? "无警报" : "—"}`}</span>`,
         )
         .join("")}</div>` +
         trio([
-          ["可开火", ready],
-          ["诱饵弹", fmt(s.decoy), s.decoy != null && s.decoy <= 5],
-          ["噪声场", fmt(s.noise)],
+          ["可开火", ready, "weapons"],
+          ["诱饵弹", fmt(s.decoy), "decoy", s.decoy != null && s.decoy <= 5],
+          ["噪声场", fmt(s.noise), "noise"],
         ]),
     );
 
@@ -874,29 +919,29 @@
     put(
       "brief-perf",
       trio([
-        ["客户端 FPS", fmt(d?.fps, "", 1)],
-        ["服务器 FPS", fmt(d?.server?.fps, "", 1)],
-        ["延迟 ms", fmt(d?.network?.ping_ms)],
+        ["本机 FPS", fmt(d?.fps, "", 1), "cpu"],
+        ["服务端 FPS", fmt(d?.server?.fps, "", 1), "server"],
+        ["延迟 ms", fmt(d?.network?.ping_ms), "signal"],
       ]),
     );
     put(
       "brief-person",
       rows([
-        ["饱食度", pct(s.food)],
-        ["水分", pct(s.water)],
-        ["犯罪等级", s.crime],
-        ["禁火区", yes(s.safe, "是", "否")],
-        ["环境辐射率", fmt(s.radiation, "", 3)],
-        ["余额", balance(s.uec)],
+        ["饱食度", pct(s.food), "food"],
+        ["水分", pct(s.water), "water"],
+        ["犯罪等级", s.crime, "crime"],
+        ["禁火区", yes(s.safe, "是", "否"), "safe"],
+        ["环境辐射率", fmt(s.radiation, "", 3), "radiation"],
+        ["余额", balance(s.uec), "credits"],
       ]),
     );
     text("tag-life", `体温 ${fmt(s.temperature, " °C", 1)}`);
     put(
       "brief-life",
       trio([
-        ["生命值", pct(s.health), s.health != null && s.health < 25],
-        ["血氧", pct(s.oxygen), s.oxygen != null && s.oxygen < 25],
-        ["心率 BPM", fmt(s.heart)],
+        ["生命值", pct(s.health), "health", s.health != null && s.health < 25],
+        ["血氧", pct(s.oxygen), "oxygen", s.oxygen != null && s.oxygen < 25],
+        ["心率 BPM", fmt(s.heart), "life"],
       ]),
     );
   }
@@ -911,18 +956,13 @@
     const destination = s.destination || "目的地 —";
     const detail =
       s.phase === 4
-        ? [
-            ["剩余", s.remaining == null ? "—" : fmt(s.remaining / 1000, " km")],
-            ["抵达倒计时", clock(s.eta)],
-          ]
-        : [
-            ["引擎启动", pct(s.spool)],
-            ["目标校准", pct(s.calibration)],
-          ];
+        ? `<span>剩余 <b>${s.remaining == null ? "—" : fmt(s.remaining / 1000, " km")}</b></span>
+         <span>抵达倒计时 <b>${clock(s.eta)}</b></span>`
+        : meter("引擎启动", s.spool) + meter("目标校准", s.calibration);
     put(
       "brief-quantum",
-      `<div class="flightRoute"><b>${esc(s.path.at(-1))}</b><span aria-hidden="true">⟶</span><b>${esc(destination)}</b></div>` +
-        `<div class="routeDetail">${detail.map(([name, reading]) => `<span>${name} <b>${reading}</b></span>`).join("")}</div>`,
+      `<div class="flightRoute"><b>${esc(s.path.at(-1))}</b><span aria-hidden="true">${icon("navigate")}</span><b class="${s.destination ? "" : "unavailable"}">${esc(destination)}</b></div>` +
+        `<div class="routeDetail">${detail}</div>`,
     );
     const c = s.contract;
     const progress =
@@ -934,23 +974,32 @@
     text("tag-mission", c ? `目标 ${progress}` : "");
     const title = esc(c?.title);
     const objective = esc(c?.current_objective?.text);
+    const completion = pctNumber(c?.objectives_completed, c?.objectives_total);
+    const track =
+      completion == null
+        ? ""
+        : `<progress max="100" value="${completion}" aria-label="可见目标进度" title="${pct(completion)}"></progress>`;
     put(
       "brief-mission",
       c
-        ? `<b title="${title}">${title}</b><span title="${objective}">${objective}</span><small>距截止 ${clock(left)}</small>`
+        ? `<b title="${title}">${title}</b><span title="${objective}">${icon("target")}${objective}</span>${track}<small>${icon("clock")}距截止 ${clock(left)}</small>`
         : `<span>${contractHint(s)}</span>`,
     );
   }
   // All three resources have a measured ratio. Leave the scale blank for an absent reading.
-  function fuelDial(label, value) {
+  function fuelDial(label, value, mark) {
     const reading = Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
     const arc = 'd="M15.36 70 A40 40 0 1 1 84.64 70" pathLength="100"';
     return `<div class="fuelDial" title="${label} ${pct(reading)}">
       <svg viewBox="0 0 100 78" aria-hidden="true" fill="none" stroke-width="11">
-        ${reading == null ? "" : `<path ${arc} stroke="var(--track)"/>
+        ${
+          reading == null
+            ? ""
+            : `<path ${arc} stroke="var(--track)"/>
           <path ${arc} stroke="var(--series)" stroke-dasharray="${reading} 100"/>
-          <path ${arc} stroke="var(--glass)" stroke-dasharray="1 9" stroke-dashoffset=".5" stroke-width="13"/>`}
-      </svg><b>${pct(reading)}</b><small>${label}</small></div>`;
+          <path ${arc} stroke="var(--glass)" stroke-dasharray="1 9" stroke-dashoffset=".5" stroke-width="13"/>`
+        }
+      </svg><b>${pct(reading)}</b><small>${caption(label, mark)}</small></div>`;
   }
   function instruments(s) {
     systemsBrief(s);
@@ -960,16 +1009,20 @@
     $("density").hidden = !$("touchdown").hidden;
     put(
       "fuel",
-      fuelDial("氢燃料", s.hydrogen) +
-        fuelDial("量子燃料", s.quantum) +
-        fuelDial("加力储备", s.boost) +
+      fuelDial("氢燃料", s.hydrogen, "hydrogen") +
+        fuelDial("量子燃料", s.quantum, "drive") +
+        fuelDial("加力储备", s.boost, "engines") +
         `<small class="line">氢续航 · 估算 <b>${clock(s.endurance)}</b></small>`,
     );
     if (source !== "mirror") {
       const manual = armed && s.pilot && status === "connected" && linkInfo?.action_state === "ready";
       text(
         "tag-deck",
-        manual ? `手动 · ${reviewedActions().length} 项` : status === "connected" && !armed ? "只读" : "已锁定",
+        manual
+          ? `手动 · ${reviewedActions().length} 项`
+          : status === "connected" && !armed
+            ? "只读"
+            : "已锁定",
       );
     }
     const visible = deckSlots.filter(Boolean);
@@ -994,10 +1047,10 @@
   function defense(s) {
     put(
       "defence",
-      `<div class="warning ${s.missile ? "danger" : ""}">${icon("combat")}${s.missile == null ? "导弹指示未知" : yes(s.missile, "导弹来袭", "未报告导弹来袭")}</div>` +
+      `<div class="warning ${s.missile ? "danger" : ""}">${icon("missile")}${s.missile == null ? "导弹指示未知" : yes(s.missile, "导弹来袭", "未报告导弹来袭")}</div>` +
         rows([
-          ["受击指示", yes(s.hit, "受击", "正常")],
-          ["接近指示", yes(s.prox, "接近", "正常")],
+          ["受击指示", yes(s.hit, "受击", "正常"), "impact"],
+          ["接近指示", yes(s.prox, "接近", "正常"), "proximity"],
           ["护盾变化 · 估算", fmt(s.recovery, " 个百分点/s", 1)],
         ]) +
         `<div class="stores">${["decoy", "noise"]
@@ -1081,60 +1134,71 @@
         rows([
           ["委托人", c.giver_name],
           ["可见目标", `${c.objectives_completed} / ${c.objectives_total}`],
-          ["距截止", c.ends_at_unix_ms == null ? "—" : clock(Math.max(0, (c.ends_at_unix_ms - s.time) / 1000))],
+          [
+            "距截止",
+            c.ends_at_unix_ms == null ? "—" : clock(Math.max(0, (c.ends_at_unix_ms - s.time) / 1000)),
+          ],
         ])
       : `<p>${contractHint(s)}</p>`;
-    const scope = current === "mission"
-      ? `<small>游戏遥测仅提供当前追踪任务。请在游戏内查看全部已接任务，切换追踪后这里会自动同步。</small>`
-      : "";
+    const scope =
+      current === "mission"
+        ? `<small>游戏遥测仅提供当前追踪任务。请在游戏内查看全部已接任务，切换追踪后这里会自动同步。</small>`
+        : "";
     put("contract", details + scope);
     put(
       "location",
       `<h3>${esc(s.path.join("　/　"))}</h3>` +
         rows([
           ["当前管辖", s.jurisdiction],
-          ["禁火区", yes(s.safe, "是", "否")],
-          ["犯罪等级", s.crime],
+          ["禁火区", yes(s.safe, "是", "否"), "safe"],
+          ["犯罪等级", s.crime, "crime"],
         ]),
     );
     put(
       "actor",
       (current === "mission"
         ? Hud.helmet
-        : rows([["犯罪等级", s.crime], ["禁火区", yes(s.safe, "是", "否")]], "law")) +
+        : rows(
+            [
+              ["犯罪等级", s.crime, "crime"],
+              ["禁火区", yes(s.safe, "是", "否"), "safe"],
+            ],
+            "law",
+          )) +
         rows([
-          ["身份", s.player],
+          ["身份", s.player, "person"],
           ["移动状态", [null, "步行", "舱外活动", "就座"][s.movement]],
-          ["座位", s.seat],
+          ["座位", s.seat, "helmet"],
           ["职责", [null, "驾驶员", "炮手", "船员"][s.role]],
-          ["余额", balance(s.uec)],
+          ["余额", balance(s.uec), "credits"],
         ]),
     );
     put(
       "progress",
       `<h3>${phases[s.phase] ?? "状态未知"}</h3>` +
-        meter("引擎启动", s.spool) +
-        meter("目标校准", s.calibration),
+        meter("引擎启动", s.spool, "drive") +
+        meter("目标校准", s.calibration, "target"),
     );
     // Keep long, scrollable names mounted while the time and distance count down.
     $("endpoints")?.classList.toggle("untargeted", !s.destination);
     put(
       "endpoints",
-      `<div><small>当前位置</small><b>${esc(s.path.at(-1))}</b></div>
-       <div><small>目的地</small><b>${esc(s.destination)}</b></div>`,
+      `<div>${icon("location")}<small>当前位置</small><b>${esc(s.path.at(-1))}</b></div>
+       <div class="course" aria-hidden="true">${icon("quantum")}</div>
+       <div>${icon("target")}<small>目的地</small><b>${esc(s.destination)}</b></div>`,
     );
     put(
       "arrival",
-      value("抵达倒计时", clock(s.eta)) +
+      value("抵达倒计时", clock(s.eta), "", "clock") +
         rows([
-          ["剩余距离", s.remaining == null ? null : fmt(s.remaining / 1000, " km")],
+          ["剩余距离", s.remaining == null ? null : fmt(s.remaining / 1000, " km"), "navigate"],
           ["预计抵达 · 本地", s.eta == null ? null : local(s.time + s.eta * 1000)],
         ]),
     );
     put(
       "leg",
       rows([
-        ["量子燃料", pct(s.quantum)],
+        ["量子燃料", pct(s.quantum), "drive"],
         ["本段消耗 · 估算", fmt(session.trip, " 个百分点", 2)],
         ["管辖区域", s.jurisdiction],
       ]),
@@ -1143,23 +1207,23 @@
   function life(s) {
     put(
       "vitals",
-      meter("生命值", s.health) +
-        meter("血氧", s.oxygen) +
-        meter("饱食度", s.food) +
-        meter("水分", s.water) +
+      meter("生命值", s.health, "health") +
+        meter("血氧", s.oxygen, "oxygen") +
+        meter("饱食度", s.food, "food") +
+        meter("水分", s.water, "water") +
         rows([
-          ["核心体温", fmt(s.temperature, " °C", 1)],
+          ["核心体温", fmt(s.temperature, " °C", 1), "temperature"],
           ["中毒等级", s.intoxication],
         ]),
     );
     put(
       "environment",
       Hud.helmet +
-        `<div class="readouts">${value("外部温度 · °C", fmt(s.external, "", 1))}${value("环境辐射率 · 原值", fmt(s.radiation, "", 3))}</div>` +
+        `<div class="readouts">${value("外部温度 · °C", fmt(s.external, "", 1), "", "temperature")}${value("环境辐射率 · 原值", fmt(s.radiation, "", 3), "", "radiation")}</div>` +
         rows([
           ["大气", yes(s.breathable, "可呼吸", "不可呼吸")],
-          ["重力", fmt(s.gravity, " G", 2)],
-          ["气压", fmt(s.pressure, " atm", 2)],
+          ["重力", fmt(s.gravity, " G", 2), "gravity_generators"],
+          ["气压", fmt(s.pressure, " atm", 2), "pressure"],
         ]),
     );
   }
@@ -1227,8 +1291,18 @@
       pref(ordering(), []),
     );
   }
+  // Button identity can differ from its feedback channel (e.g. lock vs. unlock).
+  const actionMarks = {
+    v_unlock_all_doors: "unlock",
+    v_power_toggle: "power",
+    v_power_toggle_shields: "combat",
+  };
   function deck(s) {
     const names = order();
+    put(
+      "deckContext",
+      `<div>${icon("ship")}<b>${esc(s.ship)}</b></div><small>${esc(s.seat)} · ${names.length} 个按键</small>`,
+    );
     $("edit").disabled = !names.length || !s.key;
     $("edit").textContent = editing ? "结束调整" : "调整顺序";
     $("deckHint").textContent = editing
@@ -1253,10 +1327,11 @@
           if (k === "gear") feedback = gearText[s.gear] ?? "—";
           if (k === "lock") feedback = yes(v, "当前已锁", "当前已解锁");
           if (k === "ping") feedback = "单次";
-          const light = toggle && typeof v === "boolean" ? `<i class="indicator" aria-hidden="true"></i>` : "";
+          const light =
+            toggle && typeof v === "boolean" ? `<i class="indicator" aria-hidden="true"></i>` : "";
           return `<div class="key" data-active="${toggle && v === true}">
             <button data-action="${esc(name)}" ${!editing && !can(name) ? "disabled" : ""} class="${first === name ? "picked" : ""}">
-              ${icon(name === "v_unlock_all_doors" ? "unlock" : k)}<b>${esc(label)}</b><small>${light}${feedback}</small>
+              ${icon(actionMarks[name] ?? k)}<b>${esc(label)}</b><small>${light}${feedback}</small>
             </button>
             ${!editing && hold ? `<button data-action="${esc(name)}" data-hold="800" ${can(name, 800) ? "" : "disabled"}>保持 0.8 秒</button>` : ""}
           </div>`;
@@ -1321,8 +1396,14 @@
       upper = Math.ceil(max) + 1;
     const start = data[0].time,
       span = Math.max(1, data.at(-1).time - start);
-    const x = (p) => 38 + (300 * (p.time - start)) / span,
-      y = (p) => 119 - (105 * (p[key] - lower)) / (upper - lower);
+    // Use the available lane width for both samples and pointer coordinates.
+    const width = Math.max(220, $("trend").clientWidth);
+    const height = Math.max(112, Math.min(210, Math.round(innerHeight * 0.16)));
+    const baseline = height - 31;
+    const left = Math.min(width / 3, Math.max(38, 10 + fmt(upper).length * 8));
+    const right = width - 12;
+    const x = (p) => left + ((right - left) * (p.time - start)) / span,
+      y = (p) => baseline - ((baseline - 14) * (p[key] - lower)) / (upper - lower);
     let path = "",
       gap = true;
     for (const p of data) {
@@ -1337,22 +1418,32 @@
     const latest = valid.at(-1);
     put(
       "trend",
-      `<svg class="plot" viewBox="0 0 350 155" role="img" aria-label="历史采样，数值见下表"><path stroke="#304659" d="M38 14H338M38 67H338M38 119H338"/><g fill="currentColor"><text y="18">${fmt(upper)}</text><text y="123">${fmt(lower)}</text><text x="38" y="144">${local(start)}</text><text x="338" y="144" text-anchor="end">${local(data.at(-1).time)}</text></g><path d="${path}" fill="none" stroke="var(--series)" stroke-width="2"/><circle cx="${x(latest)}" cy="${y(latest)}" r="4" fill="var(--series)"/><path class="cross" stroke="currentColor"/></svg><output>${local(latest.time)} · ${fmt(latest[key], key === "hull" ? "%" : "")}</output><details ${open ? "open" : ""}><summary>采样表</summary><div class="samples">${rows(
-        data
-          .slice()
-          .reverse()
-          .map((p) => [local(p.time), fmt(p[key], "", 1)]),
-      )}</div></details>`,
+      `<svg class="plot" viewBox="0 0 ${width} ${height}" role="img" aria-label="历史采样，数值见下表">
+         <path stroke="#304659" d="M${left} 14H${right}M${left} ${(baseline + 14) / 2}H${right}M${left} ${baseline}H${right}"/>
+         <g fill="currentColor"><text y="18">${fmt(upper)}</text><text y="${baseline + 4}">${fmt(lower)}</text>
+           <text x="${left}" y="${height - 7}">${local(start)}</text><text x="${right}" y="${height - 7}" text-anchor="end">${local(data.at(-1).time)}</text></g>
+         <path d="${path}" fill="none" stroke="var(--series)" stroke-width="2"/>
+         <circle cx="${x(latest)}" cy="${y(latest)}" r="4" fill="var(--series)"/><path class="cross" stroke="currentColor"/>
+       </svg><output>${local(latest.time)} · ${fmt(latest[key], key === "hull" ? "%" : "")}</output><details ${open ? "open" : ""}><summary>采样表</summary><div class="samples">${rows(
+         data
+           .slice()
+           .reverse()
+           .map((p) => [local(p.time), fmt(p[key], "", 1)]),
+       )}</div></details>`,
     );
     const plot = $("trend").querySelector("svg");
     plot.onpointermove = (e) => {
       const box = plot.getBoundingClientRect(),
-        pos = (350 * (e.clientX - box.left)) / box.width;
+        pos = (width * (e.clientX - box.left)) / box.width;
       const p = data.reduce((a, b) => (Math.abs(x(a) - pos) < Math.abs(x(b) - pos) ? a : b));
-      plot.querySelector(".cross").setAttribute("d", `M${x(p)} 14v105`);
+      plot.querySelector(".cross").setAttribute("d", `M${x(p)} 14V${baseline}`);
       $("trend").querySelector("output").textContent = local(p.time) + " · " + fmt(p[key], "", 1);
     };
-    plot.onpointerleave = () => plot.querySelector(".cross").removeAttribute("d");
+    plot.onpointerleave = () => {
+      plot.querySelector(".cross").removeAttribute("d");
+      $("trend").querySelector("output").textContent =
+        `${local(latest.time)} · ${fmt(latest[key], key === "hull" ? "%" : "")}`;
+    };
   }
   function events(list, dropped) {
     put(
@@ -1412,34 +1503,34 @@
       "point",
       point
         ? rows([
-            ["时间", local(point.time)],
-            ["速度", fmt(point.speed, " m/s")],
+            ["时间", local(point.time), "clock"],
+            ["速度", fmt(point.speed, " m/s"), "engines"],
             // Older recordings may still contain the SDK's in-space placeholder.
-            ["雷达高度", fmt(Vega.altitudeMeters(point.radar), " m", 1)],
-            ["垂直速度", fmt(point.vertical, " m/s", 1)],
-            ["起落架", gearText[point.gear]],
-            ["接地状态", yes(point.landed, "已接地", "未接地")],
-            ["海拔", fmt(Vega.altitudeMeters(point.altitude), " m")],
-            ["护盾", pct(point.shield)],
-            ["过载", fmt(point.g, " G", 1)],
-            ["告警", point.alarms.join(" · ")],
+            ["雷达高度", fmt(Vega.altitudeMeters(point.radar), " m", 1), "radar"],
+            ["垂直速度", fmt(point.vertical, " m/s", 1), "vertical"],
+            ["起落架", gearText[point.gear], "gear"],
+            ["接地状态", yes(point.landed, "已接地", "未接地"), "ship"],
+            ["海拔", fmt(Vega.altitudeMeters(point.altitude), " m"), "altitude"],
+            ["护盾", pct(point.shield), "combat"],
+            ["过载", fmt(point.g, " G", 1), "gravity_generators"],
+            ["告警", point.alarms.join(" · "), "impact"],
           ])
         : "暂无采样",
     );
     put(
       "stats",
       rows([
-        ["有效连接", clock(a.online)],
-        ["飞行时长", clock(a.flight)],
-        ["积分航程", a.distance == null ? null : fmt(a.distance / 1000, " km", 2)],
-        ["最大速度", fmt(a.maxSpeed, " m/s")],
-        ["峰值过载", fmt(a.peak, " G", 1)],
-        ["氢燃料消耗", fmt(a.hydrogen, " 个百分点", 2)],
-        ["量子燃料消耗", fmt(a.quantum, " 个百分点", 2)],
-        ["导弹告警", a.missiles],
-        ["诱饵弹消耗", a.decoy],
-        ["噪声场消耗", a.noise],
-        ["UEC 变化", a.uec],
+        ["有效连接", clock(a.online), "signal"],
+        ["飞行时长", clock(a.flight), "clock"],
+        ["积分航程", a.distance == null ? null : fmt(a.distance / 1000, " km", 2), "navigate"],
+        ["最大速度", fmt(a.maxSpeed, " m/s"), "engines"],
+        ["峰值过载", fmt(a.peak, " G", 1), "gravity_generators"],
+        ["氢燃料消耗", fmt(a.hydrogen, " 个百分点", 2), "hydrogen"],
+        ["量子燃料消耗", fmt(a.quantum, " 个百分点", 2), "drive"],
+        ["导弹告警", a.missiles, "missile"],
+        ["诱饵弹消耗", a.decoy, "decoy"],
+        ["噪声场消耗", a.noise, "noise"],
+        ["UEC 变化", a.uec, "credits"],
       ]) +
         `<details ${$("stats").querySelector("details")?.open ? "open" : ""}><summary>最近航段 · 起始时间 / 时长</summary>${rows((a.legs || []).map((leg) => [local(leg.time), clock(leg.seconds)]))}</details>`,
     );
@@ -1461,7 +1552,10 @@
       $("manageDevices").disabled = !ready && !devices?.active;
       $("record").disabled = $("purge").disabled || (!ready && !recording);
     }
-    const mode = s.mode || [null, "步行", "舱外活动", "就座"][s.movement] || [null, "主菜单", "加载中", "游戏中"][s.game];
+    const mode =
+      s.mode ||
+      [null, "步行", "舱外活动", "就座"][s.movement] ||
+      [null, "主菜单", "加载中", "游戏中"][s.game];
     put(
       "identity",
       (s.ship || s.player ? `<b>${esc(s.ship || s.player)}</b>` : "") +
