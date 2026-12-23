@@ -11,9 +11,40 @@ PANELS = {
 }
 
 
+def init_bridge(page, script):
+    # Adapt the existing synthetic batches to the new snapshot-only desktop IPC contract.
+    reference = Path(__file__).with_name('session_fixture.cjs').read_text(encoding='utf8')
+    page.add_init_script(script + '\n;' + reference + r"""
+      (() => {
+        const invoke = window.__TAURI_INTERNALS__.invoke;
+        let session, reads = 0;
+        window.maxReads = 0;
+        window.__TAURI_INTERNALS__.invoke = async (name, params) => {
+          if (name === 'source') session = new (referenceSession(Vega).Session)();
+          if (name === 'trigger') {
+            const result = await invoke(name, params);
+            session.record('操控', params.name + (result === 1 ? ' · 请求已受理，状态以遥测为准' : ' · 失败'));
+            return result;
+          }
+          if (name !== 'frames') return invoke(name, params);
+          const owner = session;
+          window.maxReads = Math.max(window.maxReads, ++reads);
+          try {
+            const {frames, ...batch} = await invoke(name, params);
+            if (owner.generation !== batch.generation || batch.status !== 'connected') owner.disconnect();
+            owner.generation = batch.generation;
+            for (const frame of frames) owner.accept(frame);
+            const {state, alarms, history, log, stats, view, trip, incident, dropped} = owner;
+            return {...batch, snapshot: structuredClone({state, alarms, history, log, stats, view, trip, incident, dropped})};
+          } finally { reads--; }
+        };
+      })();
+    """)
+
+
 def moving_hud(page, duration=2400):
     """Profile visible compass changes. The synthetic IPC bridge never contacts a server."""
-    page.add_init_script('''
+    init_bridge(page, '''
       let since, seq = 0;
       window.__TAURI_INTERNALS__ = { async invoke(name, params) {
         if(name==='source'){since=performance.now();return {port:params.request.port};}
@@ -66,7 +97,7 @@ def moving_hud(page, duration=2400):
 
 def shield_switch(page):
     """Drive 20 Hz sample timestamps explicitly so even a one-render false alarm fails."""
-    page.add_init_script('''
+    init_bridge(page, '''
       let seq=0, next;
       window.phase=4;
       window.spoken=[];
@@ -159,7 +190,7 @@ def select_frame(page, scene):
 def test_bridge(page):
     # Only Playwright injects this fixture. No scenario selector or fallback is shipped.
     frames = Path(__file__).with_name('telemetry_fixture.cjs').read_text(encoding='utf8')
-    page.add_init_script('(() => {\n' + frames + '''
+    init_bridge(page, '(() => {\n' + frames + '''
       const fixture = window.fixture = new FrameFixture();
       const calls = window.calls = [];
       window.__TAURI_INTERNALS__ = { async invoke(name, params) {
@@ -270,7 +301,7 @@ def remembered_link(page):
         return {'available': True, 'port': saved if mode in ('startup', 'saved') else port}
 
     page.expose_function('choose', choose)
-    page.add_init_script('''
+    init_bridge(page, '''
       let sequence = 0, pending;
       window.__TAURI_INTERNALS__ = {async invoke(name, params) {
         if(name==='forget_link') {pending=null; return choose('forget');}

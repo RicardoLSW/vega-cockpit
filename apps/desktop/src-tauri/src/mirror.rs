@@ -12,8 +12,8 @@ use tokio::{net::TcpListener, task::JoinHandle};
 use uuid::Uuid;
 
 type Screen = Arc<Mutex<Option<(Instant, String)>>>;
-#[derive(Default)]
-pub struct Display(Mutex<Option<Mirror>>);
+#[derive(Default, Clone)]
+pub struct Display(Arc<Mutex<(u64, Option<Mirror>)>>);
 struct Mirror {
     task: JoinHandle<()>,
     screen: Screen,
@@ -25,8 +25,14 @@ impl Drop for Mirror {
     }
 }
 impl Display {
-    pub fn stop(&self) {
-        self.0.lock().unwrap().take();
+    pub fn stop(&self) -> u64 {
+        let mut guard = self.0.lock().unwrap();
+        guard.0 += 1;
+        guard.1.take();
+        guard.0
+    }
+    pub fn active(&self) -> bool {
+        self.0.lock().unwrap().1.is_some()
     }
 }
 async fn serve() -> Result<(Mirror, String), &'static str> {
@@ -153,23 +159,34 @@ pub async fn share(
     display: tauri::State<'_, Display>,
     enabled: bool,
 ) -> Result<String, &'static str> {
-    display.stop();
-    if !enabled {
-        return Ok(String::new());
-    }
-    let (server, url) = serve().await?;
-    *display.0.lock().unwrap() = Some(server);
-    Ok(url)
+    display.set_enabled(enabled).await
 }
-#[tauri::command]
-pub fn publish(display: tauri::State<'_, Display>, snapshot: String) -> Result<(), &'static str> {
-    let guard = display.0.lock().unwrap();
-    let server = guard.as_ref().ok_or("副屏共享已关闭")?;
-    if snapshot.len() > 262144 || server.task.is_finished() {
-        return Err("共享中断或快照过大");
+impl Display {
+    pub async fn set_enabled(&self, enabled: bool) -> Result<String, &'static str> {
+        let revision = self.stop();
+        if !enabled {
+            return Ok(String::new());
+        }
+        let (server, url) = serve().await?;
+        let mut guard = self.0.lock().unwrap();
+        if guard.0 != revision {
+            return Err("共享已停止");
+        }
+        guard.1 = Some(server);
+        Ok(url)
     }
-    *server.screen.lock().unwrap() = Some((Instant::now(), snapshot));
-    Ok(())
+    pub fn publish(&self, snapshot: &crate::session::Snapshot) -> Result<(), &'static str> {
+        let guard = self.0.lock().unwrap();
+        let Some(server) = guard.1.as_ref() else {
+            return Ok(());
+        };
+        let snapshot = serde_json::to_string(snapshot).map_err(|_| "副屏快照格式错误")?;
+        if snapshot.len() > 262144 || server.task.is_finished() {
+            return Err("共享中断或快照过大");
+        }
+        *server.screen.lock().unwrap() = Some((Instant::now(), snapshot));
+        Ok(())
+    }
 }
 #[cfg(test)]
 mod tests {

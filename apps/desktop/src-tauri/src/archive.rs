@@ -1,20 +1,22 @@
 //! User-enabled local black box. One bounded tail per recording, no raw frames.
+use crate::session::Snapshot;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 #[derive(Serialize, Deserialize)]
 pub struct Recording {
-    id: i64,
-    simulated: bool,
-    stats: Value,
-    history: Vec<Value>,
+    pub id: i64,
+    pub simulated: bool,
+    pub stats: Value,
+    pub history: Vec<Value>,
     #[serde(default)]
-    incident: Vec<Value>,
+    pub incident: Vec<Value>,
     #[serde(default)]
-    dropped: usize,
-    log: Vec<Value>,
+    pub dropped: usize,
+    pub log: Vec<Value>,
 }
 fn store(
     db: &mut Connection,
@@ -62,20 +64,90 @@ fn store(
     tx.commit().map_err(|_| err)?;
     Ok(output)
 }
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+pub fn access(
+    dir: &Path,
+    mode: &str,
+    record: Option<Recording>,
+) -> Result<Vec<Recording>, &'static str> {
+    std::fs::create_dir_all(dir).map_err(|_| "无法建立本地目录")?;
+    let mut db = Connection::open(dir.join("vega.sqlite3")).map_err(|_| "无法打开本地记录")?;
+    store(&mut db, mode, record)
+}
+
+// Every queued item replaces the complete bounded tail, never an incremental event.
+// Only the final checkpoint waits for disk; joining is also the barrier before purge.
+pub struct Writer {
+    id: i64,
+    tx: std::sync::mpsc::SyncSender<Recording>,
+    thread: std::thread::JoinHandle<Result<(), &'static str>>,
+}
+impl Writer {
+    pub fn start(dir: PathBuf, snapshot: &Snapshot) -> Result<Self, &'static str> {
+        let id = now_ms();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("vega-archive".into())
+            .spawn(move || {
+                for record in rx {
+                    access(&dir, "save", Some(record))?;
+                }
+                Ok(())
+            })
+            .map_err(|_| "记录任务启动失败")?;
+        let writer = Self { id, tx, thread };
+        writer.checkpoint(snapshot, true)?;
+        Ok(writer)
+    }
+    pub fn checkpoint(&self, snapshot: &Snapshot, sample: bool) -> Result<(), &'static str> {
+        use std::sync::mpsc::TrySendError;
+        if self.thread.is_finished() {
+            return Err("本地记录写入失败，已停止记录");
+        }
+        if sample
+            && matches!(
+                self.tx.try_send(snapshot.recording(self.id)),
+                Err(TrySendError::Disconnected(_))
+            )
+        {
+            return Err("本地记录写入失败，已停止记录");
+        }
+        Ok(())
+    }
+    pub fn finish(self, snapshot: &Snapshot) -> Result<(), &'static str> {
+        let sent = self.tx.send(snapshot.recording(self.id));
+        drop(self.tx);
+        self.thread.join().map_err(|_| "记录任务失败")??;
+        sent.map_err(|_| "本地记录写入失败")
+    }
+}
+
 #[tauri::command]
 pub async fn archive(
     app: tauri::AppHandle,
+    host: tauri::State<'_, std::sync::Arc<crate::host::Host>>,
     mode: String,
-    record: Option<Recording>,
 ) -> Result<Vec<Recording>, &'static str> {
     let dir = app
         .path()
         .app_local_data_dir()
         .map_err(|_| "记录目录不可用")?;
+    let host = host.inner().clone();
     tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|_| "无法建立本地目录")?;
-        let mut db = Connection::open(dir.join("vega.sqlite3")).map_err(|_| "无法打开本地记录")?;
-        store(&mut db, &mode, record)
+        match mode.as_str() {
+            "read" => return access(&dir, "read", None),
+            "clear" => host.clear()?,
+            "start" => host.record(true)?,
+            "stop" => host.record(false)?,
+            _ => return Err("未知记录操作"),
+        }
+        Ok(vec![])
     })
     .await
     .map_err(|_| "记录任务失败")?

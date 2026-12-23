@@ -29,9 +29,9 @@ use std::{
 use tauri::Manager;
 use tokio::{
     net::TcpListener,
-    sync::watch,
+    sync::broadcast,
     task::{JoinHandle, JoinSet},
-    time::{sleep, timeout},
+    time::timeout,
 };
 use uuid::Uuid;
 
@@ -90,8 +90,8 @@ struct Host {
     revision: u64,
     server: Option<Server>,
 }
-#[derive(Default)]
-pub struct Lan(Mutex<Host>);
+#[derive(Default, Clone)]
+pub struct Lan(Arc<Mutex<Host>>);
 impl Lan {
     pub fn stop(&self) {
         let mut h = self.0.lock().unwrap();
@@ -111,12 +111,11 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.task.abort();
         *self.hub.book.lock().unwrap() = Book::default();
-        self.hub.frames.send_replace(None);
     }
 }
 struct Hub {
     book: Mutex<Book>,
-    frames: watch::Sender<Option<(Instant, Arc<str>)>>,
+    frames: broadcast::Sender<(Instant, Arc<str>)>,
 }
 
 #[derive(Serialize)]
@@ -359,20 +358,27 @@ fn public_frame(snapshot: &str) -> Result<Arc<str>, &'static str> {
     result["state"] = state;
     Ok(result.to_string().into())
 }
-#[tauri::command]
-pub fn lan_publish(
-    lan: tauri::State<'_, Lan>,
-    id: String,
-    snapshot: String,
-) -> Result<(), &'static str> {
-    let payload = public_frame(&snapshot)?;
-    let h = lan.0.lock().unwrap();
-    let s = h.server.as_ref().filter(|s| s.id == id).ok_or(NO_SERVER)?;
-    if s.task.is_finished() {
-        return Err(NO_SERVER);
+impl Lan {
+    pub fn summary(&self) -> Option<(usize, usize)> {
+        let h = self.0.lock().unwrap();
+        let s = h.server.as_ref()?;
+        let mut book = s.hub.book.lock().unwrap();
+        book.prune(Instant::now());
+        let approved = book.devices.iter().filter(|d| d.approved).count();
+        Some((approved, book.devices.len() - approved))
     }
-    s.hub.frames.send_replace(Some((Instant::now(), payload)));
-    Ok(())
+    pub fn publish(&self, snapshot: &crate::session::Snapshot) -> Result<(), &'static str> {
+        let h = self.0.lock().unwrap();
+        let Some(s) = h.server.as_ref() else {
+            return Ok(());
+        };
+        if s.task.is_finished() {
+            return Err(NO_SERVER);
+        }
+        let payload = public_frame(&snapshot.public_input().to_string())?;
+        let _ = s.hub.frames.send((Instant::now(), payload));
+        Ok(())
+    }
 }
 
 fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
@@ -407,7 +413,8 @@ fn live(hub: Arc<Hub>, headers: HeaderMap) -> Response {
         .to_owned();
     let mut frames = hub.frames.subscribe();
     let stream = async_stream::stream! {
-        let mut version=None;let mut last=None;
+        let mut version=None;
+        let mut last:Option<Instant>=None;
         loop {
             let slot=hub.book.lock().unwrap().lookup(&key,Instant::now());
             let Some(slot)=slot else {yield Ok::<Event,Infallible>(Event::default().event("denied").data("closed"));break;};
@@ -415,15 +422,21 @@ fn live(hub: Arc<Hub>, headers: HeaderMap) -> Response {
                 version=Some(slot.revision);
                 yield Ok(Event::default().event("access").data(serde_json::to_string(&slot).unwrap()));
             }
-            let latest=frames.borrow_and_update().clone();
-            if slot.approved {
-                match latest.filter(|(at,_)|at.elapsed()<Duration::from_secs(2)) {
-                    Some((at,payload)) if Some(at)!=last=>{last=Some(at);yield Ok(Event::default().event("frame").data(payload.as_ref()));},
-                    None if last.take().is_some()=>yield Ok(Event::default().event("stale").data("stale")),
-                    _=>()
-                }
+            // Discard pre-approval frames. A slow reader gets an explicit gap, not an
+            // unbounded replay or silent loss of a short-lived alarm between two states.
+            match timeout(Duration::from_millis(600),frames.recv()).await {
+                Ok(Ok((at,payload))) if slot.approved=>{
+                    if at.elapsed()>=Duration::from_secs(2){yield Ok(Event::default().event("stale").data("stale"));break;}
+                    if hub.book.lock().unwrap().lookup(&key,Instant::now()).is_none(){continue;}
+                    last=Some(at);
+                    yield Ok(Event::default().event("frame").data(payload.as_ref()));
+                },
+                Ok(Err(_))=>{yield Ok(Event::default().event("stale").data("stale"));break;},
+                Err(_) if last.is_some_and(|at|at.elapsed()>=Duration::from_secs(2))=>{
+                    yield Ok(Event::default().event("stale").data("stale"));break;
+                },
+                _=>()
             }
-            tokio::select!{r=frames.changed()=>if r.is_err(){break;},_=sleep(Duration::from_millis(600))=>()}
         }
     };
     Sse::new(stream).into_response()
@@ -487,7 +500,7 @@ async fn start(network: Network, creds: tls::Credentials) -> Result<Server, &'st
     let origin = format!("https://{}", socket.local_addr().map_err(|_| "地址不可用")?);
     let hub = Arc::new(Hub {
         book: Mutex::default(),
-        frames: watch::channel(None).0,
+        frames: broadcast::channel(32).0,
     });
     hub.book.lock().unwrap().issue(Instant::now())?;
     let app = routes(origin.clone(), hub.clone());
