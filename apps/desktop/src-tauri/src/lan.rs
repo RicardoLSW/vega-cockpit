@@ -964,6 +964,7 @@ mod tests {
         assert!(book.change(&id, "history_view", "", now).is_err());
         // Model a V3-capable screen, without a live game or action channel.
         book.devices.last_mut().unwrap().capable = true;
+        assert!(book.change(&id, "approve", "archive", now).is_err());
         book.change(&id, "grant", "archive", now).unwrap();
         let hub = Arc::new(Hub {
             book: Mutex::new(book),

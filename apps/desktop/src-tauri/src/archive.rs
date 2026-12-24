@@ -500,7 +500,9 @@ mod tests {
             let body=json!({"id":id,"simulated":id==1,
                 "history":[{"time":1000,"speed":0,"shield":null,"extra":"private", "faces":[{"name":"前","value":0,"id":"private"}],"alarms":["舰体受击"]}],
                 "stats":{"uec":"9007199254740993","distance":500,"legs":[{"time":1000,"seconds":0,"extra":"private"}]},
-                "log":[{"time":1000,"kind":"角色","text":"角色重生","name":"private"},{"kind":"操控","text":"private"}]}).to_string();
+                "log":[{"time":1000,"kind":"角色","text":"角色重生","name":"private"},
+                    {"time":1001,"kind":"操控","text":"v_lights · 已限频，请稍后重试","extra":"private"},
+                    {"kind":"操控","text":"private"}]}).to_string();
             db.execute("INSERT INTO recordings VALUES(?1,?2)", params![id, body])
                 .unwrap();
         }
@@ -523,6 +525,7 @@ mod tests {
             assert_eq!(view["history"][0]["speed"], 0);
             assert!(view["history"][0]["shield"].is_null());
             assert_eq!(view["log"][0]["text"], "角色重生");
+            assert_eq!(view["log"][1]["text"], "v_lights · 已限频，请稍后重试");
             assert_eq!(view["incident"], json!([]));
             assert!(!view.to_string().contains("private"));
             assert_eq!(view["stats"], json!({"uec":"9007199254740993"}));

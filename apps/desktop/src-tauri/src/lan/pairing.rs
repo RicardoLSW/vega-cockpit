@@ -232,6 +232,19 @@ mod tests {
         assert!(book.lookup(&key, now).is_none());
     }
     #[test]
+    fn legacy_approval_also_ends_with_the_session_deadline() {
+        let mut book = Book::default();
+        let now = Instant::now();
+        let code = book.issue(now).unwrap().code.clone();
+        let key = book.claim(&code, "browser", now).unwrap();
+        let id = book.lookup(&key, now).unwrap().id;
+        book.change(&id, "approve", "resume", now).unwrap();
+        assert!(book
+            .lookup(&key, now + Duration::from_secs(8 * 3600))
+            .is_none());
+    }
+
+    #[test]
     fn expired_replaced_and_exhausted_tickets_fail_closed() {
         let mut b = Book::default();
         let now = Instant::now();
