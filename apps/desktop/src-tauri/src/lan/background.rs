@@ -204,17 +204,20 @@ async fn journey(seconds: u64) {
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
     assert!(host.frames().await.is_err());
     let rows = serde_json::to_value(archive::access(&dir, "read", None).unwrap()).unwrap();
-    assert_eq!(rows.as_array().unwrap().len(), 1);
-    let history = rows[0]["history"].as_array().unwrap();
+    // The mock restarts its clock: the second subscription must not append
+    // to the first session's timeline, incident window or totals.
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(rows[0]["stats"]["missiles"], 0);
+    assert_eq!(rows[0]["history"][0]["break"], true);
+    let history = rows[1]["history"].as_array().unwrap();
     assert!(history.len() >= seconds as usize);
-    // The mock starts a new clock at reconnect; verify only the uninterrupted first leg.
-    for pair in history[..history.len() - 1].windows(2) {
+    for pair in history.windows(2) {
         assert_eq!(
             pair[1]["time"].as_i64().unwrap() - pair[0]["time"].as_i64().unwrap(),
             1000
         );
     }
-    let events: Vec<_> = rows[0]["log"]
+    let events: Vec<_> = rows[1]["log"]
         .as_array()
         .unwrap()
         .iter()
@@ -223,7 +226,7 @@ async fn journey(seconds: u64) {
         .map(|e| e["text"].as_str().unwrap())
         .collect();
     assert_eq!(events, ["离开座位", "进入座位"]);
-    assert_eq!(rows[0]["stats"]["missiles"], 1);
+    assert_eq!(rows[1]["stats"]["missiles"], 1);
     mock.shutdown().await;
     std::fs::remove_dir_all(dir).unwrap();
 }
