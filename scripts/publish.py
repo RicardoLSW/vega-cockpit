@@ -1,4 +1,4 @@
-"""CI prepares signing inputs. Only a local operator can publish a verified release."""
+"""Shared release checks for local publication and the opt-in Actions release job."""
 
 import argparse
 import hashlib
@@ -174,24 +174,33 @@ def release(command, run_id, *, apk=None, out=None):
         if command == "verify":
             print(f"Verified v{version} Android signature and payload from {sha}")
             return
-        notes = download(artifacts, "RELEASE.md", folder).read_text(encoding="utf8")
-        prefix = f"## 本次更新（v{version}）\n\n{packager.release_changes(version)}\n\n## 下载与安装\n\n"
-        if not notes.startswith(prefix) or not notes[len(prefix):].strip():
-            raise ValueError(f"Missing or mismatched release notes for v{version}")
-        files = [download(artifacts, name, folder) for name in desktop_names(version)]
-        sums = download(artifacts, "SHA256SUMS", folder)
-        expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
-        if sums.read_bytes() != expected.encode("ascii"):
-            raise ValueError("Release assets differ from the verified build")
-        with sums.open("ab") as manifest:
-            manifest.write(f"{hashlib.sha256(signed.read_bytes()).hexdigest()}  {signed.name}\n".encode("ascii"))
-        if not available(version, sha, mode):
-            raise RuntimeError(f"Not publishing v{version}: stale commit or existing release")
-        tag = f"v{version}"
-        flag = "--latest" if mode == "publish" else "--draft"
-        title = f"VEGA {tag} · Windows x64 + Android + Web"
-        subprocess.run([GH, "release", "create", tag, "--repo", REPO, flag, "--target", sha,
-                        "--title", title, "--notes", notes, *files, signed, sums], check=True)
+        create_release(version, sha, mode, artifacts, folder, signed)
+
+
+def create_release(version, sha, mode, artifacts, folder, signed, *, verified_sums=None):
+    """Only attach the four checked packages and their exact manifest, never the signing input."""
+    if os.environ.get("GITHUB_ACTIONS") and verified_sums is None:
+        raise ValueError("Actions publication requires the approved signing manifest")
+    notes = download(artifacts, "RELEASE.md", folder).read_text(encoding="utf8")
+    prefix = f"## 本次更新（v{version}）\n\n{packager.release_changes(version)}\n\n## 下载与安装\n\n"
+    if not notes.startswith(prefix) or not notes[len(prefix):].strip():
+        raise ValueError(f"Missing or mismatched release notes for v{version}")
+    files = [download(artifacts, name, folder) for name in desktop_names(version)]
+    sums = download(artifacts, "SHA256SUMS", folder)
+    expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
+    if sums.read_bytes() != expected.encode("ascii"):
+        raise ValueError("Release assets differ from the verified build")
+    with sums.open("ab") as manifest:
+        manifest.write(f"{hashlib.sha256(signed.read_bytes()).hexdigest()}  {signed.name}\n".encode("ascii"))
+    if verified_sums is not None and sums.read_bytes() != verified_sums:
+        raise ValueError("Release assets differ from the approved signing manifest")
+    if not available(version, sha, mode):
+        raise RuntimeError(f"Not publishing v{version}: stale commit or existing release")
+    tag = f"v{version}"
+    flag = "--latest" if mode == "publish" else "--draft"
+    title = f"VEGA {tag} · Windows x64 + Android + Web"
+    subprocess.run([GH, "release", "create", tag, "--repo", REPO, flag, "--target", sha,
+                    "--title", title, "--notes", notes, *files, signed, sums], check=True)
 
 
 if __name__ == "__main__":

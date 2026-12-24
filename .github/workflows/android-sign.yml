@@ -1,4 +1,5 @@
 name: VEGA · Android 签名（需审批）
+run-name: VEGA · ${{ inputs.publish_release && '签名并公开发布 Latest' || '仅签名' }} · 构建 ${{ inputs.build_run_id }}
 
 on:
   workflow_dispatch:
@@ -7,6 +8,14 @@ on:
         description: '成功的 main 构建 Run ID（含 Android-UNSIGNED.apk）'
         required: true
         type: string
+      publish_release:
+        description: '同时发布 Release（审批后创建版本标签、公开 Windows 和 Android 成品并设为 Latest）'
+        type: boolean
+        default: false
+
+# The choice is part of the approval snapshot, not just a condition on the last job.
+env:
+  PUBLISH_RELEASE: ${{ inputs.publish_release && 'true' || 'false' }}
 
 permissions:
   actions: read
@@ -34,7 +43,12 @@ jobs:
         run: python3 -I scripts/actions_sign.py inspect
 
   sign:
+    name: ${{ inputs.publish_release && '审批签名并公开发布 Latest' || '审批签名（不发布）' }} · v${{ needs.inspect.outputs.version }}
     needs: inspect
+    outputs:
+      apk_id: ${{ steps.upload_apk.outputs.artifact-id }}
+      sums_id: ${{ steps.upload_sums.outputs.artifact-id }}
+      sums_sha256: ${{ steps.verify.outputs.sums_sha256 }}
     environment: android-release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -77,6 +91,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify approved build, release certificate, manifest and unchanged APK payload
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
@@ -84,14 +99,44 @@ jobs:
           ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: python3 -I scripts/actions_sign.py verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload_apk
         with:
           path: ${{ runner.temp }}/vega-verified/VEGA-${{ needs.inspect.outputs.version }}-Android.apk
           archive: false
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload_sums
         with:
           path: ${{ runner.temp }}/vega-verified/SHA256SUMS
           archive: false
           if-no-files-found: error
           retention-days: 14
+
+  # One environment approval covers the displayed choice. Only this separate
+  # job can publish, and it never has access to the signing environment.
+  publish:
+    needs: [inspect, sign]
+    if: >-
+      success() && inputs.publish_release == true &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'RicardoLSW/vega-cockpit'
+    concurrency: vega-public-release
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Recheck the approved files and publish Latest at the original build commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          APPROVED_INPUT: ${{ needs.inspect.outputs.approval }}
+          SIGNED_APK_ID: ${{ needs.sign.outputs.apk_id }}
+          SIGNED_SUMS_ID: ${{ needs.sign.outputs.sums_id }}
+          VERIFIED_SUMS_SHA256: ${{ needs.sign.outputs.sums_sha256 }}
+        run: python3 -I scripts/actions_sign.py publish

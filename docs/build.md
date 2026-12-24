@@ -1,14 +1,15 @@
 # VEGA 3.x · 构建与发布
 
-[主线构建](../.github/workflows/windows.yml)不接触签名密钥。[Android 签名](../.github/workflows/android-sign.yml)独立手动触发，须通过 `android-release` 环境审批。**两者都不创建标签或发布 Release**。正式版必须使用同一次成功主线构建的 Windows 成品和 Android 待签包。开发调试见[客户端手册](../apps/cockpit/README.md)。
+[主线构建](../.github/workflows/windows.yml)不接触签名密钥。[Android 签名](../.github/workflows/android-sign.yml)独立手动触发，须通过 `android-release` 环境审批。**默认仅签名；勾选「同时发布 Release」并审批，才会公开发布。** Windows 成品和 Android 待签包必须来自同一次成功主线构建。开发调试见[客户端手册](../apps/cockpit/README.md)。
 
 ## 首选：Actions 审批后签名
 
 1. 在仓库 **Settings → Environments → android-release** 只允许 `main` 分支，设置 Required reviewers，关闭管理员绕过。只有自己审批时，勿勾选 Prevent self-review。环境 Secrets 为 `ANDROID_RELEASE_P12_BASE64`（单密钥 PKCS#12 的 Base64）、`ANDROID_RELEASE_PASSWORD`（库和密钥用同一密码）；环境 Variable `ANDROID_RELEASE_CERT_SHA256` 是独立核对的正式证书公开 SHA-256 指纹。仅用于这个受保护的环境，勿放入仓库、命令行、日志或工单。保留原密钥的离线备份，以便覆盖升级。
 2. 在 [Actions → 主线构建](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 找到成功、含 `Android-UNSIGNED.apk` 的 `main` 构建，复制 URL 的 `runs/` 后面的数字，即 **构建 Run ID**。不要用 PR、分支构建、失败记录或签名任务自身的 ID。
-3. 打开 [Actions → VEGA · Android 签名（需审批）](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/android-sign.yml)，点 **Run workflow**，选择 `main`，填入 `build_run_id`。先在 `inspect` 摘要核对来源、提交、版本与 APK 摘要，再点 **Review deployments → android-release → Approve and deploy**。这是放行签名，不是部署应用。
-4. `sign` 再次核对产物 ID 与摘要，签名后验证证书、包名、版本码及 APK 内容。审批期间换包、错签或内容不一致都会停止。只在签名步骤临时还原密钥库，退出即清理。成功后在**签名运行**的 Artifacts 下载 `VEGA-<版本>-Android.apk` 和最终 `SHA256SUMS`；Windows 安装器及两个 ZIP 仍从**原构建运行**下载。保留期 14 天。
-5. 需要正式发布时，跳到下文第 4 步，使用**原构建 Run ID**，把 `signed.apk` 替换为下载的签名包路径。本地 `publish` 仍会再次验签。手动草稿来源不能转为正式发布。
+3. 打开 [Actions → VEGA · Android 签名（需审批）](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/android-sign.yml)，点 **Run workflow**，选择 `main`，填入 `build_run_id`。要正式发布时勾选 **同时发布 Release**（`publish_release`），只想拿签名 APK 则保持默认不勾选。仅成功的 `main` 推送构建能正式发布，手动草稿构建不能升级为正式版。
+4. 在 `inspect` 摘要核对发布选择、版本、原构建提交和 APK 摘要，再点 **Review deployments → android-release → Approve and deploy**。**一次审批放行本次所选操作，勾选发布时不会再弹确认。** 选错请拒绝，重新触发。签名后验证证书、包名、版本码和 APK 内容；只有签名步骤临时还原密钥库，退出即清理。
+5. **仅签名**：在签名运行的 Artifacts 下载 `VEGA-<版本>-Android.apk` 和最终 `SHA256SUMS`，Windows 成品仍在原构建运行中，保留 14 天。不创建标签和 Release。若需本机发布，可使用下文第 4 步，指定下载的签名 APK 和原构建 Run ID。
+6. **同时发布**：独立的 `publish` 任务不接触签名密钥。只有它获得 `contents: write`，会核对审批记录、签名产物来源和全部文件摘要，使用**原构建提交**创建 `vX.Y.Z` 并设为 [Latest](https://github.com/RicardoLSW/vega-cockpit/releases/latest)。Release 含中文更新与安装说明，Assets 包含 Windows 安装器、便携 ZIP、MK2 ZIP、已签名 APK 和最终 `SHA256SUMS`，不含未签名 APK。缺件、过期、同版或更高版已发布、同名草稿或标签均停止，不覆盖已有版本。
 
 ## 主线构建和可选的本机离线签名
 
