@@ -21,7 +21,7 @@ Map<String, dynamic> sample([Map<String, dynamic> values = const {}]) => {
 
 void main() {
   testWidgets(
-    '01 and 04 scale SDK metres to Km, Mm and Gm without rounding across boundaries',
+    '01 and 04 scale SDK metres to Km, Mm and Gm including rounded unit boundaries',
     (tester) async {
       final screen = ScreenModel()..setMotion(false);
       addTearDown(screen.dispose);
@@ -36,8 +36,10 @@ void main() {
           (0, '0', 'Km'),
           (1250, '1.25', 'Km'),
           (999999, '999.999', 'Km'),
+          (999999.9, '1', 'Mm'),
           (1000000, '1', 'Mm'),
           (7142000, '7.142', 'Mm'),
+          (999999999, '1', 'Gm'),
           (1000000000, '1', 'Gm'),
           (12345000000, '12.345', 'Gm'),
         ]) {

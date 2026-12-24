@@ -22,6 +22,18 @@ class _Window implements WindowManager {
 
 class _Icon implements tray.TrayManager {
   bool available = true;
+  final listeners = <tray.TrayListener>[];
+  @override
+  void addListener(tray.TrayListener listener) => listeners.add(listener);
+  @override
+  void removeListener(tray.TrayListener listener) => listeners.remove(listener);
+  void dispatch(tray.MenuItem item) {
+    // tray_manager 0.5.2 walks the actual observer list, not a copy.
+    for (final listener in listeners) {
+      listener.onTrayMenuItemClick(item);
+    }
+  }
+
   Completer<void>? pendingDestroy;
   int destroys = 0;
   @override
@@ -99,8 +111,8 @@ void main() {
       final ctrl = DesktopTray(host, screen, window: win, tray: icon);
       await ctrl.install();
       final exit = icon.menu.items!.firstWhere((i) => i.key == 'exit');
-      ctrl.onTrayMenuItemClick(exit);
-      ctrl.onTrayMenuItemClick(exit);
+      icon.dispatch(exit);
+      icon.dispatch(exit);
       ctrl.onWindowClose();
       ctrl.onTrayIconMouseDown();
       await tester.pump();
