@@ -53,6 +53,9 @@ String reading(Object? value, {int digits = 0, String unit = ''}) =>
   final value = (metres / scale)
       .toStringAsFixed(3)
       .replaceFirst(RegExp(r'\.?0+$'), '');
+  if (value == '1000' && unit != 'Gm') {
+    return ('1', unit == 'Km' ? 'Mm' : 'Gm');
+  }
   return (value, unit);
 }
 

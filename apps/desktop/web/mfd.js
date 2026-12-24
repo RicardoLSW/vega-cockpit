@@ -29,7 +29,9 @@
   const travelDistance = (m) => {
     if (!Number.isFinite(m) || m < 0) return "—";
     const [scale, unit] = m >= 1e9 ? [1e9, "Gm"] : m >= 1e6 ? [1e6, "Mm"] : [1e3, "Km"];
-    return `${Number((m / scale).toFixed(3))} ${unit}`;
+    const value = Number((m / scale).toFixed(3));
+    if (value === 1000 && unit !== "Gm") return unit === "Km" ? "1 Mm" : "1 Gm";
+    return `${value} ${unit}`;
   };
   const deadline = (ms, compact = false) => {
     if (!Number.isFinite(ms) || Math.abs(ms) > 8640000000000000) return "—";

@@ -287,10 +287,13 @@ class DesktopTray with WindowListener, TrayListener {
   @override
   void onTrayIconMouseDown() => unawaited(restore());
   @override
-  void onTrayIconRightMouseDown() =>
-      // Windows-only: this pinned plugin uses SetForegroundWindow before TrackPopupMenu.
-      // ignore: deprecated_member_use
-      unawaited(tray.popUpContextMenu(bringAppToFront: true));
+  void onTrayIconRightMouseDown() {
+    if (closing) return;
+    // Windows-only: this pinned plugin uses SetForegroundWindow before TrackPopupMenu.
+    // ignore: deprecated_member_use
+    unawaited(tray.popUpContextMenu(bringAppToFront: true));
+  }
+
   @override
   void onTrayMenuItemClick(MenuItem menuItem) async {
     if (closing) return;
@@ -323,8 +326,6 @@ class DesktopTray with WindowListener, TrayListener {
     if (closing) return;
     closing = true;
     onWindowRestore();
-    window.removeListener(this);
-    tray.removeListener(this);
   }
 
   Future<void>? _disposing;
@@ -332,6 +333,11 @@ class DesktopTray with WindowListener, TrayListener {
 
   Future<void> _closeWindow() async {
     beginExit();
+    // tray_manager iterates the live listener list during WM_COMMAND.
+    // Unregister only after the menu callback has returned to the plugin.
+    await Future<void>.value();
+    window.removeListener(this);
+    tray.removeListener(this);
     const limit = Duration(seconds: 1);
     try {
       await tray.destroy().timeout(limit);
