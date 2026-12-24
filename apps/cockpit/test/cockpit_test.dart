@@ -20,6 +20,42 @@ Map<String, dynamic> sample([Map<String, dynamic> values = const {}]) => {
 };
 
 void main() {
+  testWidgets(
+    '01 and 04 scale SDK metres to Km, Mm and Gm without rounding across boundaries',
+    (tester) async {
+      final screen = ScreenModel()..setMotion(false);
+      addTearDown(screen.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: screen, remote: true, onSettings: () {}),
+        ),
+      );
+      for (final station in ['flight', 'quantum']) {
+        screen.select(station);
+        for (final (metres, value, unit) in [
+          (0, '0', 'Km'),
+          (1250, '1.25', 'Km'),
+          (999999, '999.999', 'Km'),
+          (1000000, '1', 'Mm'),
+          (7142000, '7.142', 'Mm'),
+          (1000000000, '1', 'Gm'),
+          (12345000000, '12.345', 'Gm'),
+        ]) {
+          screen.receive(sample({'phase': 4, 'remaining': metres}));
+          await tester.pump();
+          expect(find.text(value), findsWidgets, reason: '$metres m');
+          expect(find.text(unit), findsOneWidget);
+        }
+        for (final absent in [null, -1, double.nan]) {
+          screen.receive(sample({'phase': 4, 'remaining': absent}));
+          await tester.pump();
+          for (final unit in ['Km', 'Mm', 'Gm']) {
+            expect(find.text(unit), findsNothing);
+          }
+        }
+      }
+    },
+  );
   test(
     'snapshots replace rather than patch; stale and denied drop readings',
     () {

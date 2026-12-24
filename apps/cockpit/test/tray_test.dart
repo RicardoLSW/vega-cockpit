@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cockpit/main.dart';
 import 'package:cockpit/model.dart';
 import 'package:cockpit/native.dart';
@@ -20,6 +22,14 @@ class _Window implements WindowManager {
 
 class _Icon implements tray.TrayManager {
   bool available = true;
+  Completer<void>? pendingDestroy;
+  int destroys = 0;
+  @override
+  Future<void> destroy() async {
+    destroys++;
+    await pendingDestroy?.future;
+  }
+
   late tray.Menu menu;
   @override
   Future<void> setContextMenu(tray.Menu value) async {
@@ -39,7 +49,13 @@ class _Host implements LocalHost {
   @override
   void summary(String text) {}
   @override
-  Future<void> quit() async {}
+  Future<void> quit() async {
+    quits++;
+    await pendingQuit?.future;
+  }
+
+  int quits = 0;
+  Completer<void>? pendingQuit;
   final devices = [
     for (final id in ['a', 'b'])
       {
@@ -72,6 +88,41 @@ class _Session extends Session {
 }
 
 void main() {
+  testWidgets(
+    'exit freezes tray input before the pipe drains and posts one real close',
+    (tester) async {
+      final host = _Host()..pendingQuit = Completer<void>();
+      final win = _Window();
+      final icon = _Icon()..pendingDestroy = Completer<void>();
+      final screen = ScreenModel();
+      addTearDown(screen.dispose);
+      final ctrl = DesktopTray(host, screen, window: win, tray: icon);
+      await ctrl.install();
+      final exit = icon.menu.items!.firstWhere((i) => i.key == 'exit');
+      ctrl.onTrayMenuItemClick(exit);
+      ctrl.onTrayMenuItemClick(exit);
+      ctrl.onWindowClose();
+      ctrl.onTrayIconMouseDown();
+      await tester.pump();
+      expect(ctrl.closing, isTrue);
+      expect(host.quits, 1);
+      expect(win.count(#show), 0);
+      expect(win.count(#close), 0);
+      host.pendingQuit!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(icon.destroys, 1);
+      expect(
+        win.calls,
+        containsAllInOrder([#removeListener, #setPreventClose, #close]),
+      );
+      expect(win.count(#close), 1);
+      expect(win.count(#destroy), 0);
+      icon.pendingDestroy!.complete();
+      await ctrl.dispose();
+      expect(win.count(#close), 1);
+    },
+  );
   testWidgets(
     'first collapse, cancel, minimize, close, restore and per-device removal',
     (tester) async {

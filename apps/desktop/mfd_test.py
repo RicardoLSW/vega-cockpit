@@ -570,7 +570,7 @@ def exercise_overview(page):
     expect(page.locator('#brief-quantum')).to_contain_text('校准')
     select_frame(page, 'travel')
     expect(page.locator('#brief-quantum')).to_contain_text('奥丽森')
-    expect(page.locator('#brief-quantum')).to_contain_text('km')
+    expect(page.locator('#brief-quantum')).to_contain_text('Gm')
     page.set_viewport_size({'width': 1280, 'height': 720})
     page.evaluate('window.stress = true')
     expect(page.locator('#speedUnit')).to_have_text('Mm/s')
