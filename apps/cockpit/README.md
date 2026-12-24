@@ -1,6 +1,6 @@
 # VEGA 3.0 · 连接与 01–09 工作站
 
-仅本人本地使用的非官方显示端，不属于 RSI 或 CIG，未获其背书。默认不监听，自动恢复仅查看；手动连接和逐台授权见下文。不分发或部署。原有 [Windows 客户端、只读网页、Stream Deck、支持与隐私说明](../../README.md) 继续适用。保留游戏 **Local Only**，不将游戏接口或口令提供给移动端。仅同一用户可信设备使用；支持或删除问题请在工作区私下联系维护人，不附真实数据或凭据。
+仅本人本地使用的非官方显示端，不属于 RSI 或 CIG，未获其背书。默认不监听，自动恢复仅查看；手动连接和逐台授权见下文。见[三端安装与支持](../../README.md)和 [2.x 使用手册](../../docs/legacy.md)。保留游戏 **Local Only**，不将游戏接口或口令提供给移动端。仅同一用户可信设备使用；支持或删除问题请在工作区私下联系维护人，不附真实数据或凭据。
 
 ## 从源码运行
 
@@ -223,4 +223,4 @@ flutter analyze
 flutter test --coverage
 ```
 
-先构建上方两个 debug 二进制。`link_test.dart` 在隔离 HOME 的 Unix 机上启动这两个进程，以官方 Mock + 回环 HTTPS 验证未信任失败、双端审批、隐私过滤、暂停读取、单流恢复、撤销及释放；Windows 或缺二进制时明确跳过该项。`cockpit_test.dart` 和 `journey_test.dart` 验证零与缺失、换船、断流、权限文案、设置与多尺寸。旧版命令见根 README。上述均不替代真实 Windows/Android 验收。
+先构建上方两个 debug 二进制。`link_test.dart` 在隔离 HOME 的 Unix 机上启动这两个进程，以官方 Mock + 回环 HTTPS 验证未信任失败、双端审批、隐私过滤、暂停读取、单流恢复、撤销及释放；Windows 或缺二进制时明确跳过该项。`cockpit_test.dart` 和 `journey_test.dart` 验证零与缺失、换船、断流、权限文案、设置与多尺寸。旧版命令见 [2.x 手册](../../docs/legacy.md)，安装包见[发布流程](../../docs/build.md)。上述均不替代真实 Windows/Android 验收。

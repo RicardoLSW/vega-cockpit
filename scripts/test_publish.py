@@ -88,10 +88,19 @@ class PackageNotesTests(unittest.TestCase):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         out = folder / "dist"
         # Exercise the actual packager, substituting only the external build inputs.
-        for name in ("VEGA.exe", "StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile", "StarDeck-MK2-ZH-Guide.png"):
+        runtime = folder / "runtime"
+        runtime.mkdir()
+        for name in ("StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile", "StarDeck-MK2-ZH-Guide.png"):
             (folder / name).write_bytes(b"fixture")
+        for name in ("cockpit.exe", "vega-host.exe", "cockpit-web/index.html", "data/app.so"):
+            (runtime / name).parent.mkdir(exist_ok=True)
+            (runtime / name).write_bytes(b"fixture")
         self.enterContext(patch.object(release, "checked_inputs", return_value=(None, None, None)))
-        self.enterContext(patch.object(release, "build_windows", return_value=folder / "VEGA.exe"))
+        self.enterContext(patch.object(release, "build_windows", return_value=runtime))
+        def installer(bundle, target, ver):
+            self.assertTrue((bundle / "SDK-LICENSE.txt").is_file())
+            (target / f"VEGA-{ver}-Windows-x64-Setup.exe").write_bytes(b"installer")
+        self.enterContext(patch.object(release, "build_installer", side_effect=installer))
         self.enterContext(patch.object(release, "build_mk2", return_value=(folder, b"notice")))
         release.build(folder, out)
         notes = (out / "RELEASE.md").read_text(encoding="utf8")
@@ -103,6 +112,49 @@ class PackageNotesTests(unittest.TestCase):
             self.assertIn(name, notes)
             with zipfile.ZipFile(out / name) as archive:
                 self.assertEqual(archive.read("首次使用.txt").decode("utf-8-sig"), notes)
+
+        with zipfile.ZipFile(out / f"VEGA-{version}-Windows-x64.zip") as archive:
+            self.assertTrue({"cockpit.exe", "vega-host.exe", "cockpit-web/index.html"} <= set(archive.namelist()))
+            self.assertNotIn("VEGA.exe", archive.namelist())
+        for name in (f"VEGA-{version}-Windows-x64-Setup.exe", f"VEGA-{version}-Android.apk"):
+            self.assertIn(name, notes)
+        apk = folder / "signed.apk"
+        apk.write_bytes(b"signed Android")
+        with patch.object(release, "verify_apk") as verify:
+            release.add_apk(apk, out)
+            verify.assert_called_once_with(apk, version)
+        rows = (out / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            digest, name = row.split("  ")
+            self.assertEqual(hashlib.sha256((out / name).read_bytes()).hexdigest(), digest)
+        self.assertEqual((out / f"VEGA-{version}-Android.apk").read_bytes(), apk.read_bytes())
+
+    def test_apk_requires_exact_release_signer_and_manifest(self):
+        apk = Path("test.apk")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "pubspec.yaml").write_text("version: 3.0.0+30000\n", encoding="utf8")
+        self.enterContext(patch.object(release, "COCKPIT", root))
+        self.enterContext(patch.dict(os.environ, ANDROID_HOME="sdk", ANDROID_RELEASE_CERT_SHA256=":".join(["AB"] * 32)))
+        cert = b"Signer #1 certificate DN: CN=VEGA\nSigner #1 certificate SHA-256 digest: " + b"ab" * 32 + b"\n"
+        good = b"package: name='local.vega.cockpit' versionCode='30000' versionName='3.0.0'\n"
+        with patch("subprocess.check_output", side_effect=[cert, good]) as run:
+            release.verify_apk(apk, "3.0.0")
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertEqual([cmd[0].stem for cmd in commands], ["apksigner", "aapt"])
+            self.assertEqual([cmd[1:] for cmd in commands], [["verify", "--print-certs", apk], ["dump", "badging", apk]])
+        for identity, manifest in [
+            (cert.replace(b"VEGA", b"Android Debug"), good), (cert, good + b"application-debuggable\n"),
+            (cert.replace(b"ab" * 32, b"cd" * 32), good), (cert + cert.replace(b"#1", b"#2"), good),
+            (cert, good.replace(b"cockpit", b"other")), (cert, good.replace(b"3.0.0", b"3.0.1")),
+            (cert, good.replace(b"30000", b"29999")), (b"", good),
+        ]:
+            with (
+                self.subTest(identity=identity, manifest=manifest),
+                patch("subprocess.check_output", side_effect=[identity, manifest]),
+                self.assertRaises(ValueError),
+            ):
+                release.verify_apk(apk, "3.0.0")
 
     def test_windows_notes_are_normalized(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -133,24 +185,37 @@ class PackageNotesTests(unittest.TestCase):
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.files = {"VEGA-2.1.10-Windows-x64.zip": b"windows", "VEGA-2.1.10-StreamDeck-MK2.zip": b"deck"}
-        sums = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in self.files.items())
-        self.files["SHA256SUMS"] = sums.encode()
-        self.outputs = dict(zip(("11", "12", "13"), self.files.values()))
-        env = {
-            "GITHUB_REPOSITORY": "owner/project",
-            "GITHUB_SHA": SHA,
-            "GITHUB_REF": MAIN,
-            "GITHUB_EVENT_NAME": "push",
-            "VERSION": "2.1.10",
-            "ARTIFACT_IDS": "11,12,13",
-            "SUMS_DIGEST": hashlib.sha256(sums.encode()).hexdigest(),
-            "NOTES": "## 本次更新（v2.1.10）\n\n- 修复告警\n- 改进仪表\n\n## 下载与安装\n\n说明",
+        self.version = "2.1.10"
+        self.enterContext(patch.object(release, "version", return_value=self.version))
+        self.enterContext(patch.object(release, "release_changes", return_value="- 修复告警"))
+        self.verify = self.enterContext(patch.object(release, "verify_apk"))
+        self.enterContext(patch.dict(os.environ, GITHUB_ACTIONS="", GITHUB_SHA=SHA, GITHUB_REF=MAIN,
+                                     GITHUB_EVENT_NAME="push", VERSION=self.version))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.unsigned = "VEGA-2.1.10-Android-UNSIGNED.apk"
+        self.apk = self.root / "signed.apk"
+        self.notes = "## 本次更新（v2.1.10）\n\n- 修复告警\n\n## 下载与安装\n\n说明"
+        files = {
+            "VEGA-2.1.10-Windows-x64-Setup.exe": b"installer",
+            "VEGA-2.1.10-Windows-x64.zip": b"windows",
+            "VEGA-2.1.10-StreamDeck-MK2.zip": b"deck",
         }
-        self.enterContext(patch.dict(os.environ, env))
+        sums = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files.items())
+        files["SHA256SUMS"] = sums.encode()
+        with zipfile.ZipFile(self.apk, "w") as apk:
+            apk.writestr("classes.dex", b"fixture")
+        files[self.unsigned] = self.apk.read_bytes()
+        with zipfile.ZipFile(self.apk, "a") as apk:
+            apk.writestr("META-INF/CERT.SF", b"fixture signature")
+        files["RELEASE.md"] = self.notes.encode()
+        self.files = files
+        self.assets = [{"name": name, "id": i, "expired": False, "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+                       for i, (name, data) in enumerate(files.items(), 1)]
+        self.run = dict(head_sha=SHA, head_branch="main", head_repository={"full_name": publish.REPO},
+                        path=".github/workflows/windows.yml", event="push", conclusion="success")
         self.previous = "2.1.9"
         self.head = SHA
-        self.current = "2.1.10"
+        self.current = self.version
         self.relation = "ahead"
         self.releases = [[{"tag_name": "v2.1.9", "draft": False, "prerelease": False}]]
         self.tags = []
@@ -159,13 +224,17 @@ class ReleaseTests(unittest.TestCase):
         self.enterContext(patch("subprocess.run", side_effect=self.create))
 
     def read(self, command):
-        self.assertEqual(command[:2], ["gh", "api"])
-        path = command[2].removeprefix("repos/owner/project/")
+        self.assertEqual(command[:2], [publish.GH, "api"])
+        path = command[2].removeprefix(f"repos/{publish.REPO}/")
+        if path == "actions/runs/42":
+            return json.dumps(self.run).encode()
+        if path == "actions/runs/42/artifacts?per_page=100":
+            return json.dumps({"artifacts": self.assets}).encode()
         if path.startswith("actions/artifacts/"):
-            return self.outputs[path.split("/")[2]]
+            return self.files[self.assets[int(path.split("/")[2]) - 1]["name"]]
         if path.startswith("contents/"):
             ref = path.split("?ref=")[1]
-            version = {BEFORE: self.previous, self.head: self.current}[ref]
+            version = {BEFORE: self.previous, SHA: self.version, self.head: self.current}[ref]
             return json.dumps({"version": version}).encode()
         if path.startswith("releases"):
             self.assertIn("--paginate", command)
@@ -180,11 +249,19 @@ class ReleaseTests(unittest.TestCase):
 
     def create(self, command, *, check):
         self.assertTrue(check)
-        self.assertEqual(command[:4], ["gh", "release", "create", "v2.1.10"])
+        self.assertEqual(command[:4], [publish.GH, "release", "create", "v2.1.10"])
         self.assertEqual(command[command.index("--target") + 1], SHA)
-        self.assertEqual(command[command.index("--notes") + 1], os.environ["NOTES"])
-        self.assertEqual({Path(p).name: Path(p).read_bytes() for p in command[-3:]}, self.files)
+        self.assertEqual(command[command.index("--notes") + 1], self.notes)
+        assets = {p.name: p.read_bytes() for p in command if isinstance(p, Path)}
+        self.assertEqual(len(assets), 5)
+        self.assertNotIn(self.unsigned, assets)
+        self.assertEqual(assets["VEGA-2.1.10-Android.apk"], self.apk.read_bytes())
+        sums = assets.pop("SHA256SUMS").decode().splitlines()
+        self.assertEqual(sums, [f"{hashlib.sha256(data).hexdigest()}  {name}" for name, data in assets.items()])
         self.created.append(command)
+
+    def finalize(self, command="publish"):
+        publish.release(command, 42, apk=self.apk)
 
     def test_numeric_increase_across_whole_push(self):
         for old in ("2.1.9", "2.0.99", "1.9.99"):
@@ -212,62 +289,100 @@ class ReleaseTests(unittest.TestCase):
             with patch.dict(os.environ, GITHUB_EVENT_NAME=event):
                 self.assertEqual(publish.plan({"inputs": {"create_draft": "false"}}), "skip")
 
+    def test_prepare_and_verify_never_publish(self):
+        out = self.root / "input"
+        publish.release("prepare", 42, out=out)
+        (downloaded,) = out.glob(f"*/{self.unsigned}")
+        self.assertEqual(downloaded.read_bytes(), self.files[self.unsigned])
+        with self.assertRaises(FileExistsError):
+            publish.release("prepare", 42, out=out)
+        self.finalize("verify")
+        self.verify.assert_called_once()
+        self.assertFalse(self.created)
+
     def test_exact_assets_and_original_commit_even_after_docs_push(self):
         self.head = "c" * 40
         self.tags = [{"ref": "refs/tags/v2.1.100"}]
-        publish.release("publish")
+        self.finalize()
         self.assertIn("--latest", self.created[0])
         self.assertNotIn("--draft", self.created[0])
 
     def test_manual_draft_stays_private(self):
         with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch"):
-            mode = publish.plan({"inputs": {"create_draft": "true"}})
-            self.assertEqual(mode, "draft")
-            publish.release(mode)
+            self.assertEqual(publish.plan({"inputs": {"create_draft": "true"}}), "draft")
+        self.run["event"] = "workflow_dispatch"
+        with self.assertRaises(ValueError):
+            self.finalize()
+        self.finalize("draft")
         self.assertIn("--draft", self.created[0])
         self.assertNotIn("--latest", self.created[0])
+
+    def test_wrong_run_or_remote_execution_fails_closed(self):
+        for key, value in [("head_branch", "feature"), ("event", "pull_request"), ("path", "other.yml"),
+                           ("conclusion", "failure"), ("head_repository", {"full_name": "elsewhere/fork"})]:
+            with patch.dict(self.run, {key: value}), self.assertRaises(ValueError):
+                self.finalize()
+        with patch.dict(os.environ, GITHUB_ACTIONS="true"), self.assertRaises(RuntimeError):
+            self.finalize()
+        self.assertFalse(self.created)
+
+    def test_wrong_signed_payload_or_signer_never_reaches_github(self):
+        self.verify.side_effect = ValueError("wrong signer")
+        with self.assertRaisesRegex(ValueError, "wrong signer"):
+            self.finalize()
+        self.verify.side_effect = None
+        with zipfile.ZipFile(self.apk, "w") as apk:
+            apk.writestr("classes.dex", b"different build, same version")
+        with self.assertRaisesRegex(ValueError, "payload"):
+            self.finalize()
+        self.assertFalse(self.created)
 
     def test_no_replacement_or_older_latest(self):
         for tag in ("v2.1.10", "v2.1.11"):
             self.releases[1:] = [[{"tag_name": tag, "draft": False, "prerelease": False}]]
-            publish.release("publish")
+            with self.assertRaises(RuntimeError):
+                self.finalize()
         self.assertFalse(self.created)
 
     def test_unfinished_release_or_tag_requires_manual_review(self):
         for draft in (True, False):
             self.releases[1:] = [[{"tag_name": "v2.1.10", "draft": draft, "prerelease": not draft}]]
             with self.assertRaisesRegex(RuntimeError, "v2.1.10"):
-                publish.release("publish")
+                self.finalize()
         self.releases = [[]]
         self.tags = [{"ref": "refs/tags/v2.1.10"}]
         with self.assertRaisesRegex(RuntimeError, "v2.1.10"):
-            publish.release("publish")
+            self.finalize()
         self.assertFalse(self.created)
 
     def test_newer_or_rewritten_main_blocks_stale_job(self):
         self.head = "c" * 40
         self.current = "2.1.11"
-        publish.release("publish")
+        with self.assertRaises(RuntimeError):
+            self.finalize()
         self.current = "2.1.10"
         self.relation = "diverged"
-        publish.release("publish")
+        with self.assertRaises(RuntimeError):
+            self.finalize()
         self.assertFalse(self.created)
 
-    def test_missing_or_mismatched_updates_never_reach_github(self):
-        notes = os.environ["NOTES"]
-        for body in (
-            "", "安装说明", notes.replace("v2.1.10", "v2.1.1"),
-            notes.replace("- 修复告警\n- 改进仪表", ""), notes.replace("- 修复告警\n- 改进仪表", "- "),
-            notes.split("\n\n## 下载与安装")[0],
-        ):
-            with self.subTest(body=body), patch.dict(os.environ, NOTES=body), self.assertRaises(ValueError):
-                publish.release("publish")
-        self.assertEqual(len(self.created), 0)
+    def test_wrong_notes_or_windows_manifest_block_publication(self):
+        for item in self.assets:
+            name = item["name"]
+            if name in ("SHA256SUMS", "RELEASE.md"):
+                wrong = b"wrong"
+                with (patch.dict(item, digest="sha256:" + hashlib.sha256(wrong).hexdigest()),
+                      patch.dict(self.files, {name: wrong}), self.assertRaises(ValueError)):
+                    self.finalize()
+        self.assertFalse(self.created)
 
     def test_wrong_or_missing_assets_fail_before_creation(self):
-        for artifact in self.outputs:
-            with patch.dict(self.outputs, {artifact: b"wrong"}), self.assertRaises(ValueError):
-                publish.release("publish")
-        with patch.dict(os.environ, ARTIFACT_IDS="11,12,"), self.assertRaises(ValueError):
-            publish.release("publish")
+        for name in self.files:
+            with patch.dict(self.files, {name: b"wrong"}), self.assertRaises(ValueError):
+                self.finalize()
+        with patch.dict(self.assets[0], expired=True), self.assertRaises(ValueError):
+            self.finalize()
+        self.assets.pop()
+        with self.assertRaises(ValueError):
+            self.finalize()
         self.assertFalse(self.created)

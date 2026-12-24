@@ -2,17 +2,6 @@ name: Build VEGA packages
 
 on:
   workflow_call:
-    outputs:
-      mode:
-        value: ${{ jobs.windows.outputs.mode }}
-      version:
-        value: ${{ jobs.windows.outputs.version }}
-      artifact_ids:
-        value: ${{ jobs.windows.outputs.artifact_ids }}
-      sums_digest:
-        value: ${{ jobs.windows.outputs.sums_digest }}
-      notes:
-        value: ${{ jobs.windows.outputs.notes }}
 
 permissions:
   contents: read
@@ -23,14 +12,8 @@ jobs:
     concurrency:
       group: vega-windows-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    outputs:
-      mode: ${{ steps.plan.outputs.mode }}
-      version: ${{ steps.package.outputs.version }}
-      artifact_ids: ${{ steps.client.outputs.artifact-id }},${{ steps.deck.outputs.artifact-id }},${{ steps.sums.outputs.artifact-id }}
-      sums_digest: ${{ steps.package.outputs.sums_digest }}
-      notes: ${{ steps.package.outputs.notes }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -110,20 +93,75 @@ jobs:
           CARGO_PROFILE_TEST_DEBUG: '0'
           CARGO_INCREMENTAL: '0'
         run: python -I -X utf8 scripts/release.py check --scope "$COMPONENTS" --inputs "$RUNNER_TEMP/vega-inputs"
-      - name: Test Rust and build Windows x64 and MK2 packages
+      - name: Install verified Flutter 3.50.4 for Windows x64
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\flutter_windows.zip"
+          curl.exe --fail --location --retry 3 --silent --show-error -o $zip https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.4-stable.zip
+          if ($LASTEXITCODE -or (Get-FileHash $zip).Hash -ne 'e0a7cffff696d6ecb906d4d67b1366a2b35889927f833c47aa994266693bece2') { throw 'Unexpected Flutter SDK' }
+          7z x $zip '-oC:\vega-sdk' -bd -bso0
+          if ($LASTEXITCODE) { throw 'Flutter extraction failed' }
+          Remove-Item $zip
+          'C:\vega-sdk\flutter\bin' >> $env:GITHUB_PATH
+      - name: Check installer compiler and provision the Flutter Android toolchain
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $compiler = Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$compiler -or $compiler.VersionInfo.FileVersionRaw -lt [version]'6.3.0') { throw 'Inno Setup 6.3 or newer required' }
+          $compiler.DirectoryName >> $env:GITHUB_PATH
+          if (!(Test-Path "$env:JAVA_HOME_17_X64\bin\java.exe")) { throw 'JDK 17 required' }
+          "JAVA_HOME=$env:JAVA_HOME_17_X64" >> $env:GITHUB_ENV
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          $manager = Get-ChildItem "$env:ANDROID_HOME\cmdline-tools\*\bin\sdkmanager.bat" | Select-Object -First 1
+          if (!$manager) { throw 'Android SDK command-line tools required' }
+          & $manager.FullName 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          if ($LASTEXITCODE) { throw 'Cannot provision Android SDK/NDK' }
+      - name: Prepare locked Flutter client and offline assets
+        if: github.event_name != 'pull_request'
+        working-directory: apps/cockpit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dart run tool/assets.dart
+      - name: Verify Flutter and build unsigned release APK (no signing material)
+        if: github.event_name != 'pull_request'
+        working-directory: apps/cockpit
+        shell: pwsh
+        run: |
+          flutter analyze --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          flutter test --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          flutter build apk --release --no-pub --target lib/main.dart
+      - name: Test Rust and build offline web, Windows x64 and MK2 packages
         if: github.event_name != 'pull_request'
         id: package
         run: |
           python -I -X utf8 scripts/release.py build --inputs "$RUNNER_TEMP/vega-inputs" --out dist
+          echo "version=$(<dist/VERSION)" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum --check SHA256SUMS)
-          {
-            echo "version=$(<dist/VERSION)"
-            echo "sums_digest=$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)"
-            echo 'notes<<END_OF_NOTES'
-            cat dist/RELEASE.md
-            echo 'END_OF_NOTES'
-          } >> "$GITHUB_OUTPUT"
-      # Upload the original files separately: no outer ZIP and no unrelated runner files.
+      - name: Decide whether this main push increased the version or a draft was requested
+        id: plan
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: python -I -X utf8 scripts/publish.py plan >> "$GITHUB_OUTPUT"
+      # Raw single-file artifacts; the runner never handles the signing key.
+      - name: Retain Windows x64 installer
+        id: installer
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: dist/VEGA-${{ steps.package.outputs.version }}-Windows-x64-Setup.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain Windows x64 client
         id: client
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -142,19 +180,34 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+      # Only eligible main runs expose a signing input. It is never a Release asset.
+      - name: Prepare offline signing handoff
+        if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
+        run: |
+          cp apps/cockpit/build/app/outputs/flutter-apk/app-release.apk "dist/VEGA-$(<dist/VERSION)-Android-UNSIGNED.apk"
+          echo "Offline signing required. Run ID: $GITHUB_RUN_ID. See docs/build.md." >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain unsigned input for offline signing
+        if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: dist/VEGA-${{ steps.package.outputs.version }}-Android-UNSIGNED.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain matching release notes
+        if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: dist/RELEASE.md
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain checksums
         id: sums
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: dist/SHA256SUMS
           archive: false
           if-no-files-found: error
           retention-days: 14
-      - name: Decide whether this main push increased the version or a draft was requested
-        id: plan
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.package.outputs.version }}
-        run: python -I -X utf8 scripts/publish.py plan >> "$GITHUB_OUTPUT"
