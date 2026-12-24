@@ -26,8 +26,10 @@
   const yes = (v, on = "开启", off = "关闭") => (v == null ? "—" : v ? on : off);
   const local = (ms) =>
     Number.isFinite(ms) ? new Date(ms).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
-  const deadline = (ms) =>
-    Number.isFinite(ms) ? new Date(ms).toLocaleString("zh-CN", { hour12: false }) : "—";
+  const deadline = (ms, compact = false) => {
+    if (!Number.isFinite(ms) || Math.abs(ms) > 8640000000000000) return "—";
+    return compact ? local(ms) : new Date(ms).toLocaleString("zh-CN", { hour12: false });
+  };
   const put = (id, html) => {
     const el = $(id);
     if (el && el.rendered !== html) {
@@ -995,7 +997,7 @@
     put(
       "brief-mission",
       c
-        ? `<b title="${title}">${title}</b><span title="${objective}">${icon("target")}${objective}</span>${track}<small>${icon("clock")}本地截止 ${deadline(c.ends_at_unix_ms)}</small>`
+        ? `<b title="${title}">${title}</b><span title="${objective}">${icon("target")}${objective}</span>${track}<small title="${deadline(c.ends_at_unix_ms)}">${icon("clock")}本地截止 ${deadline(c.ends_at_unix_ms, true)}</small>`
         : `<span>${contractHint(s)}</span>`,
     );
   }
@@ -2093,7 +2095,6 @@
           current !== (pin || packet.view) ||
           session.alarms.join("　/　") !== packet.alarms.join("　/　");
         session.state = s;
-        session.trip = packet.trip;
         session.view = packet.view;
         for (const text of packet.alarms) if (!session.alarms.includes(text)) session.record("告警", text);
         session.alarms = packet.alarms;
