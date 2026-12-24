@@ -566,7 +566,7 @@ class _Station extends StatelessWidget {
           ? (menu ? '暂无驾驶数据' : '无驾驶仪表')
           : menu
           ? '暂无角色或舰船'
-          : '当前座位不支持此站';
+          : '${_titles[stations.keys.toList().indexOf(model.station)]}暂不可用';
       return ConstrainedBox(
         constraints: BoxConstraints(minHeight: height),
         child: Center(

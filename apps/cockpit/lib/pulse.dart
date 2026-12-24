@@ -121,7 +121,11 @@ class _HeartTrendState extends State<HeartTrend> {
                 mainAxisSize: MainAxisSize.min,
                 spacing: 6,
                 children: [
-                  Text(table ? '▾' : '▸'),
+                  Icon(
+                    table ? Icons.expand_more : Icons.chevron_right,
+                    size: 18,
+                    color: ice,
+                  ),
                   Text(table ? '收起样本' : '样本表'),
                 ],
               ),

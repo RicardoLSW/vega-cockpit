@@ -185,6 +185,16 @@ void main() {
           isFalse,
         );
         await capture(name);
+        if (name == 'engineering') {
+          await tester.tap(find.byKey(const ValueKey('circuit-1')));
+          await tester.pumpAndSettle();
+          expect(find.text('02  引擎'), findsOneWidget);
+          await capture('engineering-02');
+          await tester.tap(find.text('查看全部指示灯（10）'));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('PROX'), findsOneWidget);
+          expect(find.textContaining('阻力 / 阻尼'), findsOneWidget);
+        }
         if (name == 'combat' || name == 'life') {
           tester.view.physicalSize = name == 'combat'
               ? const Size(390, 844)
@@ -229,6 +239,24 @@ void main() {
       await scene((f) => f.state['phase'] == 5);
       expect(find.text('量子冷却'), findsOneWidget);
       await capture('cooldown');
+      await tester.tap(find.text('任务').last);
+      await tester.pumpAndSettle();
+      expect(tablet.screen.frame.alarms, ['诱饵弹余量低']);
+      expect(tablet.screen.frame.view, 'flight');
+      expect(tablet.screen.pinned, 'mission');
+      await capture('alert-on-05');
+      await tester.tap(find.text('查看 ›'));
+      await tester.pumpAndSettle();
+      expect(tablet.screen.station, 'combat');
+      expect(find.text('余量低').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('查看动作清单'));
+      await tester.pumpAndSettle();
+      expect(tablet.screen.station, 'deck');
+      await tester.runAsync(() async {
+        mock.stdin.writeln('counts');
+        expect(await output.moveNext(), isTrue);
+        expect(output.current, matches(r'^1 \d+ 0$'));
+      });
       await station('combat', '诱饵弹 减少 4 · 余 20');
       await station('engineering', '已供电 / 已知');
       await tester.tap(find.text('工程'));
@@ -251,11 +279,27 @@ void main() {
         await tester.tap(find.text('查看当前场景'));
         await tester.pumpAndSettle();
         expect(tablet.screen.station, station);
+        if (station == 'combat') expect(find.text('脉冲炮 · 左舷'), findsOneWidget);
+        await tester.tap(find.text('工程').last);
+        await tester.pumpAndSettle();
+        expect(tablet.screen.pinned, 'engineering');
+        expect(find.text('供电回路'), findsNothing);
+        await capture('engineering-$file');
+        await tester.tap(find.text('查看当前场景'));
+        await tester.pumpAndSettle();
+        expect(tablet.screen.station, station);
         await tester.tap(find.text('驾驶舱'));
         await tester.pumpAndSettle();
       }
       await scene((f) => f.state['game'] == 1);
       expect(find.text('查看性能'), findsOneWidget);
+      await tester.tap(find.text('生命').last);
+      await tester.pumpAndSettle();
+      expect(tablet.screen.pinned, 'life');
+      await capture('life-menu');
+      await tester.tap(find.text('查看性能'));
+      await tester.pumpAndSettle();
+      expect(tablet.screen.station, 'perf');
       await tester.tap(find.text('操控台').last);
       await tester.pumpAndSettle();
       expect(tablet.screen.actions, isEmpty);

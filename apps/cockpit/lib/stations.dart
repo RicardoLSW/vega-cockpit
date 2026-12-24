@@ -199,7 +199,7 @@ class _LiveStationState extends State<LiveStation> {
     final shield = group([
       title('combat', '舰体与护盾', s['turret'] == true ? '炮塔' : null),
       SizedBox(
-        height: w.phone ? 248 : 305,
+        height: w.phone ? 204 : 305,
         child: ShipInstrument(model.frame, false),
       ),
       if ((s['faces'] as List?)?.isEmpty ?? true) note('未收到可识别的盾面布局'),
@@ -281,9 +281,13 @@ class _LiveStationState extends State<LiveStation> {
         line('炮塔夜视', _flag(s['turretNight'], '开启', '关闭')),
       jump('查看动作清单', 'deck'),
     ]);
-    if (w.phone) return group([defense, shield, loadout, timeline], gap: 20);
     if (MediaQuery.sizeOf(context).width < 1020) {
-      return group([defense, shield, loadout, timeline], gap: 16);
+      return group([
+        defense,
+        shield,
+        loadout,
+        timeline,
+      ], gap: w.phone ? 10 : 16);
     }
     return columns([
       group([defense, timeline], gap: 12),
@@ -349,7 +353,7 @@ class _LiveStationState extends State<LiveStation> {
               ),
           ],
         ),
-      note('仅显示供电，不代表组件健康度。选择回路不会改变供电。'),
+      note('仅用于查看，选择回路不会改变供电。'),
     ]);
     final diagram = group([
       title('powerplants', '回路索引', 'BUS / 0${selected + 1}'),

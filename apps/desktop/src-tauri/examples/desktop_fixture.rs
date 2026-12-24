@@ -196,7 +196,12 @@ fn r5(sequence: u64) -> TelemetryStreamResponse {
         countermeasures: vec![
             Countermeasures {
                 r#type: 1,
-                amount: if phase == 1 { 20 } else { 24 },
+                // Cooldown: one stock alert while auto-follow still recommends 01.
+                amount: match phase {
+                    1 => 20,
+                    5 => 4,
+                    _ => 24,
+                },
             },
             Countermeasures {
                 r#type: 2,
