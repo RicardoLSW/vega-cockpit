@@ -821,7 +821,7 @@ void main() {
         expect(tester.getTopLeft(inline).dy, greaterThan(720));
         for (final (id, name) in [
           (_lights, '外部灯光'),
-          ('v_power_toggle_weapons', '武器电源'),
+          ('v_power_toggle_weapons', '武器'),
         ]) {
           final key = _card(id);
           if (id != _lights) {
@@ -1366,6 +1366,30 @@ void main() {
     await shot('ready-1280x800', model, const Size(1280, 800));
     await shot('edit-1280x760', model, const Size(1280, 760), edit: true);
     await shot('tablet-800x1280', model, const Size(800, 1280));
+    const safe = FakeViewPadding(top: 24, bottom: 20);
+    tester.view
+      ..padding = safe
+      ..viewPadding = safe;
+    for (final last in [false, true]) {
+      await shot(
+        last ? 'split-last' : 'split-first',
+        _model(send: (_) async => {'status': last ? 7 : 4}),
+        const Size(800, 720),
+        interact: () async {
+          final target = _card(last ? 'v_power_toggle_weapons' : _lights);
+          if (last) await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('deck-sticky-receipt')),
+            last ? findsNothing : findsOneWidget,
+          );
+        },
+      );
+    }
+    tester.view.resetPadding();
+    tester.view.resetViewPadding();
     await shot('phone-390x844', model, const Size(390, 844));
     await shot('landscape-844x390', model, const Size(844, 390));
     final limited = _model(send: (_) async => {'status': 4});

@@ -195,7 +195,13 @@ void main() {
           slot['id'],
           'flight',
         );
-        await until(() => device.screen.frame.number('speed') != null);
+        // History access and the action roster arrive independently. Establish
+        // 07 availability before testing that denying 09 leaves it intact.
+        await until(
+          () =>
+              device.screen.frame.number('speed') != null &&
+              (kind == 'phone' || device.screen.actions.isNotEmpty),
+        );
         expect(device.screen.frame.state.containsKey('uec'), isFalse);
         expect(device.screen.frame.state.containsKey('crime'), isFalse);
         expect(

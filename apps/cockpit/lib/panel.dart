@@ -58,7 +58,12 @@ class Panel extends StatelessWidget {
   final WindowActions? window;
   final DeckOrderStore? deckStore;
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => _layout(
+    MediaQuery.sizeOf(context).height -
+        MediaQuery.viewPaddingOf(context).vertical,
+  );
+
+  Widget _layout(double safeHeight) => Scaffold(
     body: CallbackShortcuts(
       bindings: {
         for (int i = 0; i < 9; i++)
@@ -166,10 +171,13 @@ class Panel extends StatelessWidget {
                           _Navigation(model, onSettings, pad),
                         ],
                       );
-                      // Derive breakpoints from the usable window, not the full
-                      // display behind sensor cutouts or the keyboard.
+                      // Keep 07's layout stable while the IME resizes the scroll
+                      // viewport. Only the real window / safe area sets breakpoints.
+                      final size = id == 'deck'
+                          ? Size(w, safeHeight)
+                          : box.biggest;
                       return MediaQuery(
-                        data: MediaQuery.of(safe).copyWith(size: box.biggest),
+                        data: MediaQuery.of(safe).copyWith(size: size),
                         child: content,
                       );
                     },

@@ -236,16 +236,17 @@ Future<void> _simulator() async {
     await tap('操控台');
     stage = 'deck';
     final lights = find.byKey(const Key('deck-card-v_lights'));
-    await wait(
-      () =>
-          find
-              .descendant(of: lights, matching: find.text('外部灯光'))
-              .evaluate()
-              .isNotEmpty &&
-          m.command('v_lights', 0) != null,
-    );
+    // Check availability *after* layout settles. A delayed frame can lock
+    // the deck; never sleep between selecting a live key and its single tap.
+    final label = find.descendant(of: lights, matching: find.text('外部灯光'));
+    final deadline = Stopwatch()..start();
+    do {
+      check(deadline.elapsed < const Duration(seconds: 10));
+      await ui.pump(const Duration(milliseconds: 50));
+    } while (label.evaluate().isEmpty ||
+        lights.hitTestable().evaluate().isEmpty ||
+        m.command('v_lights', 0) == null);
     stage = 'tap';
-    await ui.pump(const Duration(milliseconds: 200));
     await ui.tap(lights);
     await ui.pump();
     stage = 'receipt';

@@ -439,6 +439,15 @@ void main() {
         await tester.pump(const Duration(milliseconds: 150));
         await touch.cancel();
         await tester.pumpAndSettle();
+        // UIKit can also interrupt a drag after it wins the gesture arena.
+        final interrupted = await tester.startGesture((await bounds()).center);
+        await interrupted.moveBy(const Offset(48, 0));
+        await tester.pump();
+        expect(find.textContaining('2 / 3'), findsOneWidget);
+        final other = await tester.startGesture(tester.getCenter(curve));
+        await other.up();
+        await interrupted.cancel();
+        await tester.pumpAndSettle();
       }
 
       await scrollAndCancel();

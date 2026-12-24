@@ -61,6 +61,8 @@ class _ArchiveState extends State<_ArchiveBody> {
   bool loading = false, polling = false, recording = false, connected = false;
   int request = 0;
   int cursor = 0;
+  int? plotPointer;
+  ({bool frozen, int cursor})? beforeDrag;
   int? keep, saved;
   int total = 0;
   bool truncated = false;
@@ -98,6 +100,8 @@ class _ArchiveState extends State<_ArchiveBody> {
   }
 
   void reset() {
+    plotPointer = null;
+    beforeDrag = null;
     data = const {};
     saved = null;
     connected = more = frozen = incident = table = list = false;
@@ -177,6 +181,7 @@ class _ArchiveState extends State<_ArchiveBody> {
         }
       }
       if (mode == 'open' || mode == 'current' && !frozen) {
+        beforeDrag = null;
         data = reply;
         if (mode == 'open') {
           saved = args['id'];
@@ -292,7 +297,7 @@ class _ArchiveState extends State<_ArchiveBody> {
           error.isNotEmpty
               ? '记录状态待核对'
               : recording
-              ? '●  记录中'
+              ? '●  主机正在记录'
               : '未在记录',
           style: type(16, recording ? good : dim),
         ),
@@ -460,7 +465,33 @@ class _ArchiveState extends State<_ArchiveBody> {
           ],
         ),
       if (points.isNotEmpty) ...[
-        _SpeedPlot(points, cursor, seek),
+        // Flutter reports an accepted horizontal drag as ended even on
+        // PointerCancel. Keep its origin until the physical release instead.
+        Listener(
+          onPointerDown: (e) => plotPointer ??= e.pointer,
+          onPointerUp: (e) {
+            if (e.pointer != plotPointer) return;
+            plotPointer = null;
+            beforeDrag = null;
+          },
+          onPointerCancel: (e) {
+            if (e.pointer != plotPointer) return;
+            plotPointer = null;
+            final prior = beforeDrag;
+            if (prior == null || !valid) return;
+            setState(() {
+              beforeDrag = null;
+              frozen = prior.frozen;
+              cursor = prior.cursor;
+            });
+          },
+          child: _SpeedPlot(
+            points,
+            cursor,
+            seek,
+            onDragStart: () => beforeDrag = (frozen: frozen, cursor: cursor),
+          ),
+        ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           spacing: 10,
@@ -477,6 +508,7 @@ class _ArchiveState extends State<_ArchiveBody> {
                 incident ? '常规片段' : '事故片段',
                 () => setState(() {
                   frozen = true;
+                  beforeDrag = null;
                   incident = !incident;
                   cursor = math.max(
                     0,
@@ -662,7 +694,13 @@ class _ArchiveState extends State<_ArchiveBody> {
 }
 
 class _SpeedPlot extends StatelessWidget {
-  const _SpeedPlot(this.rows, this.index, this.seek);
+  const _SpeedPlot(
+    this.rows,
+    this.index,
+    this.seek, {
+    required this.onDragStart,
+  });
+  final VoidCallback onDragStart;
   final List<Json> rows;
   final int index;
   final ValueChanged<int> seek;
@@ -742,7 +780,12 @@ class _SpeedPlot extends StatelessWidget {
                       value: label(index),
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTapDown: (e) => set(e.localPosition.dx),
+                        // Wait until the gesture wins against vertical scrolling.
+                        onTapUp: (e) => set(e.localPosition.dx),
+                        onHorizontalDragStart: (e) {
+                          onDragStart();
+                          set(e.localPosition.dx);
+                        },
                         onHorizontalDragUpdate: (e) => set(e.localPosition.dx),
                         child: SizedBox(
                           height: 116,
