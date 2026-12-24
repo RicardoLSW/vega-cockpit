@@ -218,7 +218,7 @@ class Brief extends StatelessWidget {
         children: [
           glyph('combat', 17),
           const SizedBox(width: 5),
-          Text(threat, style: type(13, dim)),
+          Flexible(child: Text(threat, style: type(13, dim))),
         ],
       ),
       Text.rich(

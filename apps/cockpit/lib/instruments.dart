@@ -766,8 +766,13 @@ class _Planet extends StatelessWidget {
         SizedBox(
           height: 44,
           child: open == null
-              ? Center(child: title)
-              : TextButton(onPressed: open, child: title),
+              ? Center(
+                  child: FittedBox(fit: BoxFit.scaleDown, child: title),
+                )
+              : TextButton(
+                  onPressed: open,
+                  child: FittedBox(fit: BoxFit.scaleDown, child: title),
+                ),
         ),
         SizedBox(height: phone ? 2 : 7),
         fitted(

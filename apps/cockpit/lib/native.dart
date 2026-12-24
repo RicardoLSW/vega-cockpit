@@ -18,16 +18,25 @@ Future<bool> output(String method, Object? value) async =>
 bool trustFailure(Object error) => error is TlsException;
 http.Client client(List<int> ca) {
   // Trust only the root transferred by the player, never an unverified leaf.
-  // The exported .cer is DER. Dart's non-iOS TLS backend expects PEM.
-  final lines = RegExp('.{1,64}')
-      .allMatches(base64Encode(ca))
-      .map((m) => m[0])
-      .join('\n');
-  final pem = ascii.encode(
-    '-----BEGIN CERTIFICATE-----\n$lines\n-----END CERTIFICATE-----\n',
-  );
-  final trust = SecurityContext(withTrustedRoots: false)
-    ..setTrustedCertificatesBytes(pem);
+  final trust = SecurityContext(withTrustedRoots: false);
+  try {
+    // iOS takes a single DER certificate, exactly as exported by the host.
+    if (Platform.isIOS) {
+      trust.setTrustedCertificatesBytes(ca);
+    } else {
+      final lines = RegExp('.{1,64}')
+          .allMatches(base64Encode(ca))
+          .map((m) => m[0])
+          .join('\n');
+      trust.setTrustedCertificatesBytes(
+        ascii.encode(
+          '-----BEGIN CERTIFICATE-----\n$lines\n-----END CERTIFICATE-----\n',
+        ),
+      );
+    }
+  } on TlsException {
+    throw const LinkError('无法导入证书 · 请重新选择电脑导出的 .cer 文件');
+  }
   return IOClient(
     HttpClient(context: trust)
       ..connectionTimeout = const Duration(seconds: 5)

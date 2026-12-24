@@ -181,7 +181,7 @@ class Wings {
                           children: [
                             glyph(entry.value.$2, compact ? 22 : 24, pale),
                             SizedBox(height: compact ? 5 : 8),
-                            fitted(entry.value.$1, 13, dim),
+                            Flexible(child: fitted(entry.value.$1, 13, dim)),
                           ],
                         ),
                         Positioned(
@@ -288,18 +288,31 @@ class Wings {
               : '${grouped(s['uec'])} UEC',
         ),
       ])
-        SizedBox(
-          height: compact
-              ? 23
-              : phone
-              ? 31
-              : 29,
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: compact
+                ? 23
+                : phone
+                ? 31
+                : 29,
+          ),
           child: Row(
             children: [
               glyph(icon, 17),
               const SizedBox(width: 8),
-              Text(label, style: type(14, const Color(0xffc8dbdb))),
-              if (icon == 'radiation') Text('  原值', style: type(12, dim)),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 144),
+                child: Text.rich(
+                  TextSpan(
+                    style: type(14, const Color(0xffc8dbdb)),
+                    text: label,
+                    children: [
+                      if (icon == 'radiation')
+                        TextSpan(text: '  原值', style: type(12, dim)),
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Align(

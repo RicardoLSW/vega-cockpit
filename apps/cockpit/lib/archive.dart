@@ -603,12 +603,12 @@ class _ArchiveState extends State<_ArchiveBody> {
       ),
       if (log.isEmpty) note('暂无事件'),
       for (final e in log.take(more ? 100 : 4))
-        Row(
+        Wrap(
           spacing: 10,
           children: [
             note(_time(e['time'])),
             note('${e['kind']}', ice),
-            Expanded(child: Text('${e['text']}', style: type(15))),
+            Text('${e['text']}', style: type(15)),
           ],
         ),
       if (log.length > 4)

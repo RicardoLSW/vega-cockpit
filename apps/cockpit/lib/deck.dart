@@ -764,8 +764,8 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
           body = Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                height: contentHeight,
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: contentHeight),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -839,12 +839,9 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
             Expanded(
               child: SingleChildScrollView(
                 controller: _scroll,
-                child: SizedBox(
-                  height: wide ? totalHeight : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: vertical),
-                    child: body,
-                  ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: vertical),
+                  child: body,
                 ),
               ),
             ),
