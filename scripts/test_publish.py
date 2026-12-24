@@ -257,6 +257,8 @@ class ReleaseTests(unittest.TestCase):
         self.files = files
         self.assets = [{"name": name, "id": i, "expired": False, "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
                        for i, (name, data) in enumerate(files.items(), 1)]
+        self.signed_assets = {}
+        self.signed_files = {}
         self.run = dict(head_sha=SHA, head_branch="main", head_repository={"full_name": publish.REPO},
                         path=".github/workflows/windows.yml", event="push", conclusion="success")
         self.previous = "2.1.9"
@@ -280,7 +282,12 @@ class ReleaseTests(unittest.TestCase):
         if path == "actions/runs/42/artifacts?per_page=100":
             return json.dumps({"artifacts": self.assets}).encode()
         if path.startswith("actions/artifacts/"):
-            return self.files[self.assets[int(path.split("/")[2]) - 1]["name"]]
+            artifact_id = int(path.split("/")[2])
+            if artifact_id in self.signed_assets:
+                if path.endswith("/zip"):
+                    return self.signed_files[artifact_id]
+                return json.dumps(self.signed_assets[artifact_id]).encode()
+            return self.files[self.assets[artifact_id - 1]["name"]]
         if path.startswith("contents/"):
             ref = path.split("?ref=")[1]
             version = {BEFORE: self.previous, SHA: self.version, self.head: self.current}[ref]
@@ -359,7 +366,8 @@ class ReleaseTests(unittest.TestCase):
 
     def signing_environment(self):
         self.enterContext(patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
-                                     GITHUB_REPOSITORY=publish.REPO, GITHUB_REF=MAIN, GITHUB_SHA=SHA))
+                                     GITHUB_REPOSITORY=publish.REPO, GITHUB_REF=MAIN, GITHUB_SHA=self.head,
+                                     PUBLISH_RELEASE="false", GITHUB_JOB="sign"))
         self.enterContext(patch.object(release, "check_unsigned_apk"))
 
     def test_actions_signing_verifies_same_run_without_publishing(self):
@@ -433,6 +441,68 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "payload"):
             actions_sign.finish(work, result, "42", approval)
         self.assertFalse(result.exists())
+        self.assertFalse(self.created)
+
+    def approved_release(self):
+        self.signing_environment()
+        self.enterContext(patch.dict(os.environ, PUBLISH_RELEASE="true", GITHUB_RUN_ID="99", GITHUB_JOB="publish",
+                                     SIGNED_APK_ID="71", SIGNED_SUMS_ID="72"))
+        work, output = self.root / "sign", self.root / "verified"
+        _, _, approval = actions_sign.prepare("42", self.root / "inspect")
+        work.mkdir()
+        (work / "unsigned.apk").write_bytes(self.files[self.unsigned])
+        (work / "signed.apk").write_bytes(self.apk.read_bytes())
+        manifest_digest = actions_sign.finish(work, output, "42", approval)
+        for artifact_id, name in [(71, "VEGA-2.1.10-Android.apk"), (72, "SHA256SUMS")]:
+            data = (output / name).read_bytes()
+            self.signed_files[artifact_id] = data
+            self.signed_assets[artifact_id] = dict(
+                id=artifact_id, name=name, expired=False, workflow_run=dict(id=99, head_sha=os.environ["GITHUB_SHA"]),
+                digest="sha256:" + hashlib.sha256(data).hexdigest(),
+            )
+        os.environ["VERIFIED_SUMS_SHA256"] = manifest_digest
+        return approval
+
+    def test_approved_actions_release_uses_original_build_and_verified_files(self):
+        self.head = "c" * 40  # Workflow update after the original main build.
+        approval = self.approved_release()
+        actions_sign.publish_approved("42", approval)
+        self.assertEqual(len(self.created), 1)
+        self.assertIn("--latest", self.created[0])
+        self.assertNotIn("--draft", self.created[0])
+
+    def test_publish_requires_opt_in_before_approval_and_successful_main_push(self):
+        self.signing_environment()
+        _, _, signing_only = actions_sign.source("42", self.version)
+        with patch.dict(os.environ, GITHUB_JOB="publish"), self.assertRaisesRegex(ValueError, "opt-in"):
+            actions_sign.publish_approved("42", signing_only)
+        with patch.dict(os.environ, PUBLISH_RELEASE="true"), self.assertRaisesRegex(ValueError, "opt-in"):
+            actions_sign.publish_approved("42", signing_only)
+        with patch.dict(os.environ, PUBLISH_RELEASE="true", GITHUB_JOB="publish"):
+            with self.assertRaisesRegex(ValueError, "approval"):
+                actions_sign.publish_approved("42", signing_only)
+            with patch.dict(self.run, event="workflow_dispatch"), self.assertRaisesRegex(ValueError, "draft"):
+                actions_sign.source("42", self.version)
+        self.assertFalse(self.created)
+
+    def test_actions_release_refuses_swapped_expired_or_cross_run_files(self):
+        approval = self.approved_release()
+        for change in (dict(workflow_run=dict(id=98, head_sha=SHA)), dict(expired=True),
+                       dict(name=self.unsigned), dict(workflow_run=dict(id=99, head_sha=BEFORE))):
+            with patch.dict(self.signed_assets[71], change), self.assertRaises(ValueError):
+                actions_sign.publish_approved("42", approval)
+        with patch.dict(os.environ, VERIFIED_SUMS_SHA256="0" * 64), self.assertRaises(ValueError):
+            actions_sign.publish_approved("42", approval)
+        for artifact_id in (71, 72):
+            with (patch.dict(self.signed_files, {artifact_id: b"tampered"}),
+                  patch.dict(self.signed_assets[artifact_id], digest="sha256:" + hashlib.sha256(b"tampered").hexdigest()),
+                  self.assertRaises(ValueError)):
+                actions_sign.publish_approved("42", approval)
+        with patch.dict(self.files, {"VEGA-2.1.10-Windows-x64-Setup.exe": b"bad"}), self.assertRaises(ValueError):
+            actions_sign.publish_approved("42", approval)
+        self.tags = [{"ref": "refs/tags/v2.1.10"}]
+        with self.assertRaises(RuntimeError):
+            actions_sign.publish_approved("42", approval)
         self.assertFalse(self.created)
 
     def test_prepare_and_verify_never_publish(self):

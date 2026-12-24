@@ -35,6 +35,6 @@ flutter build windows --release   # Windows x64，含 Rust 主机和网页
 flutter build apk --release       # Android，未签名，安装前须用 apksigner 签名
 ```
 
-Windows 还需要 VS 2022 C++、CMake、Rust MSVC 与 protoc；Android 需要 JDK、SDK 36 和 NDK。制作安装器、Android 审批签名和手动发布见[发布流程](docs/build.md)。[旧版手册](docs/legacy.md) · [可选 Stream Deck MK2](integrations/stream-deck/README.md)
+Windows 还需要 VS 2022 C++、CMake、Rust MSVC 与 protoc；Android 需要 JDK、SDK 36 和 NDK。制作安装器、Android 审批签名与可选的「同时发布 Release」见[发布流程](docs/build.md)。[旧版手册](docs/legacy.md) · [可选 Stream Deck MK2](integrations/stream-deck/README.md)
 
 非官方免费项目，与 RSI、Cloud Imperium Games 和 Elgato 无隶属关系，未获其背书或支持。基于 [SDK sc-5.0.4 与许可](apps/desktop/src-tauri/sdk-5.0.4/LICENSE)，读数受版本、场景及座位限制。[支持与隐私问题](https://github.com/RicardoLSW/vega-cockpit/issues/new)请只描述问题，不要附口令、配对信息、真实帧或记录库。
