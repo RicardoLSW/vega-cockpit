@@ -19,6 +19,35 @@ MAIN = "refs/heads/main"
 
 
 class PullRequestChecks(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Requires Windows Inno Setup")
+    def test_compile_real_installer_template_with_tiny_fixture(self):
+        # Run on PRs too, before expensive builds. Never run or upload the fixture.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="vega installer ")))
+        runtime = root / "runtime"
+        runtime.mkdir()
+        (runtime / "cockpit.exe").write_bytes(b"test fixture only")
+        release.build_installer(runtime, root, "3.0.0")
+        self.assertGreater((root / "VEGA-3.0.0-Windows-x64-Setup.exe").stat().st_size, 0)
+
+    def test_iscc_lookup_accepts_path_and_both_program_files_locations(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {
+            "ProgramFiles(x86)": str(root / "x86"),
+            "ProgramFiles": str(root / "x64"),
+            "LOCALAPPDATA": str(root / "user"),
+        }))
+        with patch("shutil.which", return_value=None):
+            with self.assertRaisesRegex(FileNotFoundError, "ISCC.exe"):
+                release.installer_compiler()
+            for location in ("x64", "x86", "user/Programs"):
+                exe = root / location / "Inno Setup 6/ISCC.exe"
+                exe.parent.mkdir(parents=True)
+                exe.touch()
+                self.assertEqual(release.installer_compiler(), exe)
+                exe.unlink()
+        with patch("shutil.which", return_value=str(root / "ISCC.exe")):
+            self.assertEqual(release.installer_compiler(), root / "ISCC.exe")
+
     def test_only_needed_inputs_and_checks_without_release_build(self):
         for scope, rust, mk2 in [("rust", True, False), ("mk2", False, True), ("both", True, True)]:
             with (
@@ -214,6 +243,7 @@ class ReleaseTests(unittest.TestCase):
         self.run = dict(head_sha=SHA, head_branch="main", head_repository={"full_name": publish.REPO},
                         path=".github/workflows/windows.yml", event="push", conclusion="success")
         self.previous = "2.1.9"
+        self.previous_runs = []
         self.head = SHA
         self.current = self.version
         self.relation = "ahead"
@@ -226,6 +256,8 @@ class ReleaseTests(unittest.TestCase):
     def read(self, command):
         self.assertEqual(command[:2], [publish.GH, "api"])
         path = command[2].removeprefix(f"repos/{publish.REPO}/")
+        if path == f"actions/workflows/windows.yml/runs?branch=main&event=push&head_sha={BEFORE}&per_page=1":
+            return json.dumps({"workflow_runs": self.previous_runs}).encode()
         if path == "actions/runs/42":
             return json.dumps(self.run).encode()
         if path == "actions/runs/42/artifacts?per_page=100":
@@ -270,6 +302,25 @@ class ReleaseTests(unittest.TestCase):
         for old in ("2.1.10", "2.1.11", "2.2.0"):
             self.previous = old
             self.assertEqual(publish.plan(PUSH), "skip")
+
+    def test_same_version_recovers_only_a_failed_main_push_before_release(self):
+        self.previous = self.version
+        failed = dict(self.run, head_sha=BEFORE, conclusion="failure")
+        self.previous_runs = [failed]
+        for reason in ("failure", "timed_out", "startup_failure"):
+            with self.subTest(reason=reason), patch.dict(failed, conclusion=reason):
+                self.assertEqual(publish.plan(PUSH), "publish")
+        self.tags = [{"ref": "refs/tags/v2.1.10"}]
+        with self.assertRaisesRegex(RuntimeError, "existing tag"):
+            publish.plan(PUSH)
+        self.tags = []
+        for key, value in [("conclusion", "success"), ("conclusion", None), ("conclusion", "cancelled"),
+                           ("event", "workflow_dispatch"), ("head_branch", "topic"), ("head_sha", SHA)]:
+            with self.subTest(key=key, value=value), patch.dict(failed, {key: value}):
+                self.assertEqual(publish.plan(PUSH), "skip")
+        self.releases[0].append({"tag_name": "v2.1.10", "draft": False, "prerelease": False})
+        self.assertEqual(publish.plan(PUSH), "skip")
+        self.assertFalse(self.created)
 
     def test_invalid_baseline_never_publishes(self):
         for before in ("", "0" * 40, "main"):

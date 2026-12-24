@@ -50,7 +50,26 @@ def plan(event):
     if event["after"] != os.environ["GITHUB_SHA"]:
         raise ValueError("Build SHA does not match the push")
     # A push can contain multiple commits; HEAD^ may already have the new version.
-    return "publish" if parts(os.environ["VERSION"]) > version_at(event["before"]) else "skip"
+    version = os.environ["VERSION"]
+    before = event["before"]
+    previous = version_at(before)
+    current = parts(version)
+    if current > previous:
+        return "publish"
+    if current < previous:
+        return "skip"
+    # Re-running the broken workflow would use the old code. Let the next normal
+    # main push repair the offline handoff without inventing a new app version.
+    runs = json.loads(fetch(
+        f"actions/workflows/windows.yml/runs?branch=main&event=push&head_sha={before}&per_page=1"
+    ))["workflow_runs"]
+    if not runs:
+        return "skip"
+    last = runs[0]
+    if (last["head_sha"] != before or last["head_branch"] != "main"
+            or last["event"] != "push" or last["conclusion"] not in ("failure", "timed_out", "startup_failure")):
+        return "skip"
+    return "publish" if available(version, event["after"], "publish") else "skip"
 
 
 def available(version, sha, mode):

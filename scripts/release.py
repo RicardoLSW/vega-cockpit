@@ -195,9 +195,20 @@ def build_windows(protoc, work):
     return bundle
 
 
+def installer_compiler():
+    if exe := shutil.which("ISCC.exe"):
+        return Path(exe)
+    for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        if root := os.environ.get(key):
+            base = Path(root) / "Programs" if key == "LOCALAPPDATA" else Path(root)
+            exe = base / "Inno Setup 6/ISCC.exe"
+            if exe.is_file():
+                return exe
+    raise FileNotFoundError("Install Inno Setup 6.3+ or add ISCC.exe to PATH")
+
+
 def build_installer(bundle, out, ver):
-    iscc = shutil.which("ISCC") or Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
-    subprocess.run([iscc, "/Qp", f"/DVersion={ver}", f"/DBundle={bundle}", f"/O{out}",
+    subprocess.run([installer_compiler(), "/Qp", f"/DVersion={ver}", f"/DBundle={bundle}", f"/O{out}",
                     ROOT / "scripts/vega.iss"], check=True)
 
 

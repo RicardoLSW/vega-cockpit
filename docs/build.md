@@ -4,7 +4,7 @@
 
 ## 正式版：本机离线签名
 
-1. 同步 `apps/desktop/src-tauri/` 的 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json` 与 `apps/cockpit/pubspec.yaml` 的 `X.Y.Z`，递增 `+` 后的版本码，更新首页和 `releases/vX.Y.Z.md`（每行一条 `- ` 开头的更新）。人工合并后，`main` 正常升版推送才会准备正式版待签文件。PR 不打包；在 `main` 手动勾选 `create_draft` 只准备草稿材料。Actions 产物保留 14 天，`UNSIGNED` 不是安装成品。
+1. 同步 `apps/desktop/src-tauri/` 的 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json` 与 `apps/cockpit/pubspec.yaml` 的 `X.Y.Z`，递增 `+` 后的版本码，更新首页和 `releases/vX.Y.Z.md`（每行一条 `- ` 开头的更新）。人工合并后，`main` 正常升版推送会准备正式版待签文件。若上一次主线推送构建失败，下一次同版本正常推送可为尚未发布的版本补齐待签材料；请使用**修复后成功的 Run ID**，不要重跑旧代码。PR 仅用临时样本试编译安装模板，不上传成品；在 `main` 手动勾选 `create_draft` 只准备草稿材料。Actions 产物保留 14 天，`UNSIGNED` 不是安装成品。
 2. 在与待发布版本一致的检出目录，准备 Python 3.13、已登录的 GitHub CLI、JDK 17+ 和 Android Build Tools 36.0.0。从[构建记录](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml)复制成功运行 URL 中 `runs/` 后的数字。以下以 macOS / Linux 为例，`RUN_ID` 为该数字，`ANDROID_HOME` 为本机 Android SDK 目录。Windows PowerShell 使用 `$env:RUN_ID`、`$env:ANDROID_HOME` 及 `apksigner.bat`。
 
 ```sh

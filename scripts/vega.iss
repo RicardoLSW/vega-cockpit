@@ -1,4 +1,9 @@
 ; Compile with Inno Setup 6.3+ via release.py. Only install the staged runtime.
+; ISCC.exe may have a zero PE FileVersion. Check the running compiler instead.
+#if VER < EncodeVer(6,3,0)
+  #error Inno Setup 6.3 or newer required
+#endif
+
 [Setup]
 AppId=local.vega.cockpit
 AppName=VEGA
