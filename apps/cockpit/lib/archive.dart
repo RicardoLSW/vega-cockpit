@@ -63,6 +63,7 @@ class _ArchiveState extends State<_ArchiveBody> {
   int cursor = 0;
   int? keep, saved;
   String error = '';
+  bool readInterrupted = false;
   Timer? timer;
 
   @override
@@ -76,7 +77,7 @@ class _ArchiveState extends State<_ArchiveBody> {
             loading ||
             polling ||
             keep != null ||
-            error.isNotEmpty) {
+            (error.isNotEmpty && !readInterrupted)) {
           return;
         }
         unawaited(load(frozen ? 'index' : 'current', const {}, true));
@@ -93,7 +94,7 @@ class _ArchiveState extends State<_ArchiveBody> {
   void reset() {
     data = const {};
     saved = null;
-    frozen = incident = table = list = false;
+    connected = more = frozen = incident = table = list = false;
   }
 
   Future<void> load(
@@ -114,6 +115,15 @@ class _ArchiveState extends State<_ArchiveBody> {
     try {
       final reply = await widget.model.archive!({'mode': mode, ...args});
       if (!valid || serial != request) return;
+      // Refresh the directory only while visible. Do not let an older poll
+      // replace an explicitly selected record or supersede a write reply.
+      if (refresh && mode == 'current' && list) {
+        final index = await widget.model.archive!({'mode': 'index'});
+        if (!valid || serial != request) return;
+        if (list) ids = (index['ids'] as List).whereType<int>().toList();
+      }
+      readInterrupted = false;
+      error = '';
       if (reply['recording'] is bool) recording = reply['recording'];
       if (reply['connected'] is bool) connected = reply['connected'];
       if (reply['ids'] case final List index) {
@@ -128,7 +138,7 @@ class _ArchiveState extends State<_ArchiveBody> {
         if (mode == 'open') {
           saved = args['id'];
           frozen = true;
-          incident = table = list = false;
+          more = incident = table = list = false;
         }
         cursor = math.max(0, _rows(data['history']).length - 1);
       }
@@ -139,9 +149,21 @@ class _ArchiveState extends State<_ArchiveBody> {
       if (mode == 'start' || mode == 'stop') list = false;
     } catch (e) {
       if (!valid || serial != request) return;
-      reset();
-      ids = const [];
-      error = e is LinkError ? e.reason : '记录请求未获确认 · 请刷新核对，不会重试操作';
+      readInterrupted = refresh;
+      if (refresh) {
+        // Never present a missed live read as current. A deliberately frozen
+        // replay stays labelled until the grant changes or its owner leaves.
+        if (!frozen) {
+          data = const {};
+          connected = false;
+        }
+        ids = const [];
+        error = '读取中断 · 正在重新获取历史状态';
+      } else {
+        reset();
+        ids = const [];
+        error = e is LinkError ? e.reason : '记录请求未获确认 · 请刷新核对，不会重试操作';
+      }
     } finally {
       if (refresh) polling = false;
       if (valid && serial == request) setState(() => loading = false);

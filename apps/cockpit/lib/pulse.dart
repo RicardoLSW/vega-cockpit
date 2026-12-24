@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart' show listEquals, setEquals;
-
 import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 
 import 'package:material_ui/material_ui.dart';
 
