@@ -553,6 +553,8 @@ def exercise_overview(page):
     for key in ['combat', 'engineering', 'quantum', 'mission', 'life', 'deck', 'perf']:
         cockpit.locator(f'[data-open={key}]').click()
         expect(page.locator(f'main.{key} {PANELS[key]}')).to_be_visible()
+        expect(page.locator('main')).not_to_contain_text('估算')
+        expect(page.locator('main')).not_to_contain_text('预计抵达')
         page.click('nav [data-view=flight]')
     assert 'trigger' not in page.evaluate('calls')
     select_frame(page, 'outage')
@@ -618,7 +620,7 @@ def tracked_mission(page):
     expect(brief).to_contain_text('航标检修')
     expect(brief).to_contain_text('前往第二座航标')
     expect(progress).to_have_text('目标 0 / 2')
-    expect(brief).to_contain_text('距截止 —')
+    expect(brief).to_contain_text('本地截止 —')
     # Two subsequent frame reads guarantee the first revision-only frame was consumed
     # before navigation can render the previously cached details.
     frame = page.evaluate('() => { window.tracked = {revision: 2}; return fixture.t; }')
