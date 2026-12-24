@@ -126,6 +126,19 @@ jobs:
           if ($LASTEXITCODE) { throw 'Flutter extraction failed' }
           Remove-Item $zip
           'C:\vega-sdk\flutter\bin' >> $env:GITHUB_PATH
+      - name: Check installer compiler and provision the Flutter Android toolchain
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $compiler = Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" -ErrorAction Stop
+          if ($compiler.VersionInfo.FileVersionRaw -lt [version]'6.3.0') { throw 'Inno Setup 6.3 or newer required' }
+          if (!(Test-Path "$env:JAVA_HOME_17_X64\bin\java.exe")) { throw 'JDK 17 required' }
+          "JAVA_HOME=$env:JAVA_HOME_17_X64" >> $env:GITHUB_ENV
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          $manager = Get-ChildItem "$env:ANDROID_HOME\cmdline-tools\*\bin\sdkmanager.bat" | Select-Object -First 1
+          if (!$manager) { throw 'Android SDK command-line tools required' }
+          & $manager.FullName 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          if ($LASTEXITCODE) { throw 'Cannot provision Android SDK/NDK' }
       - name: Prepare locked Flutter client and offline assets
         if: github.event_name != 'pull_request'
         working-directory: apps/cockpit
@@ -211,6 +224,8 @@ jobs:
           }
       - name: Verify Android signature, application ID and release version
         if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
+        env:
+          ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: python -I -X utf8 scripts/release.py add-apk --inputs "$RUNNER_TEMP/signed.apk" --out dist
       - name: Retain verified Android installer
         id: android

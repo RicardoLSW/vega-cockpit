@@ -130,15 +130,31 @@ class PackageNotesTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256((out / name).read_bytes()).hexdigest(), digest)
         self.assertEqual((out / f"VEGA-{version}-Android.apk").read_bytes(), apk.read_bytes())
 
-    def test_apk_rejects_debug_wrong_package_and_mismatched_versions(self):
+    def test_apk_requires_exact_release_signer_and_manifest(self):
+        apk = Path("test.apk")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "pubspec.yaml").write_text("version: 3.0.0+30000\n", encoding="utf8")
+        self.enterContext(patch.object(release, "COCKPIT", root))
+        self.enterContext(patch.dict(os.environ, ANDROID_HOME="sdk", ANDROID_RELEASE_CERT_SHA256=":".join(["AB"] * 32)))
+        cert = b"Signer #1 certificate DN: CN=VEGA\nSigner #1 certificate SHA-256 digest: " + b"ab" * 32 + b"\n"
         good = b"package: name='local.vega.cockpit' versionCode='30000' versionName='3.0.0'\n"
+        with patch("subprocess.check_output", side_effect=[cert, good]) as run:
+            release.verify_apk(apk, "3.0.0")
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertEqual([cmd[0].stem for cmd in commands], ["apksigner", "aapt"])
+            self.assertEqual([cmd[1:] for cmd in commands], [["verify", "--print-certs", apk], ["dump", "badging", apk]])
         for identity, manifest in [
-            (b"CN=Android Debug", good), (b"CN=VEGA", good + b"application-debuggable\n"),
-            (b"CN=VEGA", good.replace(b"cockpit", b"other")), (b"CN=VEGA", good.replace(b"3.0.0", b"3.0.1")),
+            (cert.replace(b"VEGA", b"Android Debug"), good), (cert, good + b"application-debuggable\n"),
+            (cert.replace(b"ab" * 32, b"cd" * 32), good), (cert + cert.replace(b"#1", b"#2"), good),
+            (cert, good.replace(b"cockpit", b"other")), (cert, good.replace(b"3.0.0", b"3.0.1")),
+            (cert, good.replace(b"30000", b"29999")), (b"", good),
         ]:
-            with self.subTest(identity=identity, manifest=manifest), patch.dict(os.environ, ANDROID_HOME="sdk"), \
-                    patch("subprocess.check_output", side_effect=[identity, manifest]), self.assertRaises(ValueError):
-                release.verify_apk(Path("test.apk"), "3.0.0")
+            with (
+                self.subTest(identity=identity, manifest=manifest),
+                patch("subprocess.check_output", side_effect=[identity, manifest]),
+                self.assertRaises(ValueError),
+            ):
+                release.verify_apk(apk, "3.0.0")
 
     def test_windows_notes_are_normalized(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -71,11 +71,18 @@ def version():
     tauri = json.loads((APP / "tauri.conf.json").read_bytes())["version"]
     lock = tomllib.loads((APP / "Cargo.lock").read_text(encoding="utf8"))
     locked = [p["version"] for p in lock["package"] if p["name"] == "vega-deck"]
-    mobile = (COCKPIT / "pubspec.yaml").read_text(encoding="utf8")
-    if (cargo != tauri or locked != [cargo] or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cargo)
-            or not re.search(rf"^version: {re.escape(cargo)}\+[1-9][0-9]*$", mobile, re.MULTILINE)):
-        raise ValueError("Expected matching Cargo, Tauri and Flutter versions in X.Y.Z format")
+    if cargo != tauri or locked != [cargo] or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cargo):
+        raise ValueError("Expected matching Cargo and Tauri versions in X.Y.Z format")
+    android_version_code(cargo)
     return cargo
+
+
+def android_version_code(ver):
+    mobile = (COCKPIT / "pubspec.yaml").read_text(encoding="utf8")
+    match = re.search(rf"^version: {re.escape(ver)}\+([1-9][0-9]*)$", mobile, re.MULTILINE)
+    if not match:
+        raise ValueError("Expected matching Flutter version with a positive build number")
+    return match[1]
 
 
 def release_changes(ver):
@@ -202,8 +209,14 @@ def verify_apk(apk, ver):
     manifest = subprocess.check_output([aapt, "dump", "badging", apk])
     if not cert or b"android debug" in cert.lower() or b"application-debuggable" in manifest:
         raise ValueError("Refusing a debug APK or signing certificate")
-    if not manifest.startswith(b"package: name='local.vega.cockpit' ") or f"versionName='{ver}'".encode() not in manifest.splitlines()[0]:
-        raise ValueError("Wrong Android package or version")
+    expected = os.environ.get("ANDROID_RELEASE_CERT_SHA256", "").replace(":", "").strip().lower()
+    digests = re.findall(rb"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\r?$", cert, re.MULTILINE)
+    if len(digests) != 1 or digests[0].decode().lower() != expected:
+        raise ValueError("Missing or mismatched Android release certificate fingerprint")
+    code = android_version_code(ver)
+    package = f"package: name='local.vega.cockpit' versionCode='{code}' versionName='{ver}'"
+    if not manifest.startswith(package.encode()):
+        raise ValueError("Wrong Android package, version or build number")
 
 
 def add_apk(apk, out):
