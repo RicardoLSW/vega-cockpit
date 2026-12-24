@@ -191,8 +191,9 @@ void main() {
         await open(tester, '查看 ›');
         expect(m.station, station, reason: alarm);
         expect(find.text(visible), findsWidgets);
-        if (alarm == '诱饵弹余量低')
+        if (alarm == '诱饵弹余量低') {
           expect(find.text('诱饵弹').hitTestable(), findsOneWidget);
+        }
         m.select(null);
         expect(m.station, 'flight');
       }

@@ -312,8 +312,8 @@ class Wings {
         ),
     ],
   );
-  Widget get mission => contract();
-  Widget contract({bool detail = false}) {
+  Widget get mission => contract(showPath: true);
+  Widget contract({bool detail = false, bool showPath = false}) {
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'], time = s['time'];
     final total = task?['objectives_total'],
@@ -321,17 +321,35 @@ class Wings {
     final location = (s['path'] as List?)?.join('　/　');
     final valid =
         total is int && total > 0 && done is int && done >= 0 && done <= total;
-    final count = valid
-        ? '${'$done'.padLeft(2, '0')} / ${'$total'.padLeft(2, '0')}'
-        : '—';
+    final count = valid ? '$done / $total' : '—';
     final title = task?['title'] as String?;
+    final name = Text(
+      title == null || title.isEmpty
+          ? (task != null
+                ? '任务名称 —'
+                : s['tracking'] == true
+                ? '等待任务详情'
+                : '未收到追踪任务')
+          : title,
+      style: type(
+        (title?.length ?? 0) > 12
+            ? 17
+            : compact
+            ? 18
+            : phone
+            ? 20
+            : 23,
+      ).copyWith(letterSpacing: .7),
+      maxLines: detail ? null : 2,
+      overflow: detail ? null : TextOverflow.ellipsis,
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         cap('navigate', '追踪任务', detail ? null : 'mission'),
         SizedBox(height: compact ? 4 : 9),
-        if (!detail)
+        if (showPath)
           Row(
             children: [
               glyph('location', 17),
@@ -346,35 +364,34 @@ class Wings {
             ],
           ),
         SizedBox(height: gap),
-        Text(
-          title == null || title.isEmpty
-              ? (task != null
-                    ? '任务名称 —'
-                    : s['tracking'] == true
-                    ? '等待任务详情'
-                    : '未收到追踪任务')
-              : title,
-          style: type(
-            (title?.length ?? 0) > 12
-                ? 17
-                : compact
-                ? 18
-                : phone
-                ? 20
-                : 23,
-          ).copyWith(letterSpacing: .7),
-          maxLines: detail ? null : 2,
-          overflow: detail ? null : TextOverflow.ellipsis,
-        ),
+        if (detail || showPath)
+          name
+        else
+          InkWell(
+            onTap: () => model.select('mission'),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Align(alignment: Alignment.centerLeft, child: name),
+            ),
+          ),
         if (task != null) ...[
           SizedBox(height: compact ? 7 : 15),
-          Text('当前目标　$count', style: type(13, dim)),
+          Text('已完成 $count', style: type(13, dim)),
           const SizedBox(height: 6),
-          Text(
-            task['current_objective']?['text'] ?? '—',
-            style: type(15),
-            maxLines: detail ? null : 2,
-            overflow: detail ? null : TextOverflow.ellipsis,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Text('当前目标', style: type(13, dim)),
+              Expanded(
+                child: Text(
+                  task['current_objective']?['text'] ?? '—',
+                  style: type(15),
+                  maxLines: detail ? null : 2,
+                  overflow: detail ? null : TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
           SizedBox(height: gap),
           if (valid)
@@ -398,16 +415,27 @@ class Wings {
               children: [
                 glyph('clock', 17, dim),
                 Text(' 距截止', style: type(13, dim)),
-                const Spacer(),
-                Text(
-                  end is num && time is num
-                      ? clock(((end - time) / 1000).clamp(0, double.infinity))
-                      : '—',
-                  style: type(
-                    19,
-                    warn,
-                    FontWeight.w500,
-                  ).copyWith(letterSpacing: .6),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        end == null
+                            ? '无时限'
+                            : end is num && time is num
+                            ? clock(
+                                ((end - time) / 1000).clamp(0, double.infinity),
+                              )
+                            : '—',
+                        style: type(
+                          19,
+                          warn,
+                          FontWeight.w500,
+                        ).copyWith(letterSpacing: .6),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),

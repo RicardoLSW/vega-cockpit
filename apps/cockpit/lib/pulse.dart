@@ -8,7 +8,8 @@ import 'skyline.dart';
 /// The plot and its table share a frozen snapshot. The current BPM above
 /// them remains live. A scene change replaces the widget, including selection.
 class HeartTrend extends StatefulWidget {
-  const HeartTrend({super.key, required this.samples});
+  const HeartTrend({super.key, required this.samples, required this.now});
+  final int? now;
   final List<Sample> samples;
   @override
   State<HeartTrend> createState() => _HeartTrendState();
@@ -41,6 +42,10 @@ class _HeartTrendState extends State<HeartTrend> {
       return Text('等待心率样本', style: type(15, dim));
     }
     final index = cursor ?? rows.length - 1;
+    final reference = frozen == null ? widget.now : rows.last.time;
+    final age = reference == null
+        ? null
+        : (reference - rows[index].time) / 1000;
     final values = rows.map((e) => e.bpm).whereType<double>();
     final low = math.max(0.0, values.reduce(math.min) - 5),
         high = values.reduce(math.max) + 5;
@@ -48,34 +53,57 @@ class _HeartTrendState extends State<HeartTrend> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          '${cursor == null ? '最新' : '检查'}　${label(rows[index])}',
+          '${cursor == null ? '最近采样' : '检查'}　${label(rows[index])}',
           style: type(15),
         ),
-        LayoutBuilder(
-          builder: (_, box) {
-            void seek(double x) => inspect(
-              (x.clamp(0, box.maxWidth) / box.maxWidth * (rows.length - 1))
-                  .round(),
-            );
-            return Semantics(
-              label: '心率趋势，纵轴 BPM，横轴从旧到新',
-              value: label(rows[index]),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (d) => seek(d.localPosition.dx),
-                onHorizontalDragUpdate: (d) => seek(d.localPosition.dx),
-                child: SizedBox(
-                  height: 126,
-                  child: CustomPaint(painter: _Pulse(rows, index, low, high)),
-                ),
+        if (age != null && age >= 0)
+          Text(
+            '${frozen == null ? '距当前帧' : '距冻结末帧'} ${reading(age, digits: 1)} 秒',
+            style: type(13, dim),
+          ),
+        Row(
+          spacing: 8,
+          children: [
+            SizedBox(
+              height: 126,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (final value in [high, (high + low) / 2, low])
+                    Text(reading(value), style: type(12, dim)),
+                ],
               ),
-            );
-          },
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (_, box) {
+                  void seek(double x) => inspect(
+                    (x.clamp(0, box.maxWidth) /
+                            box.maxWidth *
+                            (rows.length - 1))
+                        .round(),
+                  );
+                  return Semantics(
+                    label: '心率趋势，纵轴 BPM，横轴从旧到新',
+                    value: label(rows[index]),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) => seek(d.localPosition.dx),
+                      onHorizontalDragUpdate: (d) => seek(d.localPosition.dx),
+                      child: SizedBox(
+                        height: 126,
+                        child: CustomPaint(
+                          painter: _Pulse(rows, index, low, high),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         ),
-        Text(
-          '纵轴 ${reading(low)}–${reading(high)} BPM · 从旧到新',
-          style: type(13, dim),
-        ),
+        Text('BPM · 从旧到新 · 拖动查看样本', style: type(13, dim)),
         if (rows.length > 1)
           Slider(
             value: index.toDouble(),
@@ -89,7 +117,14 @@ class _HeartTrendState extends State<HeartTrend> {
           children: [
             TextButton(
               onPressed: () => setState(() => table = !table),
-              child: Text(table ? '收起样本' : '样本表'),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  Text(table ? '▾' : '▸'),
+                  Text(table ? '收起样本' : '样本表'),
+                ],
+              ),
             ),
             if (frozen != null)
               TextButton(
@@ -119,6 +154,10 @@ class _Pulse extends CustomPainter {
   final double low, high;
   @override
   void paint(Canvas canvas, Size size) {
+    final guide = Paint()..color = track;
+    for (final y in [6.0, size.height / 2, size.height - 6]) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), guide);
+    }
     final mark = Paint()
       ..color = blue
       ..strokeWidth = 2;

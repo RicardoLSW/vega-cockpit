@@ -149,7 +149,7 @@ class Panel extends StatelessWidget {
                                   // outside it, directly above the shared navigation.
                                   if (id == 'deck') return content;
                                   return SingleChildScrollView(
-                                    key: ValueKey(id),
+                                    key: ValueKey((id, model.alarmVisit)),
                                     child: content,
                                   );
                                 },
@@ -367,7 +367,7 @@ class _Alarm extends StatelessWidget {
               ),
             ),
             TextButton(
-              onPressed: () => model.select(model.frame.view),
+              onPressed: model.inspectAlarm,
               style: TextButton.styleFrom(
                 backgroundColor: const Color(0xff603839),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -560,11 +560,13 @@ class _Station extends StatelessWidget {
         child: Text('此版本未接入历史记录。请在原版 Windows 黑匣子查看，设备配对不授予历史权限。'),
       );
     }
-    if (model.station != 'flight') {
-      return LiveStation(wings, core, height, motion);
-    }
-    if (f.unavailable case final scene?) {
+    if (f.unavailableFor(model.station) case final scene?) {
       final menu = scene.station == 'perf';
+      final explanation = model.station == 'flight'
+          ? (menu ? '暂无驾驶数据' : '无驾驶仪表')
+          : menu
+          ? '暂无角色或舰船'
+          : '当前座位不支持此站';
       return ConstrainedBox(
         constraints: BoxConstraints(minHeight: height),
         child: Center(
@@ -573,11 +575,12 @@ class _Station extends StatelessWidget {
             spacing: 14,
             children: [
               glyph(menu ? 'cpu' : 'lock', 32, dim),
+              Text('${scene.reason} · $explanation', style: type(20)),
               Text(
-                '${scene.reason} · ${menu ? '暂无驾驶数据' : '无驾驶仪表'}',
-                style: type(20),
+                menu ? '进入游戏后等待有效数据。' : '已保留本屏固定选择，场景恢复后自动显示。',
+                textAlign: TextAlign.center,
+                style: type(15, dim),
               ),
-              Text(menu ? '进入游戏后等待有效数据。' : '先前舰船读数已清除。', style: type(15, dim)),
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xff21383e),
@@ -590,6 +593,9 @@ class _Station extends StatelessWidget {
           ),
         ),
       );
+    }
+    if (model.station != 'flight') {
+      return LiveStation(wings, core, height, motion);
     }
     final vertical = phone
         ? 7.0

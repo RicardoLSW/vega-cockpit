@@ -90,6 +90,31 @@ class Frame {
     return null;
   }
 
+  // A pin is a preference, not proof that the selected scene is available.
+  // Mission and personal data remain useful on foot and in a turret.
+  ({String reason, String station})? unavailableFor(String station) {
+    final scene = unavailable;
+    if (scene == null) return null;
+    return switch (station) {
+      'flight' || 'engineering' || 'quantum' => scene,
+      'combat' when scene.station != 'combat' => scene,
+      'mission' || 'life' when scene.station == 'perf' => scene,
+      _ => null,
+    };
+  }
+
+  // Route only a player's tap, using the host's first (highest-priority)
+  // raw alert, not the enriched banner text or the auto-follow suggestion.
+  String get alarmStation => switch (alarms.firstOrNull) {
+    '导弹来袭，请采取对抗措施' || '舰体受击' || '接近警告' || '诱饵弹余量低' => 'combat',
+    final String alert when alert.endsWith('盾过低') => 'combat',
+    '武器系统未供电' => 'engineering',
+    '角色失去行动能力' || '血氧过低' || '生命值过低' || '大气不可呼吸' => 'life',
+    '量子航行即将抵达' => 'quantum',
+    '近地下降过快' => 'flight',
+    _ => view,
+  };
+
   // Keep the actual ratio for drawing; only the displayed integer is floored.
   double? progress(String key) {
     final v = number(key);
@@ -291,6 +316,14 @@ class ScreenModel extends ChangeNotifier {
   void setAmbient(bool enabled) {
     ambient = enabled;
     notifyListeners();
+  }
+
+  // Reopen at the top even when the user has scrolled down on this station.
+  int alarmVisit = 0;
+  void inspectAlarm() {
+    if (frame.alarms.isEmpty) return;
+    alarmVisit++;
+    select(frame.alarmStation);
   }
 
   void select(String? id) {
