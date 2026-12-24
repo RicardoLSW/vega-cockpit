@@ -797,6 +797,125 @@ void main() {
     },
   );
 
+  for (final scale in [1.0, 1.6]) {
+    testWidgets(
+      'split view: first and last row give one visible receipt at $scale',
+      (tester) async {
+        var calls = 0;
+        final model = _model(
+          send: (_) async {
+            final status = [1, 7, 4, null][calls++ % 4];
+            if (status == null) return Completer<Json>().future;
+            return {'status': status};
+          },
+        );
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        const safe = FakeViewPadding(top: 24, bottom: 20);
+        tester.view
+          ..padding = safe
+          ..viewPadding = safe;
+        await _pump(tester, model, size: const Size(800, 720));
+        final inline = find.byKey(const Key('deck-receipt'));
+        final bar = find.byKey(const Key('deck-sticky-receipt'));
+        expect(tester.getTopLeft(inline).dy, greaterThan(720));
+        for (final (id, name) in [
+          (_lights, '外部灯光'),
+          ('v_power_toggle_weapons', '武器电源'),
+        ]) {
+          final key = _card(id);
+          if (id != _lights) {
+            await tester.ensureVisible(key);
+            await tester.pumpAndSettle();
+          }
+          final before = tester.getRect(key);
+          for (final result in ['已受理', '游戏已阻止', '已限频', '回执未知']) {
+            model.receive(_packet(ticket: 'next$calls'));
+            await tester.pump();
+            await tester.tap(key);
+            await tester.pumpAndSettle();
+            if (result == '回执未知') {
+              expect(_receipt(tester), '处理中');
+              await tester.pump(const Duration(seconds: 5));
+              await tester.pumpAndSettle();
+            }
+            expect(tester.getRect(key), before);
+            expect(bar, id == _lights ? findsOneWidget : findsNothing);
+            final visible = id == _lights ? bar : inline;
+            expect(tester.getTopLeft(visible).dy, greaterThanOrEqualTo(92));
+            expect(tester.getBottomLeft(visible).dy, lessThanOrEqualTo(632));
+            final node = tester.getSemantics(visible);
+            expect(
+              node.getSemanticsData().flagsCollection.isLiveRegion,
+              isTrue,
+            );
+            expect(node.label, contains('$name · 单次'));
+            expect(node.label, contains(result));
+            if (id == _lights) {
+              expect(
+                tester.widget<Semantics>(inline).properties.liveRegion,
+                isFalse,
+              );
+            }
+          }
+        }
+        expect(calls, 8);
+        await tester.ensureVisible(_card(_lights));
+        await tester.pumpAndSettle();
+        expect(bar, findsOneWidget);
+        model.clear('设备已断开');
+        await tester.pumpAndSettle();
+        expect(bar, findsNothing);
+      },
+    );
+  }
+
+  testWidgets('iPad IME: keep composing across keyboard and split resizing', (
+    tester,
+  ) async {
+    final model = _model(send: (_) => fail('Typing cannot send a command'));
+    const safe = FakeViewPadding(top: 24, bottom: 20);
+    tester.view
+      ..padding = safe
+      ..viewPadding = safe;
+    await _pump(tester, model, size: const Size(1180, 820));
+    final field = find.byKey(const Key('deck-search'));
+    final input = find.descendant(
+      of: field,
+      matching: find.byType(EditableText),
+    );
+    await tester.showKeyboard(field);
+    final focus = tester.widget<EditableText>(input).focusNode;
+    final position = tester.getTopLeft(field);
+    for (final (width, keyboard, text) in <(double, double, String)>[
+      (1180, 0, '外'),
+      (1180, 320, '外部'),
+      (800, 320, '外部灯'),
+      (507, 320, '外部灯光'),
+      (1180, 320, '外部灯光'),
+      (1180, 0, '外部灯光'),
+    ]) {
+      final edit = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+        composing: TextRange(start: 0, end: text.length),
+      );
+      tester.testTextInput.updateEditingValue(edit);
+      await tester.pump();
+      tester.view
+        ..physicalSize = Size(width, 820)
+        ..padding = keyboard == 0 ? safe : const FakeViewPadding(top: 24)
+        ..viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue, reason: '$width / $keyboard');
+      expect(tester.widget<EditableText>(input).controller.value, edit);
+      if (width == 1180) expect(tester.getTopLeft(field), position);
+      expect(_card(_lights), findsOneWidget);
+      expect(_card(_ping), findsNothing);
+    }
+    expect(model.receipt, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('phone keeps the last result above navigation at the back row', (
     tester,
   ) async {

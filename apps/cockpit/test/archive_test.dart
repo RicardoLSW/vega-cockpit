@@ -392,6 +392,82 @@ void main() {
     );
   }
 
+  testWidgets(
+    '09 plot: vertical scrolling and cancellation never select a sample',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(800, 720);
+      addTearDown(tester.view.reset);
+      var reads = 0;
+      final screen = ScreenModel()
+        ..select('archive')
+        ..setMotion(false)
+        ..setHistory('view');
+      screen.archive = (query) async {
+        if (query['mode'] == 'index') return {'ids': <int>[]};
+        expect(query['mode'], 'current');
+        reads++;
+        return {...data, 'connected': true};
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: cockpitTheme(),
+          home: Panel(model: screen, remote: true, onSettings: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final curve = find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '速度 m/s，按样点从旧到新',
+      );
+      Future<Rect> bounds() async {
+        await tester.ensureVisible(curve);
+        await tester.pumpAndSettle();
+        return tester.getRect(curve);
+      }
+
+      Future<void> scrollAndCancel() async {
+        final area = await bounds();
+        final drag = await tester.startGesture(area.center);
+        await tester.pump(const Duration(milliseconds: 150));
+        await drag.moveBy(const Offset(0, -30));
+        await drag.moveBy(const Offset(0, -70));
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(tester.getRect(curve).top, lessThan(area.top));
+        final touch = await tester.startGesture((await bounds()).center);
+        await tester.pump(const Duration(milliseconds: 150));
+        await touch.cancel();
+        await tester.pumpAndSettle();
+      }
+
+      await scrollAndCancel();
+      expect(find.text('历史回放'), findsNothing);
+      expect(find.text('实时采样'), findsOneWidget);
+      final previous = reads;
+      await tester.pump(const Duration(seconds: 1));
+      expect(reads, greaterThan(previous));
+      await tester.tapAt((await bounds()).centerLeft + const Offset(8, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('历史回放'), findsOneWidget);
+      expect(find.textContaining('1 / 3'), findsOneWidget);
+      await scrollAndCancel();
+      expect(find.textContaining('1 / 3'), findsOneWidget);
+      final area = await bounds();
+      await tester.dragFrom(area.center, Offset(area.width * .45, 0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('3 / 3'), findsOneWidget);
+      expect(find.text('93 m/s'), findsOneWidget);
+      expect(find.text('返回实时').hitTestable(), findsOneWidget);
+      screen.setHistory('revoked');
+      await tester.pumpAndSettle();
+      expect(curve, findsNothing);
+      expect(find.text('历史回放'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      screen.dispose();
+    },
+  );
+
   for (final size in const [Size(1440, 900), Size(800, 1280), Size(360, 740)]) {
     testWidgets('09 replay is isolated, draggable, revocable at $size', (
       tester,
