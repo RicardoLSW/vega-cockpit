@@ -16,6 +16,7 @@ on:
 # CI has no signing material or release write access. Finalize on the signing machine.
 permissions:
   contents: read
+  actions: read # Check the preceding main push when recovering a failed signing handoff.
 
 jobs:
   check:
