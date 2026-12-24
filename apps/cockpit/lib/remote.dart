@@ -374,6 +374,8 @@ class Session extends ChangeNotifier {
   }
 
   bool get desktop => host != null || platform.desktop;
+  bool get appleMobile =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   bool get connected => active || remote?.approved == true;
   Future<void> run(Future<void> Function() work) async {
     if (busy) return;

@@ -82,11 +82,28 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
   late final _DeckOrder _order;
   late final TextEditingController _search;
   final _scroll = ScrollController();
-  bool _awayFromTop = false;
+  // Keep the same editable element (and IME composition) when the window
+  // itself moves between the inline, stacked and side-by-side layouts.
+  final _toolbarKey = GlobalKey();
+  final _receiptKey = GlobalKey();
   static const _verticalInset = 7.0;
-  void _trackScroll() {
-    final clipped = _scroll.offset > _verticalInset;
-    if (clipped != _awayFromTop) setState(() => _awayFromTop = clipped);
+  bool _receiptClipped = false, _measuring = false;
+
+  void _trackReceipt() {
+    if (_measuring) return;
+    _measuring = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measuring = false;
+      if (!mounted) return;
+      final card = _receiptKey.currentContext?.findRenderObject() as RenderBox?;
+      if (card == null || !card.hasSize) return;
+      // Measure against the full station, not the shorter scroll viewport
+      // while the extra receipt occupies space above the navigation.
+      final station = context.findRenderObject()! as RenderBox;
+      final top = card.localToGlobal(Offset.zero, ancestor: station).dy;
+      final clipped = top < 0 || top + card.size.height > station.size.height;
+      if (clipped != _receiptClipped) setState(() => _receiptClipped = clipped);
+    });
   }
 
   DeckCatalog _catalog = DeckCatalog.empty;
@@ -127,7 +144,7 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _order = _DeckOrder(widget.store ?? _defaultStore());
     _search = TextEditingController();
-    _scroll.addListener(_trackScroll);
+    _scroll.addListener(_trackReceipt);
     _shipKey = _shipKeyOf(widget.model);
     _token = _stateToken(widget.model);
     _revision = widget.model.deckRevision;
@@ -616,32 +633,36 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
                 ),
               )
             : const SizedBox.shrink();
-        final toolbar = _DeckToolbar(
-          actionsCount: showList && filtered.isNotEmpty
-              ? filtered.length
-              : (showList && actions.isNotEmpty ? filtered.length : null),
-          label: effectiveCategory == null
-              ? '全部分类'
-              : _categoryLabel(effectiveCategory),
-          counts: counts,
-          selected: effectiveCategory,
-          query: _query,
-          controller: _search,
-          phone: phone,
-          showCount: !phone,
-          editing: editing,
-          canEdit:
-              state == 'ready' &&
-              !model.pending &&
-              actions.isNotEmpty &&
-              interactive,
-          onCategory: _onCategoryChanged,
-          onQuery: _onQueryChanged,
-          onClearQuery: () {
-            _search.clear();
-            _onQueryChanged('');
-          },
-          onEdit: () => unawaited(_toggleEdit()),
+        final toolbar = MediaQuery.withClampedTextScaling(
+          maxScaleFactor: phone ? 1.3 : 2,
+          child: _DeckToolbar(
+            key: _toolbarKey,
+            actionsCount: showList && filtered.isNotEmpty
+                ? filtered.length
+                : (showList && actions.isNotEmpty ? filtered.length : null),
+            label: effectiveCategory == null
+                ? '全部分类'
+                : _categoryLabel(effectiveCategory),
+            counts: counts,
+            selected: effectiveCategory,
+            query: _query,
+            controller: _search,
+            phone: phone,
+            showCount: !phone,
+            editing: editing,
+            canEdit:
+                state == 'ready' &&
+                !model.pending &&
+                actions.isNotEmpty &&
+                interactive,
+            onCategory: _onCategoryChanged,
+            onQuery: _onQueryChanged,
+            onClearQuery: () {
+              _search.clear();
+              _onQueryChanged('');
+            },
+            onEdit: () => unawaited(_toggleEdit()),
+          ),
         );
 
         final pager = pages > 1
@@ -709,12 +730,11 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
                         : null));
 
         final feedbackRows = _feedbackRows(actions);
+        _trackReceipt();
         final sticky =
-            phone &&
-            _awayFromTop &&
-            model.actionDescription != null &&
-            !editing;
+            _receiptClipped && model.actionDescription != null && !editing;
         final receipt = _ReceiptCard(
+          key: _receiptKey,
           announce: !sticky,
           model: model,
           editing: editing,
@@ -764,8 +784,8 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
           body = Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                height: contentHeight,
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: contentHeight),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -839,12 +859,9 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
             Expanded(
               child: SingleChildScrollView(
                 controller: _scroll,
-                child: SizedBox(
-                  height: wide ? totalHeight : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: vertical),
-                    child: body,
-                  ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: vertical),
+                  child: body,
                 ),
               ),
             ),

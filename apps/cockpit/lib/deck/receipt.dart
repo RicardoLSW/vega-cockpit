@@ -2,6 +2,7 @@ part of '../deck.dart';
 
 class _ReceiptCard extends StatelessWidget {
   const _ReceiptCard({
+    super.key,
     required this.model,
     required this.editing,
     required this.motion,

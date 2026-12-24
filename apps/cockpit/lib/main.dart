@@ -70,10 +70,17 @@ class _AppState extends State<MainApp> {
     session.screen
       ..confirmTray = confirmTray
       ..openDevices = openDevices;
-    lifecycle = AppLifecycleListener(
-      onHide: () => session.visibility(false),
-      onShow: () => session.visibility(true),
-    );
+    // On iOS the switcher and Control Center can leave a scene inactive
+    // without hiding it. Do not resume on the intermediate hidden → inactive.
+    lifecycle = session.appleMobile
+        ? AppLifecycleListener(
+            onStateChange: (state) =>
+                session.visibility(state == AppLifecycleState.resumed),
+          )
+        : AppLifecycleListener(
+            onHide: () => session.visibility(false),
+            onShow: () => session.visibility(true),
+          );
     unawaited(session.run(session.startup));
   }
 

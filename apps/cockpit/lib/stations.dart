@@ -238,12 +238,11 @@ class _LiveStationState extends State<LiveStation> {
       for (final event in events)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Wrap(
             spacing: 12,
             children: [
               note(_stamp(event.time)),
-              Expanded(child: note(event.text, event.alarm ? danger : ink)),
+              note(event.text, event.alarm ? danger : ink),
             ],
           ),
         ),

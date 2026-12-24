@@ -72,7 +72,7 @@ class _HeartTrendState extends State<HeartTrend> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   for (final value in [high, (high + low) / 2, low])
-                    Text(reading(value), style: type(12, dim)),
+                    Flexible(child: fitted(reading(value), 12, dim)),
                 ],
               ),
             ),

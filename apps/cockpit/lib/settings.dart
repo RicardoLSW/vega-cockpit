@@ -357,7 +357,7 @@ class _SettingsState extends State<Settings> {
         ]),
     _card([
       SelectableText(
-        'Android 主机：${report['origin']}\n新版网页：${report['origin']}/v3/\n旧版网页：${report['origin']}/',
+        '手机 / 平板连接地址：${report['origin']}\n新版网页：${report['origin']}/v3/\n旧版网页：${report['origin']}/',
         style: type(14),
       ),
       Text('通过可信渠道传送公开证书，核对完整 SHA-256。不要忽略网页证书警告。', style: type(14, dim)),
@@ -400,11 +400,26 @@ class _SettingsState extends State<Settings> {
         style: type(15, dim),
       ),
       if (!kIsWeb) ...[
+        if (link.appleMobile)
+          Text(
+            '首次连接请允许「本地网络」。若已拒绝，请在系统设置 → 隐私与安全性 → 本地网络中允许 VEGA，再手动配对。只在「文件」中选择证书，无需安装描述文件。',
+            style: type(14, ice),
+          ),
         field(address, '电脑显示的 https://地址:端口'),
         action('选择电脑导出的 .cer 证书', () async {
-          final file = await openFile();
+          final file = await openFile(
+            acceptedTypeGroups: link.appleMobile
+                ? const [
+                    XTypeGroup(
+                      label: 'Windows 公开证书',
+                      uniformTypeIdentifiers: ['public.x509-certificate'],
+                    ),
+                  ]
+                : const [],
+          );
           if (file == null) return;
-          if (await file.length() > 16384) throw const LinkError('不是有效的公开证书');
+          final size = await file.length();
+          if (size == 0 || size > 16384) throw const LinkError('不是有效的公开证书');
           final bytes = await file.readAsBytes();
           if (mounted) {
             setState(() {
@@ -430,6 +445,11 @@ class _SettingsState extends State<Settings> {
       action(
         '提交配对',
         () async {
+          // A narrow iPad window is still a tablet on the host device list.
+          final display = View.of(context).display;
+          final side = link.appleMobile
+              ? display.size.shortestSide / display.devicePixelRatio
+              : MediaQuery.sizeOf(context).shortestSide;
           final pin = code.text;
           code.clear();
           await link.pair(
@@ -438,7 +458,7 @@ class _SettingsState extends State<Settings> {
             pin,
             kIsWeb
                 ? 'browser'
-                : MediaQuery.sizeOf(context).shortestSide >= 600
+                : side >= 600
                 ? 'tablet'
                 : 'phone',
           );
@@ -582,6 +602,7 @@ class _SettingsState extends State<Settings> {
                                 if (alerts.voiceHint.isNotEmpty)
                                   Text(alerts.voiceHint, style: type(13, warn)),
                                 if (kIsWeb ||
+                                    link.appleMobile ||
                                     defaultTargetPlatform ==
                                         TargetPlatform.android) ...[
                                   Row(

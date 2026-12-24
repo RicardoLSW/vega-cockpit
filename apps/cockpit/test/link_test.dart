@@ -17,6 +17,103 @@ Future<void> until(bool Function() ok) async {
   }
 }
 
+const root = '../desktop/src-tauri/target/debug';
+final exe = Platform.isWindows ? '.exe' : '';
+final binary = '$root/vega-host$exe';
+final fixture = '$root/examples/desktop_fixture$exe';
+
+Future<
+  ({
+    Session local,
+    PipeHost pipe,
+    String origin,
+    List<int> ca,
+    Process mock,
+    StreamIterator<String> output,
+  })
+>
+startLoopback() async {
+  final home = await Directory.systemTemp.createTemp('vega-test-');
+  addTearDown(() => home.delete(recursive: true));
+  final downloads = await Directory('${home.path}/Downloads').create();
+  if (Platform.isLinux) {
+    await File('${home.path}/user-dirs.dirs')
+        .writeAsString('XDG_DOWNLOAD_DIR="\$HOME/Downloads"\n');
+  }
+  final mock = await Process.start(fixture, []);
+  addTearDown(() async {
+    mock.stdin.writeln('quit');
+    await mock.exitCode;
+  });
+  final output = StreamIterator(
+    mock.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+  );
+  final pass = Random.secure().nextInt(1 << 30).toString();
+  mock.stdin.writeln(pass);
+  expect(await output.moveNext(), isTrue);
+  final port = int.parse(output.current);
+  mock.stdin.writeln('background');
+  final pipe = await PipeHost.start(
+    binary,
+    environment: {
+      'VEGA_DISABLE_SAVED_LINK': '1',
+      'HOME': home.path,
+      'XDG_CONFIG_HOME': home.path,
+      'XDG_DATA_HOME': home.path,
+    },
+  );
+  addTearDown(pipe.quit);
+  await expectLater(
+    pipe.request('hello', {'version': 4}),
+    throwsA(isA<LinkError>()),
+  );
+  final local = Session();
+  addTearDown(local.dispose);
+  await local.startup(pipe);
+  expect(local.vault, isFalse);
+  expect(local.active, isFalse);
+  await expectLater(
+    pipe.request('unknown', {'padding': 'x' * 9000}),
+    throwsA(isA<LinkError>()),
+  );
+  expect(await pipe.request('summary'), contains('未连接'));
+  await expectLater(
+    pipe.request('share', {'address': '127.0.0.1', 'confirmed': false}),
+    throwsA(isA<LinkError>()),
+  );
+  await local.connect({
+    'port': port,
+    'secret': pass,
+    'remember': false,
+    'manual': true,
+  });
+  await until(() => local.screen.frame.number('speed') != null);
+  expect(local.screen.frame.state['uec'], '9007199254740993');
+  await local.share('127.0.0.1');
+  final report = local.sharing!;
+  final origin = report['origin'] as String;
+  final name = await pipe.request('certificate', {'id': report['id']});
+  final file = File('${downloads.path}/$name');
+  final ca = await file.readAsBytes();
+  expect(sha256.convert(ca).toString().toUpperCase(), report['fingerprint']);
+  final untrusted = HttpClient(
+    context: SecurityContext(withTrustedRoots: false),
+  );
+  await expectLater(
+    untrusted.getUrl(Uri.parse('$origin/api/v3/protocol')),
+    throwsA(isA<HandshakeException>()),
+  );
+  untrusted.close(force: true);
+  return (
+    local: local,
+    pipe: pipe,
+    origin: origin,
+    ca: ca,
+    mock: mock,
+    output: output,
+  );
+}
+
 void main() {
   test('only a selected HTTPS private address or a loopback self-test', () {
     for (final s in [
@@ -72,87 +169,11 @@ void main() {
       expect(screen.command('v_lights', 0), isNull);
     },
   );
-  const root = '../desktop/src-tauri/target/debug';
-  final exe = Platform.isWindows ? '.exe' : '';
-  final binary = '$root/vega-host$exe';
-  final fixture = '$root/examples/desktop_fixture$exe';
   test(
     'Rust stdio + official Mock, private CA, two displays, tray, revoke, quit',
     () async {
-      final home = await Directory.systemTemp.createTemp('vega-test-');
-      addTearDown(() => home.delete(recursive: true));
-      final downloads = await Directory('${home.path}/Downloads').create();
-      if (Platform.isLinux) {
-        await File('${home.path}/user-dirs.dirs')
-            .writeAsString('XDG_DOWNLOAD_DIR="\$HOME/Downloads"\n');
-      }
-      final mock = await Process.start(fixture, []);
-      addTearDown(() async {
-        mock.stdin.writeln('quit');
-        await mock.exitCode;
-      });
-      final output = StreamIterator(
-        mock.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
-      final pass = Random.secure().nextInt(1 << 30).toString();
-      mock.stdin.writeln(pass);
-      expect(await output.moveNext(), isTrue);
-      final port = int.parse(output.current);
-      mock.stdin.writeln('background');
-      final pipe = await PipeHost.start(
-        binary,
-        environment: {
-          'VEGA_DISABLE_SAVED_LINK': '1',
-          'HOME': home.path,
-          'XDG_CONFIG_HOME': home.path,
-          'XDG_DATA_HOME': home.path,
-        },
-      );
-      addTearDown(pipe.quit);
-      await expectLater(
-        pipe.request('hello', {'version': 4}),
-        throwsA(isA<LinkError>()),
-      );
-      final local = Session();
-      addTearDown(local.dispose);
-      await local.startup(pipe);
-      expect(local.vault, isFalse);
-      expect(local.active, isFalse);
-      await expectLater(
-        pipe.request('unknown', {'padding': 'x' * 9000}),
-        throwsA(isA<LinkError>()),
-      );
-      expect(await pipe.request('summary'), contains('未连接'));
-      await expectLater(
-        pipe.request('share', {'address': '127.0.0.1', 'confirmed': false}),
-        throwsA(isA<LinkError>()),
-      );
-      await local.connect({
-        'port': port,
-        'secret': pass,
-        'remember': false,
-        'manual': true,
-      });
-      await until(() => local.screen.frame.number('speed') != null);
-      expect(local.screen.frame.state['uec'], '9007199254740993');
-      await local.share('127.0.0.1');
-      final report = local.sharing!;
-      final origin = report['origin'] as String;
-      final name = await pipe.request('certificate', {'id': report['id']});
-      final file = File('${downloads.path}/$name');
-      final ca = await file.readAsBytes();
-      expect(
-        sha256.convert(ca).toString().toUpperCase(),
-        report['fingerprint'],
-      );
-      final untrusted = HttpClient(
-        context: SecurityContext(withTrustedRoots: false),
-      );
-      await expectLater(
-        untrusted.getUrl(Uri.parse('$origin/api/v3/protocol')),
-        throwsA(isA<HandshakeException>()),
-      );
-      untrusted.close(force: true);
+      final (:local, :pipe, :origin, :ca, :mock, :output) =
+          await startLoopback();
       final tablet = Session(), phone = Session();
       addTearDown(tablet.dispose);
       addTearDown(phone.dispose);
@@ -174,7 +195,13 @@ void main() {
           slot['id'],
           'flight',
         );
-        await until(() => device.screen.frame.number('speed') != null);
+        // History access and the action roster arrive independently. Establish
+        // 07 availability before testing that denying 09 leaves it intact.
+        await until(
+          () =>
+              device.screen.frame.number('speed') != null &&
+              (kind == 'phone' || device.screen.actions.isNotEmpty),
+        );
         expect(device.screen.frame.state.containsKey('uec'), isFalse);
         expect(device.screen.frame.state.containsKey('crime'), isFalse);
         expect(

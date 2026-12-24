@@ -2,6 +2,7 @@ part of '../deck.dart';
 
 class _DeckToolbar extends StatelessWidget {
   const _DeckToolbar({
+    super.key,
     required this.actionsCount,
     required this.label,
     required this.counts,

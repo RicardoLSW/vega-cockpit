@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import 'package:cockpit/deck.dart' show DeckCatalog;
 import 'package:cockpit/main.dart';
 import 'package:cockpit/model.dart';
 import 'package:cockpit/native.dart';
@@ -307,11 +308,23 @@ void main() {
       await tester.tap(find.text('操控台').last);
       await tester.pumpAndSettle();
       expect(tablet.screen.actions, isEmpty);
-      await scene((_) => tablet.screen.actions.length == 12);
+      // The catalog loads independently of telemetry. The status strip can
+      // already say 外部灯光 while the actual key is still an unknown action.
+      await tester.runAsync(DeckCatalog.load);
+      await scene(
+        (_) =>
+            tablet.screen.actions.length == 12 &&
+            tablet.screen.command('v_lights', 0) != null,
+      );
+      final lights = find.byKey(const Key('deck-card-v_lights'));
+      expect(
+        find.descendant(of: lights, matching: find.text('外部灯光')),
+        findsOneWidget,
+      );
       await capture('deck');
       expect(tablet.screen.frame.state['switches']['lights'], isFalse);
       await tester.runAsync(() async {
-        await tester.tap(find.text('外部灯光').first);
+        await tester.tap(lights);
         await waitFor(() => tablet.screen.receipt.contains('已受理'));
       });
       expect(tester.takeException(), isNull);
