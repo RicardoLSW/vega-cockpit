@@ -8,6 +8,7 @@ import 'package:cockpit/model.dart';
 import 'package:cockpit/remote.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 Future<void> until(bool Function() ok) async {
   final elapsed = Stopwatch()..start();
@@ -115,6 +116,49 @@ startLoopback() async {
 }
 
 void main() {
+  test(
+    'one confirmed connection survives relaunch, rotates the screen and forgets on disconnect',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final loop = await startLoopback();
+      final local = loop.local;
+      final first = Session();
+      final config = parseConnection(local.sharing!['connection']);
+      expect(config.origin, loop.origin);
+      expect(config.root, loop.ca);
+      await first.pair(config.origin, config.root, '', 'phone', remember: true);
+      await until(() => first.remote!.proof.isNotEmpty);
+      expect(first.screen.frame.state, isEmpty);
+      await local.manage('details');
+      final pending = (local.sharing!['devices'] as List).single;
+      expect(pending['remember'], true);
+      await local.manage('grant', pending['id']);
+      await until(() => first.remembered && first.screen.actions.isNotEmpty);
+      first.dispose();
+      final second = Session();
+      addTearDown(second.dispose);
+      await second.startup();
+      await until(
+        () =>
+            second.screen.actions.isNotEmpty &&
+            second.screen.history == 'manage',
+      );
+      await local.manage('details');
+      expect(local.sharing!['devices'], hasLength(1));
+      await second.disconnect();
+      await local.manage('details');
+      expect(local.sharing!['devices'], isEmpty);
+      final forgotten = Session();
+      addTearDown(forgotten.dispose);
+      await forgotten.startup();
+      expect(forgotten.remote, isNull);
+      expect(forgotten.remembered, false);
+    },
+    skip:
+        Platform.isWindows ||
+        !File(binary).existsSync() ||
+        !File(fixture).existsSync(),
+  );
   test('only a selected HTTPS private address or a loopback self-test', () {
     for (final s in [
       'http://127.0.0.1:1133',

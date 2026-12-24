@@ -214,6 +214,48 @@ impl Book {
 mod tests {
     use super::*;
     #[test]
+    fn remembered_pair_requires_grant_and_rotates_sessions_across_host_restart() {
+        let dir = std::env::temp_dir().join(secret());
+        let now = Instant::now();
+        let mut book = Book::default();
+        book.load_trusted(dir.clone(), now).unwrap();
+        let (key, trust) = book.request("tablet", "first", true, now).unwrap();
+        let trust = trust.unwrap();
+        assert!(book.request("phone", "second", false, now).is_err());
+        assert!(book.resume(&trust, "second", now).is_err());
+        let id = book.cockpit(&key, now).unwrap().id;
+        book.devices[0].capable = true;
+        book.change(&id, "grant", "resume", now).unwrap();
+        let file = std::fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let saved = std::fs::read_to_string(file).unwrap();
+        assert!(!saved.contains(&trust) && !saved.contains(&key));
+        assert!(!serde_json::to_string(&book.devices)
+            .unwrap()
+            .contains(&trust));
+        let fresh = book.resume(&trust, "second", now).unwrap();
+        assert!(book.cockpit(&key, now).is_none());
+        assert_eq!(book.cockpit(&fresh, now).unwrap().screen, "second");
+        let mut restarted = Book::default();
+        restarted.load_trusted(dir.clone(), now).unwrap();
+        assert!(restarted.cockpit(&fresh, now).is_none());
+        assert!(restarted.resume(&secret(), "third", now).is_err());
+        let live = restarted.resume(&trust, "third", now).unwrap();
+        let slot = restarted.cockpit(&live, now).unwrap();
+        assert!(slot.approved && slot.manual);
+        restarted.change(&slot.id, "remove", "", now).unwrap();
+        assert!(restarted.resume(&trust, "third", now).is_err());
+        let mut cleared = Book::default();
+        cleared.load_trusted(dir.clone(), now).unwrap();
+        assert!(cleared.devices.is_empty());
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn tickets_are_single_use_and_approval_is_desktop_only() {
         let mut book = Book::default();
         let now = Instant::now();

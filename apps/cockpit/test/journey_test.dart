@@ -59,7 +59,9 @@ void main() {
       await tester.pumpWidget(MainApp(session: Peripheral()));
       await tester.pumpAndSettle();
       expect(find.text('连接游戏'), findsNothing);
-      expect(find.text('选择电脑导出的 .cer 证书'), findsOneWidget);
+      expect(find.text('导入电脑连接文件'), findsOneWidget);
+      expect(find.text('记住本屏，下次自动连接'), findsOneWidget);
+      expect(find.text('8 位邀请码'), findsNothing);
       expect(
         tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull,
@@ -165,8 +167,7 @@ void main() {
       await tap('开启共享并生成邀请');
       expect(pipe.calls, contains('share'));
       expect(find.textContaining('/v3/'), findsOneWidget);
-      await tap('核对 平板 的配对');
-      expect(find.text('连接 平板？'), findsOneWidget);
+      expect(find.textContaining('平板'), findsWidgets);
       expect(pipe.calls, isNot(contains('devices')));
       expect(find.textContaining('管理黑匣子（含删除电脑存档）'), findsOneWidget);
       await tap('确认配对');
@@ -174,7 +175,6 @@ void main() {
       pipe.capable = false;
       await link.run(() => link.share('127.0.0.1'));
       await tester.pumpAndSettle();
-      await tap('核对 平板 的配对');
       expect(find.text('确认配对'), findsNothing);
       await tap('仅连接查看');
       expect(pipe.decision, 'approve');
