@@ -178,6 +178,87 @@ void main() {
     },
   );
 
+  for (final (button, keep) in [('保留最近 3 条', 3), ('清空记录', 0)]) {
+    testWidgets('09: $button uses one catalog for stop and deletion consent', (
+      tester,
+    ) async {
+      final screen = ScreenModel()
+        ..setMotion(false)
+        ..select('archive')
+        ..setHistory('manage');
+      addTearDown(screen.dispose);
+      final deletes = <Json>[];
+      var recording = true, total = 5;
+      screen.archive = (q) async {
+        switch (q['mode']) {
+          case 'current':
+            // Another screen changes recording between sample and index.
+            return {...data, 'connected': true, 'recording': !recording};
+          case 'index':
+            return {
+              'ids': [5, 4, 3, 2, 1],
+              'total': total,
+              'revision': 'catalog', // Even a repeated version must be safe.
+              'recording': recording,
+              'connected': true,
+            };
+          case 'trim':
+            deletes.add(q);
+            return {'recording': false};
+          default:
+            fail('unexpected archive operation');
+        }
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: cockpitTheme(),
+          home: Panel(model: screen, remote: true, onSettings: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> press(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tick() async {
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+
+      expect(find.textContaining('主机正在记录'), findsOneWidget);
+      await press(button);
+      final warning = keep == 0 ? '停止记录并永久删除全部 5 条' : '停止记录并保留 3 条可见航程，删除 2 条';
+      expect(find.textContaining(warning), findsOneWidget);
+      await tick();
+      expect(find.text('停止记录并删除'), findsOneWidget);
+      recording = false;
+      await tick();
+      expect(find.text('未在记录'), findsOneWidget);
+      expect(find.text('取消'), findsNothing);
+      await press(button);
+      expect(find.text('确认删除'), findsOneWidget);
+      recording = true;
+      await tick();
+      expect(find.text('取消'), findsNothing);
+      await press(button);
+      total++;
+      await tick();
+      expect(find.text('取消'), findsNothing);
+      expect(deletes, isEmpty);
+      await press(button);
+      await press('停止记录并删除');
+      expect(deletes.single, {
+        'mode': 'trim',
+        'keep': keep,
+        'confirmed': true,
+        'revision': 'catalog',
+      });
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets(
     'confirmation tracks live samples and invalidates on directory changes',
     (tester) async {
@@ -229,7 +310,7 @@ void main() {
       }
 
       await press('保留最近 3 条');
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       ids = [5, 4, 3, 2];
       await tick();
       await press('保留最近 3 条');
@@ -251,24 +332,24 @@ void main() {
       expect(find.textContaining('删除全部 6 条'), findsOneWidget);
       ids = [6, 4, 3, 2];
       await tick();
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       expect(find.textContaining('重新确认'), findsOneWidget);
       expect(deletes, isEmpty);
       await press('冻结回放');
       await press('清空记录');
       await press('返回实时');
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       await press('清空记录');
       failed = true;
       await tick();
       expect(find.textContaining('目录或记录状态已变化'), findsNothing);
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       failed = false;
       await tick();
       await press('清空记录');
       screen.setHistory('revoked');
       await tester.pumpAndSettle();
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       expect(deletes, isEmpty);
       await tester.pumpWidget(const SizedBox());
     },

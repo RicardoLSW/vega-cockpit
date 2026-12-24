@@ -26,6 +26,7 @@ part 'deck/controls.dart';
 part 'deck/receipt.dart';
 
 const _pageSize = 12;
+const _compactReceiptHeight = 56.0;
 const _holdThreshold = Duration(milliseconds: 800);
 const _holdDistance = 16.0;
 const _holdValue = 800;
@@ -550,9 +551,8 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
             : phone
             ? (short && w >= 600 ? 4 : 2)
             : (w <= 815 ? 3 : 4);
-        final gap = phone ? 8.0 : 10.0;
+        final gap = phone || !wide && pages > 1 ? 8.0 : 10.0;
         final minCard = wide ? 141.0 : (phone ? 134.0 : 146.0);
-        final cardHeight = wide ? null : (phone ? 142.0 : 148.0);
 
         final stripH = w < 760 && model.slots.length > 4
             ? 100.0
@@ -563,9 +563,8 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
         final pagerH = pages > 1 ? 40.0 : 0.0;
         final pagerGap = pages > 1 ? 6.0 : 0.0;
         const stripGap = 10.0;
-        final compactReceiptH = phone ? 56.0 : 76.0;
         final railBelowH = !wide && !phone ? 370.0 : 0.0;
-        final topReceiptH = phone ? compactReceiptH + 10.0 : 0.0;
+        final topReceiptH = phone ? _compactReceiptHeight + 10.0 : 0.0;
         final belowRailGap = !wide && !phone && actions.isNotEmpty ? 14.0 : 0.0;
         final readonlyH = showReadonlyHint && wide ? 44.0 : 0.0;
         final orderErrorH = _saveFailed ? 22.0 : 0.0;
@@ -607,8 +606,21 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
             );
           }
         } else if (showList && filtered.isNotEmpty) {
-          cardH = cardHeight;
-          gridAreaH = rows * (cardHeight ?? minCard) + (rows - 1) * gap;
+          // Budget three tablet rows before the first tap, not when the
+          // sticky receipt appears. Keep room for the 48 px hold target.
+          final room =
+              widget.height -
+              vertical -
+              toolbarH -
+              toolbarGap -
+              pagerH -
+              pagerGap -
+              orderErrorH -
+              _compactReceiptHeight;
+          // Hold face (68 or 74), target (48), padding and border (8).
+          final minTabletCard = h <= 850 ? 124.0 : 130.0;
+          cardH = phone ? 142.0 : (room / 3 - gap).clamp(minTabletCard, 148.0);
+          gridAreaH = rows * cardH + (rows - 1) * gap;
         } else {
           gridAreaH = phone ? 260.0 : 300.0;
         }

@@ -208,6 +208,64 @@ void main() {
       expect(m.station, 'life');
     },
   );
+  for (final size in const [Size(390, 844), Size(800, 680), Size(1280, 800)]) {
+    testWidgets('weapon power alarm opens the usable seat detail at $size', (
+      tester,
+    ) async {
+      final m = await cockpit(tester, size: size);
+      for (final seat in <Json>[
+        {'turret': true},
+        {'role': 2},
+        {'role': 1, 'pilot': true},
+      ]) {
+        final pilot = seat['pilot'] == true;
+        m.select(seat['turret'] == true ? 'combat' : 'mission');
+        m.receive(
+          packet(2, {
+            ...seat,
+            'power': {'weapons': false},
+            'weapons': [
+              {'name': '炮塔测试炮', 'is_powered': false},
+            ],
+          })..['alarms'] = ['武器系统未供电'],
+        );
+        await tester.pumpAndSettle();
+        await open(tester, '查看 ›');
+        expect(m.station, pilot ? 'engineering' : 'combat');
+        expect(find.textContaining('暂不可用'), findsNothing);
+        if (pilot) {
+          expect(find.text('03  武器'), findsOneWidget);
+        } else {
+          expect(find.text('武器编组').hitTestable(), findsOneWidget);
+          expect(find.text('未供电').hitTestable(), findsOneWidget);
+        }
+      }
+    });
+  }
+  testWidgets('turret recovery does not repeat an earlier alarm jump', (
+    tester,
+  ) async {
+    final m = await cockpit(tester, size: const Size(390, 844));
+    void turret(int second, {bool down = false}) => m.receive(
+      packet(second, {
+        'turret': true,
+        'down': down,
+        'power': {'weapons': false},
+      })..['alarms'] = ['武器系统未供电'],
+    );
+    turret(1);
+    await tester.pumpAndSettle();
+    expect(find.text('诱饵弹').hitTestable(), findsOneWidget);
+    await open(tester, '查看 ›');
+    expect(find.text('武器编组').hitTestable(), findsOneWidget);
+    turret(2, down: true);
+    await tester.pumpAndSettle();
+    turret(3);
+    await tester.pumpAndSettle();
+    expect(find.text('诱饵弹').hitTestable(), findsOneWidget);
+    await open(tester, '查看 ›');
+    expect(find.text('武器编组').hitTestable(), findsOneWidget);
+  });
   testWidgets(
     'R5 C: stock shares the first row, zero is not missing, 07 is navigation only',
     (tester) async {

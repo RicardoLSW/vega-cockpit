@@ -53,7 +53,9 @@ class _ReceiptCard extends StatelessWidget {
       liveRegion: announce && subject != null,
       label: subject == null ? '$title。$note' : '$subject，$title',
       child: Container(
-        constraints: BoxConstraints(minHeight: compact ? 56 : 76),
+        constraints: BoxConstraints(
+          minHeight: compact ? _compactReceiptHeight : 76,
+        ),
         padding: EdgeInsets.symmetric(
           horizontal: compact ? 12 : 14,
           vertical: compact ? 8 : 14,

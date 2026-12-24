@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
@@ -115,15 +116,29 @@ class _ArchiveState extends State<_ArchiveBody> {
   }
 
   void updateIndex(Json info) {
-    ids = (info['ids'] as List).whereType<int>().toList();
-    if (!manager) return;
-    if (keep != null && info['revision'] != revision) {
-      invalidateScope();
-      notice = '目录或记录状态已变化，请重新确认清理范围。';
+    final nextIds = List<int>.from(info['ids'] as List);
+    if (manager) {
+      final nextTotal = info['total'];
+      final nextTruncated = info['truncated'] == true;
+      if (info['recording'] is! bool ||
+          nextTotal is! int ||
+          nextTotal < nextIds.length) {
+        throw const LinkError('无法核对记录状态或清理范围，请刷新');
+      }
+      if (keep != null &&
+          (info['revision'] != revision ||
+              info['recording'] != recording ||
+              nextTotal != total ||
+              nextTruncated != truncated ||
+              !listEquals(ids, nextIds))) {
+        keep = null;
+        notice = '目录或记录状态已变化，请重新确认清理范围。';
+      }
+      truncated = nextTruncated;
+      revision = info['revision'] as String?;
+      total = nextTotal;
     }
-    truncated = info['truncated'] == true;
-    revision = info['revision'] as String?;
-    total = info['total'] as int? ?? 0;
+    ids = nextIds;
   }
 
   void cancelCleanup() {
@@ -162,23 +177,23 @@ class _ArchiveState extends State<_ArchiveBody> {
     try {
       final reply = await widget.model.archive!({'mode': mode, ...args});
       if (!valid || serial != request) return;
-      // Refresh the directory only while visible. Do not let an older poll
-      // replace an explicitly selected record or supersede a write reply.
+      // Another screen can start or stop after `current`. The consequences
+      // shown for a cleanup must come from the same index as its revision.
+      var status = reply;
       if (mode == 'current' && (manager || list)) {
-        final index = await widget.model.archive!({'mode': 'index'});
+        status = await widget.model.archive!({'mode': 'index'});
         if (!valid || serial != request) return;
-        if (manager || list) updateIndex(index);
+        updateIndex(status);
+      } else if (mode == 'index') {
+        updateIndex(status);
       }
       readInterrupted = false;
       error = '';
-      if (reply['recording'] is bool) recording = reply['recording'];
-      if (reply['connected'] is bool) connected = reply['connected'];
-      if (mode == 'index') {
-        updateIndex(reply);
-        if (saved != null && !ids.contains(saved)) {
-          reset();
-          error = '存档已被移除，请刷新';
-        }
+      if (status['recording'] is bool) recording = status['recording'];
+      if (status['connected'] is bool) connected = status['connected'];
+      if (mode == 'index' && saved != null && !ids.contains(saved)) {
+        reset();
+        error = '存档已被移除，请刷新';
       }
       if (mode == 'open' || mode == 'current' && !frozen) {
         beforeDrag = null;
@@ -365,10 +380,11 @@ class _ArchiveState extends State<_ArchiveBody> {
         children: [
           button('取消', cancelCleanup),
           button(
-            '确认删除',
+            recording ? '停止记录并删除' : '确认删除',
             loading
                 ? null
                 : () {
+                    if (keep == null || revision == null) return;
                     final scope = {
                       'keep': keep,
                       'confirmed': true,
