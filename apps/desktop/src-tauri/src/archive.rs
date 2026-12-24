@@ -196,12 +196,12 @@ impl Recording {
             .take(100)
             .filter_map(|row| {
                 let kind = row["kind"].as_str()?;
-                if !matches!(kind, "角色" | "连接" | "系统" | "防御" | "着陆" | "告警")
+                if !matches!(kind, "角色" | "连接" | "系统" | "防御" | "着陆" | "告警" | "操控")
                 {
                     return None;
                 }
                 Some(
-                    json!({"time":row["time"].as_i64(), "kind":kind, "text":row["text"].as_str()?}),
+                    json!({"time":row["time"].as_i64()?, "kind":kind, "text":row["text"].as_str()?}),
                 )
             })
             .collect();

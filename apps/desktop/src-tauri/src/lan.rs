@@ -686,12 +686,17 @@ fn routes(origin: String, hub: Arc<Hub>) -> Router {
     let history = hub.clone();
     let control = hub.clone();
     let pair = hub.clone();
+    let protocol = hub.clone();
     let cockpit_pair = hub.clone();
     let cockpit_leave = hub.clone();
     let cockpit_live = hub.clone();
     let host = origin.trim_start_matches("https://").to_owned();
     let mut app=crate::mirror::assets(true)
-        .route("/api/v3/protocol",get(||async{axum::Json(json!({"version":3,"access":"display","deck":1,"history":1}))}))
+        .route("/api/v3/protocol",get(move || async move {
+            let ready = protocol.book.lock().unwrap().cockpit_ready();
+            axum::Json(json!({"version":3,"access":"display","deck":u8::from(ready),
+                "history":u8::from(ready),"unified":ready}))
+        }))
         .route("/api/v3/archive",post(move|headers:HeaderMap, axum::Json(query):axum::Json<crate::archive::Query>| archive(history,headers,query)).layer(axum::extract::DefaultBodyLimit::max(512)))
         .route("/api/v3/action",post(move|headers:HeaderMap, axum::Json(command):axum::Json<Gesture>| action(control,headers,command)).layer(axum::extract::DefaultBodyLimit::max(2048)))
         .route("/api/v3/pair",post(move|headers:HeaderMap|async move{pair_v3(&cockpit_pair,&headers)}))

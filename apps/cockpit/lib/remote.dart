@@ -48,7 +48,6 @@ class Remote {
   final ScreenModel screen;
   final VoidCallback changed;
   bool approved = false, ended = false;
-  bool _deckProtocol = false;
   String proof = '', _cookie = '';
   // The secure HttpOnly cookie is shared by tabs; this random screen binding is not.
   static final _random = Random.secure();
@@ -154,7 +153,7 @@ class Remote {
     req.headers.addAll({
       'X-Vega-Version': '3',
       if (name == 'archive') 'X-Vega-History': '$_grant',
-      if (_deckProtocol) 'X-Vega-Screen': _screenKey,
+      if (name != 'protocol') 'X-Vega-Screen': _screenKey,
       if (!kIsWeb) 'Origin': origin.origin,
       if (!kIsWeb && _cookie.isNotEmpty) 'Cookie': _cookie,
       'X-Vega-Pair': ?code,
@@ -195,8 +194,12 @@ class Remote {
       if (meta['version'] != 3 || meta['access'] != 'display') {
         throw const LinkError('设备协议不兼容');
       }
+      if (meta['unified'] != true ||
+          meta['deck'] != 1 ||
+          meta['history'] != 1) {
+        throw const LinkError('请更新电脑端并主动连接游戏，再配对全部工作站');
+      }
       if (ended) return;
-      _deckProtocol = meta['deck'] == 1;
       final result = await _send(client, 'pair', code: code, device: device);
       if (!kIsWeb) {
         final cookie = result.headers['set-cookie']?.split(';').first ?? '';
@@ -256,7 +259,7 @@ class Remote {
           case 'access':
             final slot = jsonDecode(data) as Json;
             approved = access = slot['approved'] == true;
-            manual = _deckProtocol && access && slot['manual'] == true;
+            manual = access && slot['manual'] == true;
             deck = null;
             proof = slot['proof'] as String;
             final assignment = '${slot['id']}:${slot['revision']}';

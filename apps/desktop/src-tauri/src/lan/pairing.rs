@@ -60,12 +60,15 @@ pub(super) struct Book {
     pub ticket: Option<Ticket>,
 }
 impl Book {
+    pub fn cockpit_ready(&self) -> bool {
+        self.feed.upgrade().is_some() && self.host.upgrade().is_some()
+    }
     pub fn prune(&mut self, now: Instant) {
         if self.ticket.as_ref().is_some_and(|t| t.deadline <= now) {
             self.ticket = None;
         }
         self.devices.retain(|d| {
-            if d.deadline > now || (d.approved && !d.v3) {
+            if d.deadline > now {
                 return true;
             }
             d.revoke();
@@ -123,7 +126,7 @@ impl Book {
             id: secret(),
             key: key.clone(),
             v3: screen.is_some(),
-            capable: screen.is_some_and(|s| !s.is_empty()) && self.feed.upgrade().is_some(),
+            capable: screen.is_some_and(|s| !s.is_empty()) && self.cockpit_ready(),
             manual: false,
             history_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
             screen: screen.unwrap_or_default().to_owned(),
@@ -174,7 +177,8 @@ impl Book {
         }
         let d = &mut self.devices[idx];
         let grant = action == "grant" && d.capable && !d.approved;
-        if !(grant || matches!((action, d.approved), ("approve", false) | ("assign", true)))
+        let legacy = action == "approve" && !d.capable && !d.approved;
+        if !(grant || legacy || action == "assign" && d.approved)
             || !(d.v3 && matches!(panel, "deck" | "archive")
                 || matches!(
                     panel,
