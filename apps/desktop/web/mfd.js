@@ -26,6 +26,8 @@
   const yes = (v, on = "开启", off = "关闭") => (v == null ? "—" : v ? on : off);
   const local = (ms) =>
     Number.isFinite(ms) ? new Date(ms).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
+  const deadline = (ms) =>
+    Number.isFinite(ms) ? new Date(ms).toLocaleString("zh-CN", { hour12: false }) : "—";
   const put = (id, html) => {
     const el = $(id);
     if (el && el.rendered !== html) {
@@ -592,7 +594,7 @@
       <section class="panel replayPanel"><h2>${icon("perf")}飞行回放 · 速度 m/s</h2><div id="trend"></div>
       <input type="range" id="cursor" min="0" value="0" aria-label="回放时间"><div id="point"></div></section>` +
       panel("事件日志", "events") +
-      panel("航程统计 · 应用估算", "stats"),
+      panel("航程统计", "stats"),
   };
   function revealStation() {
     // The selected key may be outside the bottom strip after rotating a tablet or phone.
@@ -982,8 +984,6 @@
       c?.objectives_total > 0 && c.objectives_completed != null
         ? `${c.objectives_completed} / ${c.objectives_total}`
         : "—";
-    const left =
-      c?.ends_at_unix_ms != null && s.time != null ? Math.max(0, (c.ends_at_unix_ms - s.time) / 1000) : null;
     text("tag-mission", c ? `目标 ${progress}` : "");
     const title = esc(c?.title);
     const objective = esc(c?.current_objective?.text);
@@ -995,7 +995,7 @@
     put(
       "brief-mission",
       c
-        ? `<b title="${title}">${title}</b><span title="${objective}">${icon("target")}${objective}</span>${track}<small>${icon("clock")}距截止 ${clock(left)}</small>`
+        ? `<b title="${title}">${title}</b><span title="${objective}">${icon("target")}${objective}</span>${track}<small>${icon("clock")}本地截止 ${deadline(c.ends_at_unix_ms)}</small>`
         : `<span>${contractHint(s)}</span>`,
     );
   }
@@ -1059,7 +1059,6 @@
         rows([
           ["受击指示", yes(s.hit, "受击", "正常"), "impact"],
           ["接近指示", yes(s.prox, "接近", "正常"), "proximity"],
-          ["护盾变化 · 估算", fmt(s.recovery, " 个百分点/s", 1)],
         ]) +
         `<div class="stores">${["decoy", "noise"]
           .map(
@@ -1142,10 +1141,7 @@
         rows([
           ["委托人", c.giver_name],
           ["可见目标", `${c.objectives_completed} / ${c.objectives_total}`],
-          [
-            "距截止",
-            c.ends_at_unix_ms == null ? "—" : clock(Math.max(0, (c.ends_at_unix_ms - s.time) / 1000)),
-          ],
+          ["本地截止", deadline(c.ends_at_unix_ms)],
         ])
       : `<p>${contractHint(s)}</p>`;
     const scope =
@@ -1200,14 +1196,12 @@
       value("抵达倒计时", clock(s.eta), "", "clock") +
         rows([
           ["剩余距离", s.remaining == null ? null : fmt(s.remaining / 1000, " km"), "navigate"],
-          ["预计抵达 · 本地", s.eta == null ? null : local(s.time + s.eta * 1000)],
         ]),
     );
     put(
       "leg",
       rows([
         ["量子燃料", pct(s.quantum), "drive"],
-        ["本段消耗 · 估算", fmt(session.trip, " 个百分点", 2)],
         ["管辖区域", s.jurisdiction],
       ]),
     );
@@ -1713,19 +1707,11 @@
     put(
       "stats",
       rows([
-        ["有效连接", clock(a.online), "signal"],
-        ["飞行时长", clock(a.flight), "clock"],
-        ["积分航程", a.distance == null ? null : fmt(a.distance / 1000, " km", 2), "navigate"],
         ["最大速度", fmt(a.maxSpeed, " m/s"), "engines"],
         ["峰值过载", fmt(a.peak, " G", 1), "gravity_generators"],
-        ["氢燃料消耗", fmt(a.hydrogen, " 个百分点", 2), "hydrogen"],
-        ["量子燃料消耗", fmt(a.quantum, " 个百分点", 2), "drive"],
         ["导弹告警", a.missiles, "missile"],
-        ["诱饵弹消耗", a.decoy, "decoy"],
-        ["噪声场消耗", a.noise, "noise"],
         ["UEC 变化", a.uec, "credits"],
-      ]) +
-        `<details ${$("stats").querySelector("details")?.open ? "open" : ""}><summary>最近航段 · 起始时间 / 时长</summary>${rows((a.legs || []).map((leg) => [local(leg.time), clock(leg.seconds)]))}</details>`,
+      ]),
     );
     chart(r.history, "speed");
     events(r.log, r.dropped);

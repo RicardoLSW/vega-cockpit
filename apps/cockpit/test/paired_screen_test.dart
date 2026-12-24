@@ -184,8 +184,13 @@ void main() {
         await tester.tap(find.text(stations[name]!).last);
         await tester.pumpAndSettle();
         expect(find.textContaining(expected), findsWidgets);
-        expect(tablet.screen.frame.state['debug']['shard_name'], 'private-test-shard');
-        if (name == 'perf') expect(find.text('private-test-shard'), findsOneWidget);
+        expect(
+          tablet.screen.frame.state['debug']['shard_name'],
+          'private-test-shard',
+        );
+        if (name == 'perf') {
+          expect(find.text('private-test-shard'), findsOneWidget);
+        }
         await capture(name);
         if (name == 'engineering') {
           await tester.tap(find.byKey(const ValueKey('circuit-1')));
@@ -214,6 +219,12 @@ void main() {
 
       await station('mission', '新巴贝奇物流中心');
       await station('perf', '6144 MiB');
+      await scene((f) => f.mode == 'startup');
+      expect(tablet.screen.station, 'flight');
+      expect(find.text('量子启动'), findsOneWidget);
+      expect(find.text('36%'), findsOneWidget);
+      expect(find.text('距抵达'), findsNothing);
+      await capture('startup');
       await scene(
         (f) =>
             f.mode == 'align' &&

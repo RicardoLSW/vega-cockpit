@@ -17,7 +17,7 @@ use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
-use pairing::{Book, Device, History};
+use pairing::{Book, Device};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -124,7 +124,7 @@ struct Hub {
     book: Mutex<Book>,
     // Only connection state is retained across subscriptions, never an old frame.
     status: Mutex<Option<&'static str>>,
-    frames: broadcast::Sender<(Instant, u64, Arc<str>)>,
+    frames: broadcast::Sender<(Instant, u64, DisplayFrames)>,
 }
 
 #[derive(Serialize)]
@@ -266,8 +266,7 @@ pub(crate) fn manage(
         "invite" => {
             server.hub.book.lock().unwrap().issue(Instant::now())?;
         }
-        "grant" | "approve" | "assign" | "remove" | "history_view" | "history_manage"
-        | "history_revoke" => server.hub.book.lock().unwrap().change(
+        "grant" | "approve" | "assign" | "remove" => server.hub.book.lock().unwrap().change(
             &device.ok_or("缺少设备")?,
             &action,
             panel.as_deref().unwrap_or("resume"),
@@ -306,8 +305,14 @@ pub(crate) fn export(
     Ok(filename)
 }
 
-// Do not send the desktop session object, credentials, commands, balances, identity or historical logs.
-fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
+// Closed projections only: neither includes credentials, action tickets, logs or recordings.
+#[derive(Clone)]
+struct DisplayFrames {
+    cockpit: Arc<str>,
+    legacy: Arc<str>,
+}
+
+fn public_frame(data: &Value) -> Result<DisplayFrames, &'static str> {
     let err = "副屏快照格式错误";
     fn fields(input: &Value, keys: &str) -> Value {
         let mut result = serde_json::Map::new();
@@ -347,7 +352,7 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
         "approach sinkWarning landed gear speed heading altitude radar vertical density g hydrogen quantum boost ",
         "hull shield missile hit prox decoy noise preset phase spool calibration destination eta remaining ",
         "jurisdiction safe heart health oxygen food water temperature intoxication pressure gravity external ",
-        "radiation breathable recovery down aid scene shieldPaused tracking"));
+        "radiation breathable quantumActive down aid scene shieldPaused tracking"));
     state["power"]=fields(&s["power"],"powerplants engines weapons coolers life_support gravity_generators sensors shield_generators shield_emitters");
     state["indicators"] = fields(
         &s["indicators"],
@@ -394,15 +399,32 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
             }
         }
     }
-    let mut result = fields(data, "view trip status");
+    let mut result = fields(data, "view status");
     result["alarms"] = strings(&data["alarms"]);
     result["notices"] = list(&data["notices"], "time text alarm");
     result["state"] = state;
-    let payload = result.to_string();
-    if payload.len() > 131072 {
+    // The old /live page has no V3 screen binding. These extra readings
+    // belong only to the cockpit session confirmed on the desktop.
+    let legacy = result.to_string();
+    let state = &mut result["state"];
+    for key in ["player", "crime", "uec"] {
+        if let Some(v) = s.get(key).filter(|v| !v.is_object() && !v.is_array()) {
+            state[key] = v.clone();
+        }
+    }
+    for key in ["shard_name", "shard_id"] {
+        if let Some(value) = s["debug"][key].as_str() {
+            state["debug"][key] = json!(value);
+        }
+    }
+    let cockpit = result.to_string();
+    if cockpit.len() > 131072 {
         return Err("副屏快照过大");
     }
-    Ok(payload.into())
+    Ok(DisplayFrames {
+        cockpit: cockpit.into(),
+        legacy: legacy.into(),
+    })
 }
 impl Lan {
     pub fn summary(&self) -> Option<(usize, usize, usize)> {
@@ -523,7 +545,6 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
     let mut frames = hub.frames.subscribe();
     let stream = async_stream::stream! {
         let mut version = None;
-        let mut history_revision = None;
         let mut last: Option<Instant> = None;
         let mut deck: Option<Arc<Deck>> = None;
         loop {
@@ -559,11 +580,10 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
                     }
                     last = Some(Instant::now());
                 }
-            }
-            if cookie == COCKPIT && slot.approved && history_revision != Some(slot.history_revision) {
-                history_revision = Some(slot.history_revision);
-                let data = json!({"access":slot.history,"revision":slot.history_revision});
-                yield Ok(Event::default().event("history").data(data.to_string()));
+                if cookie == COCKPIT && slot.approved && slot.manual {
+                    let data = json!({"access":"manage","revision":slot.revision});
+                    yield Ok(Event::default().event("history").data(data.to_string()));
+                }
             }
             // A slow reader gets an explicit gap, not an unbounded replay or silent
             // loss of a short-lived alarm between two ordinary snapshots.
@@ -576,7 +596,8 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
                         if !owner.active() { continue; }
                     }
                     last = Some(at);
-                    yield Ok(Event::default().event("frame").data(payload.as_ref()));
+                    let frame = if cookie == COCKPIT && slot.manual { &payload.cockpit } else { &payload.legacy };
+                    yield Ok(Event::default().event("frame").data(frame.as_ref()));
                 }
                 Ok(Ok(_)) if !slot.approved => continue,
                 Err(_) if last.is_none_or(|at| at.elapsed() < Duration::from_secs(2)) => continue,
@@ -620,35 +641,22 @@ async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query
         return deny.into_response();
     }
     let revision = header_value(&headers, "x-vega-history").parse::<u32>().ok();
-    let (host, id, slot, can_manage) = {
+    let (host, id, slot) = {
         let mut book = hub.book.lock().unwrap();
         let now = Instant::now();
         let Some(d) = book.cockpit(key(&headers, COCKPIT), now).filter(|d| {
-            d.approved
-                && d.screen == screen
-                && Some(d.history_revision) == revision
-                && d.history != History::Unavailable
+            d.approved && d.screen == screen && Some(d.revision) == revision && d.manual
         }) else {
             return deny.into_response();
         };
-        if matches!(query, crate::archive::Query::Request) {
-            return match book.change(&d.id, "history_request", "", now) {
-                Ok(()) => axum::Json(json!({"requested":true})).into_response(),
-                Err(_) => deny.into_response(),
-            };
-        }
-        if !d.history.allows(query.writes()) {
-            return deny.into_response();
-        }
         let Some(host) = book.host.upgrade() else {
             return deny.into_response();
         };
         let Ok(slot) = d.history_slots.try_acquire_owned() else {
             return StatusCode::TOO_MANY_REQUESTS.into_response();
         };
-        (host, d.id, slot, d.history == History::Manage)
+        (host, d.id, slot)
     };
-    let writes = query.writes();
     let result = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let allowed = || {
@@ -659,12 +667,12 @@ async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query
                     d.id == id
                         && d.approved
                         && d.deadline > Instant::now()
-                        && Some(d.history_revision) == revision
-                        && d.history.allows(writes)
+                        && Some(d.revision) == revision
+                        && d.manual
                 })
                 .then_some(book)
         };
-        host.archive(query, true, can_manage, allowed)
+        host.archive(query, allowed)
     })
     .await;
     match result {
@@ -890,7 +898,6 @@ mod tests {
             let d = &mut book.devices[0];
             d.approved = true;
             d.manual = true;
-            d.history = History::View;
             key
         };
         for (origin, version, tab, cookie, expected) in [
@@ -1037,7 +1044,7 @@ mod tests {
     #[test]
     fn displays_receive_confirmed_shield_flags_not_private_fields() {
         let packet = public_frame(&json!({"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}})).unwrap();
-        let frame: serde_json::Value = serde_json::from_str(&packet).unwrap();
+        let frame: serde_json::Value = serde_json::from_str(&packet.legacy).unwrap();
         assert_eq!(
             frame["state"]["faces"],
             serde_json::json!([
@@ -1054,6 +1061,7 @@ mod tests {
             "history":["hidden"],"log":["hidden"],"trip":42
         }))
         .unwrap();
+        let payload = payload.cockpit;
         assert!(!payload.contains("hidden"));
         let frame: Value = serde_json::from_str(&payload).unwrap();
         let s = &frame["state"];
@@ -1074,6 +1082,7 @@ mod tests {
             "notices":[{"time":42,"alarm":false,"text":"舰体下降","extra":"hidden"}],
             "log":["hidden"],"history":["hidden"]
         })).unwrap();
+        let payload = payload.legacy;
         assert!(!payload.contains("hidden"));
         let frame: Value = serde_json::from_str(&payload).unwrap();
         assert_eq!(frame["state"]["shieldPaused"], true);
@@ -1103,6 +1112,7 @@ mod tests {
         }
         assert!(!Network::local().accepts(net.ip));
         let projected=public_frame(&json!({"state":{"speed":0,"player":"hidden","uec":"hidden","debug":{"shard_id":"hidden","network":{"token":"hidden"}},"weapons":[{"name":"synthetic","key":"hidden"}],"contract":{"current_objective":{"text":"text","id":"hidden"}},"secret":"hidden"},"history":["hidden"],"log":["hidden"],"status":{"secret":"hidden"},"alarms":[{"key":"hidden"}]})).unwrap();
+        let projected = projected.legacy;
         assert!(projected.contains("synthetic"));
         assert!(!projected.contains("hidden"));
         assert!(projected.contains("\"speed\":0"));

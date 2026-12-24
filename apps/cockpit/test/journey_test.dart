@@ -168,10 +168,7 @@ void main() {
       await tap('核对 平板 的配对');
       expect(find.text('连接 平板？'), findsOneWidget);
       expect(pipe.calls, isNot(contains('devices')));
-      expect(
-        find.textContaining('管理黑匣子（含删除电脑存档）'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('管理黑匣子（含删除电脑存档）'), findsOneWidget);
       await tap('确认配对');
       expect(pipe.decision, 'grant');
       pipe.capable = false;

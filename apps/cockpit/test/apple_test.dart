@@ -130,8 +130,14 @@ void main() {
           ..setMotion(false)
           ..receive(_frame())
           ..select('flight')
-          ..setHistory('view')
-          ..archive = (_) async => {...data, 'connected': true, 'ids': <int>[]};
+          ..setHistory('manage')
+          ..archive = (_) async => {
+            ...data,
+            'connected': true,
+            'ids': <int>[],
+            'total': 0,
+            'recording': false,
+          };
         m.sendAction = (_) => fail('navigation must never send a command');
         await tester.pumpWidget(MainApp(session: link));
         for (final entry in stations.entries) {

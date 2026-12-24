@@ -18,15 +18,11 @@ const circuits = {
 // The two wings keep fixed anchors as the central instrument changes. They
 // become two columns below the instrument on tablets, then a single reading order.
 class Wings {
-  Wings(
-    this.model, {
-    required this.remote,
-    required this.compact,
-    required this.phone,
-  });
+  Wings(this.model, {required this.compact, required this.phone});
   final ScreenModel model;
-  final bool compact, phone, remote;
+  final bool compact, phone;
   Json get s => model.frame.state;
+  String get balance => s['uec'] is String ? '${grouped(s['uec'])} UEC' : '—';
   double get gap => compact ? 6 : 12;
   Widget cap(String icon, String label, [String? to, String? note]) {
     final child = Row(
@@ -280,16 +276,8 @@ class Wings {
           reading(s['temperature'], digits: 1, unit: ' °C'),
         ),
         ('radiation', '环境辐射率', reading(s['radiation'], digits: 3)),
-        ('crime', '犯罪等级', remote ? '未共享' : reading(s['crime'])),
-        (
-          'credit',
-          '余额',
-          remote
-              ? '未共享'
-              : s['uec'] == null
-              ? '—'
-              : '${grouped(s['uec'])} UEC',
-        ),
+        ('crime', '犯罪等级', reading(s['crime'])),
+        ('credit', '余额', balance),
       ])
         ConstrainedBox(
           constraints: BoxConstraints(
@@ -331,7 +319,7 @@ class Wings {
   Widget get mission => contract(showPath: true);
   Widget contract({bool detail = false, bool showPath = false}) {
     final task = s['contract'];
-    final end = task?['ends_at_unix_ms'], time = s['time'];
+    final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
         done = task?['objectives_completed'];
     final location = (s['path'] as List?)?.join('　/　');
@@ -425,36 +413,24 @@ class Wings {
               ],
             ),
           SizedBox(height: gap),
-          Tooltip(
-            message: '根据任务截止和最新帧时间推算',
-            child: Row(
-              children: [
-                glyph('clock', 17, dim),
-                Text(' 距截止', style: type(13, dim)),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        end == null
-                            ? '无时限'
-                            : end is num && time is num
-                            ? clock(
-                                ((end - time) / 1000).clamp(0, double.infinity),
-                              )
-                            : '—',
-                        style: type(
-                          19,
-                          warn,
-                          FontWeight.w500,
-                        ).copyWith(letterSpacing: .6),
-                      ),
+          Row(
+            children: [
+              glyph('clock', 17, dim),
+              Text(' 本地截止', style: type(13, dim)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      end == null ? '无时限' : localStamp(end, date: true),
+                      style: type(16, warn, FontWeight.w500),
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ],

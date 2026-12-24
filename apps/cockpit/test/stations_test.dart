@@ -337,12 +337,7 @@ void main() {
             }),
           );
           await tester.pumpAndSettle();
-          for (final text in [
-            '合成运输',
-            '收集样本',
-            '已完成 0 / 3',
-            '测试辖区',
-          ]) {
+          for (final text in ['合成运输', '收集样本', '已完成 0 / 3', '测试辖区']) {
             expect(find.text(text), findsOneWidget);
           }
           if (station == 'life') {
@@ -674,10 +669,7 @@ void main() {
               );
             }
             if (entry.key == 'perf') {
-              expect(
-                find.textContaining('private-shard'),
-                findsOneWidget,
-              );
+              expect(find.textContaining('private-shard'), findsOneWidget);
             }
           }
         }

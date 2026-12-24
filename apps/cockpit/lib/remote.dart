@@ -73,24 +73,18 @@ class Remote {
     final generation = screen.historyGeneration;
     final mode = query['mode'];
     final write = const {'start', 'stop', 'trim'}.contains(mode);
-    final permitted = switch (mode) {
-      'request' => const {
-        'locked',
-        'denied',
-        'revoked',
-      }.contains(screen.history),
-      'current' ||
-      'index' ||
-      'open' => screen.history == 'view' || screen.history == 'manage',
-      _ => write && screen.history == 'manage' && _archiveWrite == null,
-    };
-    if (!permitted) throw const LinkError('请核对历史权限或等待上次操作完成');
+    if (screen.history != 'manage' ||
+        (write
+            ? _archiveWrite != null
+            : !const {'current', 'index', 'open'}.contains(mode))) {
+      throw const LinkError('请核对黑匣子连接或等待上次操作完成');
+    }
     if (ended ||
         !approved ||
         _open == null ||
         _grant == null ||
         _archive.length >= 2) {
-      throw const LinkError('历史通道不可用 · 请检查本屏授权');
+      throw const LinkError('黑匣子不可用 · 请检查本屏连接');
     }
     // At most one passive read and one explicit request; never queue writes.
     final client = platform.client(root);
@@ -104,7 +98,7 @@ class Remote {
         ),
       ) as Json;
       if (generation != screen.historyGeneration) {
-        throw const LinkError('历史授权已变更');
+        throw const LinkError('设备连接已变更');
       }
       if (result['error'] case final String reason) throw LinkError(reason);
       return result;
@@ -179,7 +173,7 @@ class Remote {
       throw const LinkError('版本不兼容 · 请更新电脑和设备端');
     }
     if (response.statusCode == 403) {
-      if (name == 'archive') throw const LinkError('历史操作未获授权 · 请在电脑核对权限');
+      if (name == 'archive') throw const LinkError('黑匣子操作被拒绝 · 请检查配对状态');
       throw const LinkError('邀请已失效或被拒绝 · 请在电脑重新邀请');
     }
     if (response.statusCode != (post && command == null ? 204 : 200)) {
@@ -441,7 +435,7 @@ class Session extends ChangeNotifier {
         final counts = reply['devices'];
         final recording = reply['recording'] == true ? ' · 记录中' : '';
         local.summary(
-          '${screen.frame.message} · ${counts == null ? '未共享' : '已连接 ${counts[0]} · 待确认 ${counts[1]}'}$recording',
+          '${screen.frame.message} · ${counts == null ? '共享已关闭' : '已连接 ${counts[0]} · 待确认 ${counts[1]}'}$recording',
         );
         if (reply['credential'] != null || reply['warning'] != null) {
           final result = reply['credential'];

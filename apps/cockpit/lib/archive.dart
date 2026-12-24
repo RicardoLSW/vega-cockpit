@@ -24,9 +24,8 @@ String _height(Object? value) => value is num && value.abs() < 1000000
 /// Only this keyed view holds the selected recording. Never feed a historical
 /// frame into ScreenModel.receive, reminders or the game-action channel.
 class ArchiveStation extends StatefulWidget {
-  const ArchiveStation(this.model, {required this.remote, required super.key});
+  const ArchiveStation(this.model, {required super.key});
   final ScreenModel model;
-  final bool remote;
   @override
   State<ArchiveStation> createState() => _ArchiveBoundary();
 }
@@ -34,15 +33,14 @@ class ArchiveStation extends StatefulWidget {
 // Live header updates at telemetry rate. The archive only rebuilds on its
 // own replies, cursor gestures and inherited layout changes.
 class _ArchiveBoundary extends State<ArchiveStation> {
-  late final body = _ArchiveBody(widget.model, widget.remote);
+  late final body = _ArchiveBody(widget.model);
   @override
   Widget build(BuildContext context) => body;
 }
 
 class _ArchiveBody extends StatefulWidget {
-  const _ArchiveBody(this.model, this.remote);
+  const _ArchiveBody(this.model);
   final ScreenModel model;
-  final bool remote;
   @override
   State<_ArchiveBody> createState() => _ArchiveState();
 }
@@ -50,8 +48,7 @@ class _ArchiveBody extends StatefulWidget {
 class _ArchiveState extends State<_ArchiveBody> {
   late final generation = widget.model.historyGeneration;
   bool get valid => mounted && generation == widget.model.historyGeneration;
-  bool get manager => widget.model.history == 'manage';
-  bool get permitted => manager || widget.model.history == 'view';
+  bool get connectedToArchive => widget.model.history == 'manage';
   Json data = const {};
   List<int> ids = const [];
   bool frozen = false,
@@ -78,7 +75,7 @@ class _ArchiveState extends State<_ArchiveBody> {
   @override
   void initState() {
     super.initState();
-    if (permitted) {
+    if (connectedToArchive) {
       unawaited(load('current'));
       timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!valid ||
@@ -117,27 +114,25 @@ class _ArchiveState extends State<_ArchiveBody> {
 
   void updateIndex(Json info) {
     final nextIds = List<int>.from(info['ids'] as List);
-    if (manager) {
-      final nextTotal = info['total'];
-      final nextTruncated = info['truncated'] == true;
-      if (info['recording'] is! bool ||
-          nextTotal is! int ||
-          nextTotal < nextIds.length) {
-        throw const LinkError('无法核对记录状态或清理范围，请刷新');
-      }
-      if (keep != null &&
-          (info['revision'] != revision ||
-              info['recording'] != recording ||
-              nextTotal != total ||
-              nextTruncated != truncated ||
-              !listEquals(ids, nextIds))) {
-        keep = null;
-        notice = '目录或记录状态已变化，请重新确认清理范围。';
-      }
-      truncated = nextTruncated;
-      revision = info['revision'] as String?;
-      total = nextTotal;
+    final nextTotal = info['total'];
+    final nextTruncated = info['truncated'] == true;
+    if (info['recording'] is! bool ||
+        nextTotal is! int ||
+        nextTotal < nextIds.length) {
+      throw const LinkError('无法核对记录状态或清理范围，请刷新');
     }
+    if (keep != null &&
+        (info['revision'] != revision ||
+            info['recording'] != recording ||
+            nextTotal != total ||
+            nextTruncated != truncated ||
+            !listEquals(ids, nextIds))) {
+      keep = null;
+      notice = '目录或记录状态已变化，请重新确认清理范围。';
+    }
+    truncated = nextTruncated;
+    revision = info['revision'] as String?;
+    total = nextTotal;
     ids = nextIds;
   }
 
@@ -180,7 +175,7 @@ class _ArchiveState extends State<_ArchiveBody> {
       // Another screen can start or stop after `current`. The consequences
       // shown for a cleanup must come from the same index as its revision.
       var status = reply;
-      if (mode == 'current' && (manager || list)) {
+      if (mode == 'current') {
         status = await widget.model.archive!({'mode': 'index'});
         if (!valid || serial != request) return;
         updateIndex(status);
@@ -275,34 +270,6 @@ class _ArchiveState extends State<_ArchiveBody> {
       ],
     ),
   );
-  Widget locked() {
-    final access = widget.model.history;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 64),
-      child: Column(
-        spacing: 16,
-        children: [
-          glyph('lock', 36),
-          Text('黑匣子 · 需要历史权限', style: type(21)),
-          note(switch (access) {
-            'requested' => '已申请 · 请在电脑「我的设备」核对本屏。其他工作站仍可使用。',
-            'denied' => '本次历史申请未通过。需要查看时可重新申请。',
-            'revoked' => '本次历史访问已结束。若需再次查看，请重新申请。',
-            'locked' => '配对和手动操控不含历史权限。请在电脑「我的设备」中单独允许本屏。',
-            _ => '历史通道未连接 · 请核对主机与显示端版本，重新连接。',
-          }),
-          if (error.isNotEmpty) note(error, warn),
-          if (const {'locked', 'denied', 'revoked'}.contains(access))
-            button(
-              access == 'locked' ? '申请查看历史' : '重新申请',
-              loading ? null : () => load('request'),
-              primary: true,
-            ),
-        ],
-      ),
-    );
-  }
-
   List<Widget> controls() => [
     Wrap(
       spacing: 10,
@@ -325,47 +292,44 @@ class _ArchiveState extends State<_ArchiveBody> {
                   if (list) unawaited(load('index'));
                 },
         ),
-        if (manager) ...[
-          button(
-            recording ? '停止记录' : '开始记录',
-            loading ||
-                    keep != null ||
-                    error.isNotEmpty ||
-                    !connected && !recording
-                ? null
-                : () => load(recording ? 'stop' : 'start'),
-            primary: true,
-          ),
-          button(
-            '保留最近 3 条',
-            loading ||
-                    keep != null ||
-                    revision == null ||
-                    truncated ||
-                    ids.length <= 3
-                ? null
-                : () => setState(() {
-                    notice = '';
-                    keep = 3;
-                  }),
-          ),
-          button(
-            '清空记录',
-            loading || keep != null || revision == null || total == 0
-                ? null
-                : () => setState(() {
-                    notice = '';
-                    keep = 0;
-                  }),
-            destructive: true,
-          ),
-        ] else
-          note('仅查看 · 管理需电脑另行授权'),
+        button(
+          recording ? '停止记录' : '开始记录',
+          loading ||
+                  keep != null ||
+                  error.isNotEmpty ||
+                  !connected && !recording
+              ? null
+              : () => load(recording ? 'stop' : 'start'),
+          primary: true,
+        ),
+        button(
+          '保留最近 3 条',
+          loading ||
+                  keep != null ||
+                  revision == null ||
+                  truncated ||
+                  ids.length <= 3
+              ? null
+              : () => setState(() {
+                  notice = '';
+                  keep = 3;
+                }),
+        ),
+        button(
+          '清空记录',
+          loading || keep != null || revision == null || total == 0
+              ? null
+              : () => setState(() {
+                  notice = '';
+                  keep = 0;
+                }),
+          destructive: true,
+        ),
       ],
     ),
     note('Windows 本机最多保留 10 条 · 开始时含本次已有缓冲，每条保留最近 61 个样点、事故片段和 100 个事件。'),
     if (truncated) note('航程超过目录显示上限，为避免误删，已禁用部分清理。', warn),
-    if (manager && revision != null && ids.length <= 3)
+    if (revision != null && ids.length <= 3)
       note('当前 ${ids.length} 条可见航程 · 至少 4 条才需要保留最近 3 条'),
     if (notice.isNotEmpty) note(notice, warn),
     if (keep != null) ...[
@@ -405,14 +369,7 @@ class _ArchiveState extends State<_ArchiveBody> {
         children: [note(error, warn), button('刷新', () => load('current'))],
       ),
     if (list && error.isEmpty) ...[
-      if (ids.isEmpty)
-        note(
-          loading
-              ? '正在读取目录'
-              : manager
-              ? '暂无可见航程 · 在连接后选择开始记录'
-              : '暂无存档 · 请在电脑或已获管理权限的设备上开始记录。',
-        ),
+      if (ids.isEmpty) note(loading ? '正在读取目录' : '暂无可见航程 · 在连接后选择开始记录'),
       for (final (i, id) in ids.indexed)
         Row(
           children: [
@@ -453,14 +410,11 @@ class _ArchiveState extends State<_ArchiveBody> {
 
   @override
   Widget build(BuildContext context) {
-    if (!permitted) return SingleChildScrollView(child: locked());
+    if (!connectedToArchive) {
+      return Center(child: note('黑匣子未连接 · 请核对主机与显示端版本并重新配对。'));
+    }
     final width = MediaQuery.sizeOf(context).width;
-    final w = Wings(
-      widget.model,
-      remote: widget.remote,
-      compact: true,
-      phone: width <= 680,
-    );
+    final w = Wings(widget.model, compact: true, phone: width <= 680);
     final points = _rows(data[incident ? 'incident' : 'history']);
     void seek(int i) => setState(() {
       frozen = true;
@@ -672,41 +626,14 @@ class _ArchiveState extends State<_ArchiveBody> {
     ];
   }
 
-  List<Widget> stats(Json s) {
-    final legs = _rows(s['legs']);
-    return [
-      line('有效连接 / 驾驶', '${clock(s['online'])} / ${clock(s['flight'])}'),
-      line(
-        '积分航程',
-        reading(
-          finite(s['distance']) == null ? null : s['distance'] / 1000,
-          unit: ' km',
-          digits: 2,
-        ),
-      ),
-      line(
-        '最快 / 峰值',
-        '${reading(s['maxSpeed'], unit: ' m/s')} / ${reading(s['peak'], unit: ' G', digits: 1)}',
-      ),
-      line(
-        '氢 / 量子消耗',
-        '${reading(s['hydrogen'], digits: 2)} / ${reading(s['quantum'], digits: 2)} 百分点',
-      ),
-      line('导弹告警', reading(s['missiles'])),
-      line('诱饵弹 / 噪声场消耗', '${reading(s['decoy'])} / ${reading(s['noise'])}'),
-      line('UEC 变化', widget.remote ? '未共享' : s['uec']?.toString() ?? '—'),
-      note('航程、时长与消耗为连续样点推算；— 表示缺少数据。'),
-      if (legs.isNotEmpty)
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: const Text('最近航段 · 起始 / 驾驶时长'),
-          children: [
-            for (final leg in legs)
-              line(_time(leg['time']), clock(leg['seconds'])),
-          ],
-        ),
-    ];
-  }
+  List<Widget> stats(Json s) => [
+    line(
+      '最快 / 峰值',
+      '${reading(s['maxSpeed'], unit: ' m/s')} / ${reading(s['peak'], unit: ' G', digits: 1)}',
+    ),
+    line('导弹告警', reading(s['missiles'])),
+    line('UEC 变化', s['uec']?.toString() ?? '—'),
+  ];
 }
 
 class _SpeedPlot extends StatelessWidget {

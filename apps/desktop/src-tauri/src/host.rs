@@ -232,8 +232,6 @@ impl Host {
     pub fn record(&self, enabled: bool) -> Result<()> {
         self.archive(
             if enabled { Query::Start } else { Query::Stop },
-            false,
-            true,
             || Some(()),
         )
         .map(|_| ())
@@ -251,8 +249,6 @@ impl Host {
                 confirmed: true,
                 revision: catalog.revision,
             },
-            false,
-            true,
             || Some(()),
         )
         .map(|_| ())
@@ -263,12 +259,10 @@ impl Host {
     pub(crate) fn archive<G>(
         &self,
         query: Query,
-        remote: bool,
-        can_manage: bool,
         authorize: impl Fn() -> Option<G>,
     ) -> Result<Value> {
         let dir = self.dir.as_deref().ok_or("记录目录不可用")?;
-        let denied = "历史权限已失效";
+        let denied = "设备连接已失效";
         let _guard = query.writes().then(|| self.recording_gate.lock().unwrap());
         // Check before stopping a writer, then again in the deletion transaction
         // after its final sample, in case a reconnect created a new segment.
@@ -295,7 +289,6 @@ impl Host {
         let current = (connected && matches!(query, Query::Current))
             .then(|| run.session.snapshot.recording(0));
         match query {
-            Query::Request => return Err("请在设备端申请"),
             Query::Start => {
                 if !connected {
                     return Err("请先连接游戏");
@@ -338,23 +331,17 @@ impl Host {
         drop(permit);
         drop(run);
         let data = match query {
-            Query::Open { id } => archive::open(dir, id)?.project(remote),
+            Query::Open { id } => archive::open(dir, id)?.project(),
             Query::Current => {
-                let mut data = current.map_or_else(|| json!({}), |c| c.project(remote));
+                let mut data = current.map_or_else(|| json!({}), |c| c.project());
                 data["recording"] = json!(recording);
                 data["connected"] = json!(connected);
                 data
             }
             Query::Index => {
                 let catalog = archive::index(dir, recording)?;
-                let mut info =
-                    json!({"recording":recording,"connected":connected,"ids":catalog.ids});
-                if can_manage {
-                    info["truncated"] = json!(catalog.truncated);
-                    info["total"] = json!(catalog.total);
-                    info["revision"] = json!(catalog.revision);
-                }
-                info
+                json!({"recording":recording,"connected":connected,"ids":catalog.ids,
+                    "truncated":catalog.truncated,"total":catalog.total,"revision":catalog.revision})
             }
             _ => unreachable!(),
         };

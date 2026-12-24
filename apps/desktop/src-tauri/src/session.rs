@@ -40,7 +40,7 @@ struct State {
     hull: Option<f64>,
     shield: Option<f64>,
     shield_paused: bool,
-    recovery: Option<f64>,
+    quantum_active: bool,
     faces: Vec<Face>,
     missile: Option<bool>,
     hit: Option<bool>,
@@ -129,6 +129,16 @@ impl State {
         let q = v.and_then(|v| v.quantum_travel.as_ref());
         let phase = q.map(|q| q.state);
         let travel = q.filter(|q| q.state == 4);
+        let quantum_navigation = seated && a.and_then(|a| a.operator_mode) == Some(8);
+        // sc-5.0.4 Viewer vehicle-quantum.ts: IDLE includes spool-up before a
+        // target is selected, but is only standby in SCM and stealth. Do not
+        // use the shield debounce here: it can outlive the drive by a second.
+        let quantum_active = match phase {
+            Some(3 | 4) => true,
+            Some(2) => !matches!(mode, Some(2 | 3)) || quantum_navigation,
+            Some(0) | None => quantum_navigation,
+            _ => false,
+        };
         let shields = v.and_then(|v| v.shields.as_ref());
         let faces = shields.map_or(&[][..], |s| s.faces.as_slice());
         let names: &[&str] = match faces.len() {
@@ -212,9 +222,8 @@ impl State {
                     low: false,
                 })
                 .collect(),
-            shield_paused: mode == Some(1)
-                || seated && a.and_then(|a| a.operator_mode) == Some(8)
-                || matches!(phase, Some(3 | 4)),
+            quantum_active,
+            shield_paused: mode == Some(1) || quantum_navigation || quantum_active,
             missile: ann.and_then(|a| warning(a.misl)),
             hit: ann.and_then(|a| warning(a.hit)),
             prox: ann.and_then(|a| warning(a.prox)),
@@ -246,7 +255,7 @@ impl State {
             "combat"
         } else if !self.seated {
             "life"
-        } else if self.in_quantum() {
+        } else if self.quantum_active {
             "quantum"
         } else {
             "flight"
@@ -259,10 +268,7 @@ impl State {
             && !self.turret
             && !self.down
             && matches!(self.gear, Some(2 | 3))
-            && !self.in_quantum()
-    }
-    fn in_quantum(&self) -> bool {
-        matches!(self.phase, Some(3 | 4))
+            && !self.quantum_active
     }
     fn airborne(&self) -> bool {
         self.landing()
@@ -278,23 +284,10 @@ impl State {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Stats {
-    online: f64,
-    flight: f64,
-    distance: Option<f64>,
     max_speed: Option<f64>,
     peak: Option<f64>,
-    hydrogen: Option<f64>,
-    quantum: Option<f64>,
     missiles: u64,
-    decoy: Option<u64>,
-    noise: Option<u64>,
     uec: Option<String>,
-    legs: Vec<Leg>,
-}
-#[derive(Serialize)]
-struct Leg {
-    time: i64,
-    seconds: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -312,7 +305,6 @@ pub struct Snapshot {
     state: State,
     alarms: Vec<String>,
     view: &'static str,
-    trip: Option<f64>,
     pub status: &'static str,
     stats: Stats,
     history: Vec<Value>,
@@ -332,7 +324,6 @@ struct Continuity {
     injury: Option<Injury>,
     cooldown: HashMap<String, i64>,
     last_quantum: Option<i64>,
-    previous_sample: Option<(i64, f64)>,
     incident_until: Option<i64>,
     ship_break: bool,
     heart_break: bool,
@@ -350,7 +341,6 @@ impl Default for Session {
                 alarms: vec![],
                 notices: vec![],
                 view: "perf",
-                trip: None,
                 status: "connecting",
                 stats: Stats::default(),
                 history: vec![],
@@ -422,7 +412,7 @@ impl Snapshot {
         }
     }
     pub fn public_input(&self) -> Value {
-        json!({"state":self.state,"view":self.view,"trip":self.trip,"status":self.status,"alarms":self.alarms,"notices":self.notices})
+        json!({"state":self.state,"view":self.view,"status":self.status,"alarms":self.alarms,"notices":self.notices})
     }
 }
 
@@ -456,7 +446,6 @@ impl Session {
         self.snapshot.alarms.clear();
         self.snapshot.notices.clear();
         self.snapshot.view = "perf";
-        self.snapshot.trip = None;
     }
     // True when a new bounded black-box sample is ready. Never sample a status heartbeat.
     pub fn accept(&mut self, raw: &TelemetryStreamResponse) -> bool {
@@ -493,7 +482,7 @@ impl Session {
         if s.revision.is_some() && s.revision == prev.revision && s.contract.is_none() {
             s.contract = prev.contract.clone();
         }
-        // A gap breaks rate estimates, not the scene or its event queue.
+        // A gap breaks sample continuity, not the scene or its event queue.
         // A local read can coalesce a leave/enter pair with identical seat labels.
         let boundary = changed
             || s.game != prev.game
@@ -507,11 +496,11 @@ impl Session {
         s.scene = prev.scene.wrapping_add(u64::from(boundary));
         if !same {
             t.last_quantum = None;
-            t.previous_sample = None;
-            snap.trip = None;
         }
-        let defense = snap.stats.update(s, &prev, time, elapsed, changed, same);
-        t.quantum(s, &prev, &mut snap.trip, time, same);
+        let defense = snap
+            .stats
+            .update(s, &prev, elapsed.is_some() && !changed, same);
+        t.update_shield_pause(s, time);
         if s.missile == Some(true) && (!same || prev.missile != Some(true)) {
             snap.stats.missiles += 1;
         }
@@ -548,14 +537,10 @@ impl Stats {
         &mut self,
         s: &State,
         prev: &State,
-        time: i64,
-        elapsed: Option<i64>,
-        changed: bool,
+        continuous_actor: bool,
         same: bool,
     ) -> Vec<String> {
-        let dt = elapsed.unwrap_or(0) as f64 / 1000.;
-        self.online += dt;
-        if elapsed.is_some() && !changed {
+        if continuous_actor {
             if let (Some(now), Some(before)) = (&s.uec, &prev.uec) {
                 let balance = |n: &str| n.parse::<i128>().unwrap_or_default();
                 self.uec = Some(
@@ -571,26 +556,15 @@ impl Stats {
             if s.g > self.peak {
                 self.peak = s.g;
             }
-            if same && prev.pilot && prev.landed == Some(false) && !self.legs.is_empty() {
-                self.legs[0].seconds += dt;
-                self.flight += dt;
-                if let Some((a, b)) = prev.speed.zip(s.speed) {
-                    *self.distance.get_or_insert(0.) += (a + b) * dt / 2.;
-                }
-            } else {
-                self.legs.insert(0, Leg { time, seconds: 0. });
-                self.legs.truncate(20);
-            }
         }
         let mut defense = vec![];
         if same {
-            for (name, before, now, total) in [
-                ("诱饵弹", prev.decoy, s.decoy, &mut self.decoy),
-                ("噪声场", prev.noise, s.noise, &mut self.noise),
+            for (name, before, now) in [
+                ("诱饵弹", prev.decoy, s.decoy),
+                ("噪声场", prev.noise, s.noise),
             ] {
                 if let Some((a, b)) = before.zip(now) {
                     let used = a.saturating_sub(b);
-                    *total.get_or_insert(0) += used;
                     if used > 0 {
                         defense.push(format!("{name} 减少 {used} · 余 {b}"));
                     }
@@ -599,38 +573,13 @@ impl Stats {
             if let Some((a, b)) = prev.hull.zip(s.hull).filter(|(a, b)| a > b) {
                 defense.push(format!("舰体下降 {:.1} 个百分点", a - b));
             }
-            for (before, now, total) in [
-                (prev.hydrogen, s.hydrogen, &mut self.hydrogen),
-                (prev.quantum, s.quantum, &mut self.quantum),
-            ] {
-                if let Some((a, b)) = before.zip(now) {
-                    *total.get_or_insert(0.) += (a - b).max(0.);
-                }
-            }
         }
         defense
     }
 }
 
 impl Continuity {
-    fn quantum(
-        &mut self,
-        s: &mut State,
-        prev: &State,
-        trip: &mut Option<f64>,
-        time: i64,
-        same: bool,
-    ) {
-        let continuing = s.in_quantum() && prev.in_quantum() && s.destination == prev.destination;
-        let arrival = s.phase == Some(5) && prev.phase == Some(4);
-        if s.quantum.is_none() || (!continuing && s.phase != Some(5)) {
-            *trip = None;
-        }
-        if same && (continuing || arrival) {
-            if let Some((a, b)) = prev.quantum.zip(s.quantum) {
-                *trip.get_or_insert(0.) += (a - b).max(0.);
-            }
-        }
+    fn update_shield_pause(&mut self, s: &mut State, time: i64) {
         if s.shield_paused {
             self.last_quantum = Some(time);
         } else if matches!(s.phase, Some(1 | 2 | 5)) {
@@ -639,16 +588,6 @@ impl Continuity {
             s.shield_paused = self
                 .last_quantum
                 .is_some_and(|p| time.saturating_sub(p) <= 1000);
-        }
-        if s.shield_paused || prev.shield_paused || s.shield.is_none() {
-            self.previous_sample = None;
-        }
-        if let Some(((at, before), now)) = self
-            .previous_sample
-            .zip(s.shield)
-            .filter(|((at, _), _)| time > *at)
-        {
-            s.recovery = Some((now - before) * 1000. / time.saturating_sub(at) as f64);
         }
     }
     fn sample(&mut self, snap: &mut Snapshot, time: i64, incident: bool) -> bool {
@@ -691,7 +630,6 @@ impl Continuity {
         if snap.history.len() > 61 {
             snap.history.remove(0);
         }
-        self.previous_sample = s.shield.map(|value| (time, value));
         true
     }
 }

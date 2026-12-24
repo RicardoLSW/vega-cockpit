@@ -191,10 +191,18 @@ void main() {
         expect(slot['proof'], device.remote!.proof);
         expect(device.screen.actions, isEmpty);
         await local.manage('grant', slot['id'], 'flight');
-        await until(() => device.screen.frame.number('speed') != null && device.screen.actions.isNotEmpty && device.screen.history == 'manage');
+        await until(
+          () =>
+              device.screen.frame.number('speed') != null &&
+              device.screen.actions.isNotEmpty &&
+              device.screen.history == 'manage',
+        );
         for (final field in ['uec', 'crime', 'player']) {
           expect(device.screen.frame.state[field], isNotNull);
-          expect(device.screen.frame.state[field], local.screen.frame.state[field]);
+          expect(
+            device.screen.frame.state[field],
+            local.screen.frame.state[field],
+          );
         }
         expect(
           device.screen.frame.number('radar'),

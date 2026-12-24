@@ -53,6 +53,13 @@ String clock(num? seconds) {
   ].map((v) => '$v'.padLeft(2, '0')).join(':');
 }
 
+String localStamp(Object? value, {bool date = false}) {
+  if (value is! int || value.abs() > 8640000000000000) return '—';
+  final at = DateTime.fromMillisecondsSinceEpoch(value);
+  String pad(int n) => n.toString().padLeft(2, '0');
+  return '${date ? '${at.year}-${pad(at.month)}-${pad(at.day)} ' : ''}${pad(at.hour)}:${pad(at.minute)}:${pad(at.second)}';
+}
+
 /// Complete Rust snapshots, never incremental patches. No derived warnings here.
 class Frame {
   const Frame(
@@ -149,11 +156,14 @@ class Frame {
         return '下降过快 · $height / $rate　请减小下降率';
       })
       .join('　·　');
+  bool get inQuantum =>
+      mode == 'startup' || mode == 'align' || mode == 'travel';
   String get mode => !seated
       ? 'empty'
       : switch (state['phase']) {
           3 => 'align',
           4 => 'travel',
+          _ when state['quantumActive'] == true => 'startup',
           _ => state['approach'] == true ? 'approach' : 'flight',
         };
   double? number(String key) {
@@ -170,7 +180,7 @@ class Frame {
     final alarms = packet['alarms'];
     return Frame(
       '实时',
-      packet['trip'] == null ? data : {...data, 'trip': packet['trip']},
+      data,
       alarms is List ? alarms.whereType<String>().toList() : const [],
       stations.containsKey(packet['view'])
           ? packet['view'] as String
@@ -301,10 +311,7 @@ class ScreenModel extends ChangeNotifier {
   // detail 04. Higher-priority combat/survival recommendations still win.
   String get station =>
       pinned ??
-      (frame.view == 'quantum' &&
-              (frame.mode == 'align' || frame.mode == 'travel')
-          ? 'flight'
-          : frame.view);
+      (frame.view == 'quantum' && frame.inQuantum ? 'flight' : frame.view);
   bool motion = true;
   bool ambient = true;
   // Count distinct displayed samples, not UI repaints or a game frame rate.

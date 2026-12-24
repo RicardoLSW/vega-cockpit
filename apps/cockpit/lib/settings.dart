@@ -140,7 +140,6 @@ class _SettingsState extends State<Settings> {
                       listenable: link.screen,
                       builder: (_, _) => ArchiveStation(
                         link.screen,
-                        remote: false,
                         key: ValueKey(link.screen.historyGeneration),
                       ),
                     ),
@@ -218,7 +217,7 @@ class _SettingsState extends State<Settings> {
         ),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('只共享给我在可信网络的设备，允许查看实时遥测，不含历史、余额和犯罪等级'),
+          title: const Text('只连接我在可信网络的设备。新版配对后可查看身份、余额、犯罪等级和分片，手动操控并管理黑匣子。'),
           value: confirmed,
           onChanged: (v) => setState(() => confirmed = v!),
         ),
@@ -283,68 +282,6 @@ class _SettingsState extends State<Settings> {
               if (d['manual'] == true) glyph('deck', 17, good),
             ],
           ),
-          if (d['history'] != null && d['history'] != 'unavailable') ...[
-            Text(switch (d['history']) {
-              'requested' => '09 · 申请查看历史，等待你确认',
-              'denied' => '09 · 已拒绝本次申请',
-              'revoked' => '09 · 历史访问已撤销',
-              'view' => '09 · 已允许查看及回放',
-              'manage' => '09 · 可查看、启停和删除本机记录',
-              _ => '09 · 历史未授权',
-            }, style: type(14, d['history'] == 'requested' ? warn : dim)),
-            Wrap(
-              spacing: 6,
-              children: [
-                if (d['history'] != 'view')
-                  action('仅允许查看历史', () => link.manage('history_view', d['id'])),
-                if (d['history'] != 'manage')
-                  _button(
-                    '允许查看与管理',
-                    link.busy
-                        ? null
-                        : () async {
-                            final ok = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: Text(
-                                  '允许 ${d['label']} ${d['proof']} 管理黑匣子？',
-                                ),
-                                content: const Text(
-                                  '仅本次配对。该设备可以查看历史、启停记录，并在设备端确认后永久删除电脑存档。不改变游戏操控权限。',
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, false),
-                                    child: const Text('取消'),
-                                  ),
-                                  FilledButton(
-                                    onPressed: () => Navigator.pop(ctx, true),
-                                    child: const Text('允许管理'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (ok == true && mounted) {
-                              await link.run(
-                                () => link.manage('history_manage', d['id']),
-                              );
-                            }
-                          },
-                  ),
-                if (const {
-                  'requested',
-                  'view',
-                  'manage',
-                }.contains(d['history']))
-                  action(
-                    d['history'] == 'requested' ? '拒绝申请' : '撤销历史',
-                    () => link.manage('history_revoke', d['id']),
-                    destructive: true,
-                  ),
-              ],
-            ),
-          ] else
-            Text('09 · 请用新版主机和显示端重新配对', style: type(14, dim)),
           Wrap(
             children: [
               action(
@@ -357,7 +294,7 @@ class _SettingsState extends State<Settings> {
         ]),
     _card([
       SelectableText(
-        '手机 / 平板连接地址：${report['origin']}\n新版网页：${report['origin']}/v3/\n旧版网页：${report['origin']}/',
+        '手机 / 平板连接地址：${report['origin']}\n浏览器：${report['origin']}/v3/',
         style: type(14),
       ),
       Text('通过可信渠道传送公开证书，核对完整 SHA-256。不要忽略网页证书警告。', style: type(14, dim)),
@@ -396,7 +333,7 @@ class _SettingsState extends State<Settings> {
     }
     return [
       Text(
-        '在 Windows 的「连接设置 → 我的设备」开启共享。请在电脑核对设备并确认本次手动操控。不要在此输入游戏口令。',
+        '在 Windows 的「连接设置 → 我的设备」开启共享。请在电脑核对设备，确认后可使用全部工作站。不要在此输入游戏口令。',
         style: type(15, dim),
       ),
       if (!kIsWeb) ...[
@@ -630,7 +567,7 @@ class _SettingsState extends State<Settings> {
                             ),
                           ),
                         Text(
-                          '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。操控只在本次明确授权后可用，不含历史权限。',
+                          '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。新版配对后可手动操控并管理黑匣子。',
                           style: type(13, dim),
                         ),
                         Align(
@@ -769,7 +706,7 @@ class ReviewDevice extends StatelessWidget {
     ),
     Text(
       capable
-          ? '配对后，$label可查看实时数据并手动操控游戏，不影响其他设备。仅本次会话有效，最长 8 小时，可从托盘断开。'
+          ? '确认后，$label可查看与电脑相同的遥测（含身份、余额、犯罪等级和分片）、手动操控游戏并管理黑匣子（含删除电脑存档）。仅本次会话有效，最长 8 小时，可从托盘断开。'
           : '$label只能查看实时数据，不能操控游戏。要使用 07，请在电脑主动连接游戏，再用新版客户端配对。',
       style: type(15, dim),
     ),

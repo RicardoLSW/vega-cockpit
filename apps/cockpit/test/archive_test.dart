@@ -19,7 +19,13 @@ const data = {
       'alarms': ['舰体受击'],
     },
   ],
-  'stats': {'missiles': 0, 'uec': '99001', 'distance': 80, 'flight': 4, 'hydrogen': 3},
+  'stats': {
+    'missiles': 0,
+    'uec': '99001',
+    'distance': 80,
+    'flight': 4,
+    'hydrogen': 3,
+  },
   'log': [
     {'time': 3000, 'kind': '角色', 'text': '角色倒地'},
   ],
@@ -478,7 +484,14 @@ void main() {
         ..setMotion(false)
         ..setHistory('manage');
       screen.archive = (query) async {
-        if (query['mode'] == 'index') return {'ids': <int>[], 'total': 0, 'recording': false};
+        if (query['mode'] == 'index') {
+          return {
+            'ids': <int>[],
+            'total': 0,
+            'recording': false,
+            'connected': true,
+          };
+        }
         expect(query['mode'], 'current');
         reads++;
         return {...data, 'connected': true};
