@@ -620,7 +620,7 @@ async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query
         return deny.into_response();
     }
     let revision = header_value(&headers, "x-vega-history").parse::<u32>().ok();
-    let (host, id, slot) = {
+    let (host, id, slot, can_manage) = {
         let mut book = hub.book.lock().unwrap();
         let now = Instant::now();
         let Some(d) = book.cockpit(key(&headers, COCKPIT), now).filter(|d| {
@@ -646,7 +646,7 @@ async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query
         let Ok(slot) = d.history_slots.try_acquire_owned() else {
             return StatusCode::TOO_MANY_REQUESTS.into_response();
         };
-        (host, d.id, slot)
+        (host, d.id, slot, d.history == History::Manage)
     };
     let writes = query.writes();
     let result = tokio::task::spawn_blocking(move || {
@@ -664,7 +664,7 @@ async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query
                 })
                 .then_some(book)
         };
-        host.archive(query, true, allowed)
+        host.archive(query, true, can_manage, allowed)
     })
     .await;
     match result {

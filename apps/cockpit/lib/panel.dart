@@ -146,9 +146,11 @@ class Panel extends StatelessWidget {
                                       deckStore,
                                     ),
                                   );
-                                  // 07 owns its scroll view so the phone receipt stays
-                                  // outside it, directly above the shared navigation.
-                                  if (id == 'deck') return content;
+                                  // Station-owned scrolling keeps 07 receipts and the
+                                  // 09 replay bar outside the scrollable content.
+                                  if (id == 'deck' || id == 'archive') {
+                                    return content;
+                                  }
                                   return SingleChildScrollView(
                                     key: ValueKey((id, model.alarmVisit)),
                                     child: content,

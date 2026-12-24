@@ -62,6 +62,12 @@ class _ArchiveState extends State<_ArchiveBody> {
   int request = 0;
   int cursor = 0;
   int? keep, saved;
+  int total = 0;
+  bool truncated = false;
+  String? revision;
+  String notice = '';
+  final scroll = ScrollController();
+  final selectedRow = GlobalKey();
   String error = '';
   bool readInterrupted = false;
   Timer? timer;
@@ -76,7 +82,6 @@ class _ArchiveState extends State<_ArchiveBody> {
             !TickerMode.valuesOf(context).enabled ||
             loading ||
             polling ||
-            keep != null ||
             (error.isNotEmpty && !readInterrupted)) {
           return;
         }
@@ -88,6 +93,7 @@ class _ArchiveState extends State<_ArchiveBody> {
   @override
   void dispose() {
     timer?.cancel();
+    scroll.dispose();
     super.dispose();
   }
 
@@ -95,6 +101,43 @@ class _ArchiveState extends State<_ArchiveBody> {
     data = const {};
     saved = null;
     connected = more = frozen = incident = table = list = false;
+  }
+
+  void invalidateScope() {
+    keep = null;
+    revision = null;
+    total = 0;
+    truncated = false;
+  }
+
+  void updateIndex(Json info) {
+    ids = (info['ids'] as List).whereType<int>().toList();
+    if (!manager) return;
+    if (keep != null && info['revision'] != revision) {
+      invalidateScope();
+      notice = '目录或记录状态已变化，请重新确认清理范围。';
+    }
+    truncated = info['truncated'] == true;
+    revision = info['revision'] as String?;
+    total = info['total'] as int? ?? 0;
+  }
+
+  void cancelCleanup() {
+    setState(() {
+      keep = null;
+      notice = '';
+    });
+    unawaited(load(frozen ? 'index' : 'current'));
+  }
+
+  void returnLive() {
+    if (scroll.hasClients) scroll.jumpTo(0);
+    setState(() {
+      reset();
+      keep = null;
+      notice = '';
+    });
+    unawaited(load('current'));
   }
 
   Future<void> load(
@@ -117,17 +160,17 @@ class _ArchiveState extends State<_ArchiveBody> {
       if (!valid || serial != request) return;
       // Refresh the directory only while visible. Do not let an older poll
       // replace an explicitly selected record or supersede a write reply.
-      if (refresh && mode == 'current' && list) {
+      if (mode == 'current' && (manager || list)) {
         final index = await widget.model.archive!({'mode': 'index'});
         if (!valid || serial != request) return;
-        if (list) ids = (index['ids'] as List).whereType<int>().toList();
+        if (manager || list) updateIndex(index);
       }
       readInterrupted = false;
       error = '';
       if (reply['recording'] is bool) recording = reply['recording'];
       if (reply['connected'] is bool) connected = reply['connected'];
-      if (reply['ids'] case final List index) {
-        ids = index.whereType<int>().toList();
+      if (mode == 'index') {
+        updateIndex(reply);
         if (saved != null && !ids.contains(saved)) {
           reset();
           error = '存档已被移除，请刷新';
@@ -144,11 +187,18 @@ class _ArchiveState extends State<_ArchiveBody> {
       }
       if (mode == 'trim') {
         reset();
-        ids = const [];
+        notice = '清理完成 · 已停止记录';
       }
-      if (mode == 'start' || mode == 'stop') list = false;
+      if (mode == 'start' || mode == 'stop' || mode == 'trim') {
+        invalidateScope();
+        ids = const [];
+        list = false;
+        if (mode != 'trim') notice = '';
+      }
     } catch (e) {
       if (!valid || serial != request) return;
+      notice = keep == null ? '' : '无法核对清理范围，请重新确认。';
+      invalidateScope();
       readInterrupted = refresh;
       if (refresh) {
         // Never present a missed live read as current. A deliberately frozen
@@ -215,14 +265,16 @@ class _ArchiveState extends State<_ArchiveBody> {
           glyph('lock', 36),
           Text('黑匣子 · 需要历史权限', style: type(21)),
           note(switch (access) {
-            'requested' => '已申请 · 请在电脑「我的设备」核对本屏，单独允许查看或管理。',
+            'requested' => '已申请 · 请在电脑「我的设备」核对本屏。其他工作站仍可使用。',
+            'denied' => '本次历史申请未通过。需要查看时可重新申请。',
+            'revoked' => '本次历史访问已结束。若需再次查看，请重新申请。',
             'locked' => '配对和手动操控不含历史权限。请在电脑「我的设备」中单独允许本屏。',
             _ => '历史通道未连接 · 请核对主机与显示端版本，重新连接。',
           }),
           if (error.isNotEmpty) note(error, warn),
-          if (access == 'locked')
+          if (const {'locked', 'denied', 'revoked'}.contains(access))
             button(
-              '申请查看历史',
+              access == 'locked' ? '申请查看历史' : '重新申请',
               loading ? null : () => load('request'),
               primary: true,
             ),
@@ -246,7 +298,7 @@ class _ArchiveState extends State<_ArchiveBody> {
         ),
         button(
           list ? '收起存档' : '查看存档',
-          loading
+          loading || keep != null
               ? null
               : () {
                   setState(() => list = !list);
@@ -256,15 +308,35 @@ class _ArchiveState extends State<_ArchiveBody> {
         if (manager) ...[
           button(
             recording ? '停止记录' : '开始记录',
-            loading || error.isNotEmpty || !connected && !recording
+            loading ||
+                    keep != null ||
+                    error.isNotEmpty ||
+                    !connected && !recording
                 ? null
                 : () => load(recording ? 'stop' : 'start'),
             primary: true,
           ),
-          button('保留最近 3 条', loading ? null : () => setState(() => keep = 3)),
+          button(
+            '保留最近 3 条',
+            loading ||
+                    keep != null ||
+                    revision == null ||
+                    truncated ||
+                    ids.length <= 3
+                ? null
+                : () => setState(() {
+                    notice = '';
+                    keep = 3;
+                  }),
+          ),
           button(
             '清空记录',
-            loading ? null : () => setState(() => keep = 0),
+            loading || keep != null || revision == null || total == 0
+                ? null
+                : () => setState(() {
+                    notice = '';
+                    keep = 0;
+                  }),
             destructive: true,
           ),
         ] else
@@ -272,20 +344,36 @@ class _ArchiveState extends State<_ArchiveBody> {
       ],
     ),
     note('Windows 本机最多保留 10 条 · 开始时含本次已有缓冲，每条保留最近 61 个样点、事故片段和 100 个事件。'),
+    if (truncated) note('航程超过目录显示上限，为避免误删，已禁用部分清理。', warn),
+    if (manager && revision != null && ids.length <= 3)
+      note('当前 ${ids.length} 条可见航程 · 至少 4 条才需要保留最近 3 条'),
+    if (notice.isNotEmpty) note(notice, warn),
     if (keep != null) ...[
       note(
-        '停止记录并永久删除${keep == 0 ? '全部存档' : '最近 3 条以外的存档'}？包括旧版记录，无法撤销。',
+        keep == 0
+            ? '${recording ? '停止记录并' : ''}永久删除全部 $total 条，保留 0 条？含 ${ids.length} 条可见航程和 ${total - ids.length} 条未列出记录（含旧版模拟记录），无法撤销。'
+            : '${recording ? '停止记录并' : ''}保留 3 条可见航程，删除 ${ids.length - 3} 条较早航程？未列出记录不变，无法撤销。',
         danger,
       ),
       Wrap(
         spacing: 12,
         children: [
-          button('取消', () => setState(() => keep = null)),
-          button('确认删除', () {
-            final n = keep;
-            keep = null;
-            unawaited(load('trim', {'keep': n, 'confirmed': true}));
-          }, destructive: true),
+          button('取消', cancelCleanup),
+          button(
+            '确认删除',
+            loading
+                ? null
+                : () {
+                    final scope = {
+                      'keep': keep,
+                      'confirmed': true,
+                      'revision': revision,
+                    };
+                    keep = null;
+                    unawaited(load('trim', scope));
+                  },
+            destructive: true,
+          ),
         ],
       ),
     ],
@@ -295,24 +383,56 @@ class _ArchiveState extends State<_ArchiveBody> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [note(error, warn), button('刷新', () => load('current'))],
       ),
-    if (list) ...[
-      if (ids.isEmpty) note(loading ? '正在读取目录' : '暂无存档 · 在连接后选择开始记录'),
+    if (list && error.isEmpty) ...[
+      if (ids.isEmpty)
+        note(
+          loading
+              ? '正在读取目录'
+              : manager
+              ? '暂无可见航程 · 在连接后选择开始记录'
+              : '暂无存档 · 请在电脑或已获管理权限的设备上开始记录。',
+        ),
       for (final (i, id) in ids.indexed)
         Row(
           children: [
             Expanded(child: note(_time(id, date: true))),
             button(
               '回放 ${i + 1}',
-              loading ? null : () => load('open', {'id': id}),
+              loading || keep != null ? null : () => load('open', {'id': id}),
             ),
           ],
         ),
     ],
   ];
 
+  Widget replayBar(Json? point) => Material(
+    color: const Color(0xff30241d),
+    borderRadius: BorderRadius.circular(14),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      child: Row(
+        spacing: 10,
+        children: [
+          const Icon(Icons.history, color: warn),
+          Expanded(
+            child: Wrap(
+              spacing: 16,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(incident ? '历史回放 · 事故' : '历史回放', style: type(18, warn)),
+                Text('样点 ${_time(point?['time'])}', style: type(15)),
+              ],
+            ),
+          ),
+          button('返回实时', loading ? null : returnLive, primary: true),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    if (!permitted) return locked();
+    if (!permitted) return SingleChildScrollView(child: locked());
     final width = MediaQuery.sizeOf(context).width;
     final w = Wings(
       widget.model,
@@ -326,46 +446,19 @@ class _ArchiveState extends State<_ArchiveBody> {
       cursor = i;
     });
     final replay = column([
-      w.cap('log', saved == null ? '本次会话' : '存档 · ${_time(saved, date: true)}'),
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                frozen ? Icons.history : Icons.timeline,
-                color: frozen ? warn : ice,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                frozen
-                    ? '历史回放${incident ? ' · 事故' : ''}'
-                    : connected
-                    ? '实时采样'
-                    : '暂无实时数据',
-                style: type(22, frozen ? warn : ink),
-              ),
-            ],
-          ),
-          if (frozen)
-            button(
-              '返回实时',
-              loading
-                  ? null
-                  : () {
-                      setState(reset);
-                      unawaited(load('current'));
-                    },
-              primary: true,
-            )
-          else if (points.isNotEmpty)
-            button('冻结回放', () => seek(points.length - 1), primary: true),
-        ],
-      ),
-      if (frozen) note('仅检查样点 · 不触发动作或播报。顶栏告警仍为实时。', warn),
+      w.cap('log', saved == null ? '本次会话' : '建档 · ${_time(saved, date: true)}'),
+      if (frozen)
+        note('仅检查样点 · 不触发动作或播报。顶栏告警仍为实时。', warn)
+      else
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(connected ? '实时采样' : '暂无实时数据', style: type(22)),
+            if (points.isNotEmpty)
+              button('冻结回放', () => seek(points.length - 1), primary: true),
+          ],
+        ),
       if (points.isNotEmpty) ...[
         _SpeedPlot(points, cursor, seek),
         Wrap(
@@ -374,7 +467,10 @@ class _ArchiveState extends State<_ArchiveBody> {
           children: [
             button(
               table ? '收起样本' : '样本表',
-              () => setState(() => table = !table),
+              () => setState(() {
+                table = !table;
+                if (table) frozen = true;
+              }),
             ),
             if (_rows(data['incident']).isNotEmpty)
               button(
@@ -391,15 +487,27 @@ class _ArchiveState extends State<_ArchiveBody> {
             if (frozen) button('回到末帧', () => seek(points.length - 1)),
           ],
         ),
-        if (table)
-          for (final (i, p) in points.indexed)
+        if (table) ...[
+          for (final (i, p) in points.indexed) ...[
             TextButton(
-              onPressed: () => seek(i),
+              key: i == cursor ? selectedRow : null,
+              onPressed: () {
+                seek(i);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final row = selectedRow.currentContext;
+                  if (valid && row != null) {
+                    Scrollable.ensureVisible(row, alignment: 0.08);
+                  }
+                });
+              },
               child: Text(
                 '${i == cursor ? '› ' : ''}${_time(p['time'])}　${reading(p['speed'], unit: ' m/s')}　${p['break'] == true ? '段首' : ''}',
               ),
             ),
-        ...details(points[cursor]),
+            if (i == cursor) ...details(p),
+          ],
+        ] else
+          ...details(points[cursor]),
       ] else
         note('暂无采样 · 连接后等待有效帧，或查看电脑存档。'),
     ]);
@@ -408,24 +516,33 @@ class _ArchiveState extends State<_ArchiveBody> {
       w.cap('flight', '航程统计', null, '会话累计'),
       ...stats(data['stats'] as Json? ?? const {}),
     ]);
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 24),
-      child: column([
-        ...controls(),
-        if (width >= 820)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: width * .045,
-            children: [
-              Expanded(flex: 6, child: replay),
-              Expanded(flex: 5, child: summary),
-            ],
-          )
-        else ...[
-          replay,
-          summary,
-        ],
-      ]),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (frozen) replayBar(points.isEmpty ? null : points[cursor]),
+        Expanded(
+          child: SingleChildScrollView(
+            controller: scroll,
+            padding: const EdgeInsets.only(top: 10, bottom: 24),
+            child: column([
+              ...controls(),
+              if (width >= 820)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: width * .045,
+                  children: [
+                    Expanded(flex: 6, child: replay),
+                    Expanded(flex: 5, child: summary),
+                  ],
+                )
+              else ...[
+                replay,
+                summary,
+              ],
+            ]),
+          ),
+        ),
+      ],
     );
   }
 
@@ -474,7 +591,16 @@ class _ArchiveState extends State<_ArchiveBody> {
   List<Widget> events(Wings wings) {
     final log = _rows(data['log']);
     return [
-      wings.cap('clock', '事件时间轴', null, '新 → 旧'),
+      wings.cap(
+        'clock',
+        saved != null
+            ? '存档事件'
+            : frozen
+            ? '已冻结事件'
+            : '事件时间轴',
+        null,
+        '新 → 旧',
+      ),
       if (log.isEmpty) note('暂无事件'),
       for (final e in log.take(more ? 100 : 4))
         Row(
@@ -540,8 +666,10 @@ class _SpeedPlot extends StatelessWidget {
   Widget build(BuildContext context) {
     final speeds = rows.map((p) => finite(p['speed'])).toList();
     final breaks = <int>{};
+    bool ordered = true;
     for (int i = 1; i < rows.length; i++) {
       final from = rows[i - 1]['time'], to = rows[i]['time'];
+      if (from is! int || to is! int || to <= from) ordered = false;
       if (rows[i]['break'] == true ||
           from is! int ||
           to is! int ||
@@ -556,6 +684,16 @@ class _SpeedPlot extends StatelessWidget {
         .ceilToDouble();
     String speed(int i) => reading(speeds[i], unit: ' m/s');
     String label(int i) => '${_time(rows[i]['time'])} · ${speed(i)}';
+    final at = rows[index]['time'], end = rows.last['time'];
+    final age =
+        ordered &&
+            at is int &&
+            end is int &&
+            end >= at &&
+            end <= 8640000000000000 &&
+            at > 0
+        ? (end - at) / 1000
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -565,11 +703,13 @@ class _SpeedPlot extends StatelessWidget {
           children: [
             Text(speed(index), style: type(30)),
             Text(
-              '${_time(rows[index]['time'])}　${index + 1} / ${rows.length}',
+              '样点 ${_time(at)}　${index + 1} / ${rows.length}',
               style: type(16),
             ),
           ],
         ),
+        if (age != null)
+          Text('距末帧 ${reading(age, digits: 1)} 秒', style: type(13, dim)),
         if (speeds.any((n) => n != null))
           Row(
             spacing: 10,

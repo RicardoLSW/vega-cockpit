@@ -35,6 +35,9 @@ void main() {
         ..setHistory('manage');
       addTearDown(screen.dispose);
       screen.archive = (_) async => {
+        'ids': [1000],
+        'total': 1,
+        'revision': 'bench',
         'history': [
           for (int i = 0; i < 61; i++)
             {'time': 1800000000000 + 1000 * i, 'speed': i, 'shield': 0},
@@ -84,7 +87,9 @@ void main() {
         return {
           'recording': recording,
           'connected': connected,
-          'ids': [1000],
+          'ids': [1000, 900, 800, 700],
+          'total': 5,
+          'revision': 'four-visible',
           if (connected) ...data,
         };
       };
@@ -115,7 +120,12 @@ void main() {
       await choose('保留最近 3 条');
       expect(trim, isNull);
       await choose('确认删除');
-      expect(trim, {'mode': 'trim', 'keep': 3, 'confirmed': true});
+      expect(trim, {
+        'mode': 'trim',
+        'keep': 3,
+        'confirmed': true,
+        'revision': 'four-visible',
+      });
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -177,11 +187,12 @@ void main() {
         ..setHistory('manage');
       addTearDown(screen.dispose);
       var ids = [4, 3, 2];
-      var online = true, samples = 0;
+      var online = true, samples = 0, failed = false;
       final deletes = <Json>[];
       screen.archive = (q) async {
+        if (failed) throw TimeoutException('synthetic');
         if (q['mode'] == 'trim') deletes.add(q);
-        if (q['mode'] == 'current')
+        if (q['mode'] == 'current') {
           return {
             'connected': online,
             'recording': true,
@@ -190,6 +201,7 @@ void main() {
                 {'time': 1000, 'speed': ++samples},
               ],
           };
+        }
         return {
           'ids': ids,
           'total': ids.length + 2,
@@ -242,6 +254,17 @@ void main() {
       expect(find.text('确认删除'), findsNothing);
       expect(find.textContaining('重新确认'), findsOneWidget);
       expect(deletes, isEmpty);
+      await press('冻结回放');
+      await press('清空记录');
+      await press('返回实时');
+      expect(find.text('确认删除'), findsNothing);
+      await press('清空记录');
+      failed = true;
+      await tick();
+      expect(find.textContaining('目录或记录状态已变化'), findsNothing);
+      expect(find.text('确认删除'), findsNothing);
+      failed = false;
+      await tick();
       await press('清空记录');
       screen.setHistory('revoked');
       await tester.pumpAndSettle();
@@ -393,6 +416,8 @@ void main() {
           'open' => late.future,
           _ => {
             'ids': [1000],
+            'total': 1,
+            'revision': 'one-visible',
             'recording': false,
           },
         };

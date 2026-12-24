@@ -107,7 +107,7 @@ impl Bridge {
                 let owner = self.deck.as_ref().ok_or("请在电脑主动连接游戏")?;
                 return Ok(Deck::submit(Arc::downgrade(owner), command).await);
             }
-            Request::Archive { query } => return host.archive(query, false, || Some(())),
+            Request::Archive { query } => return host.archive(query, false, true, || Some(())),
             Request::Forget => host.link.forget()?,
             Request::Disconnect => {
                 host.switch(Selection::Disconnect)?;

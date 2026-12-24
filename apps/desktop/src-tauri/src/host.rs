@@ -233,17 +233,26 @@ impl Host {
         self.archive(
             if enabled { Query::Start } else { Query::Stop },
             false,
+            true,
             || Some(()),
         )
         .map(|_| ())
     }
     pub fn clear(&self) -> Result<()> {
+        // Legacy Tauri already confirms a full purge in its own window.
+        let recording = self.run.lock().unwrap().writer.is_some();
+        let catalog = archive::index(self.dir.as_deref().ok_or("记录目录不可用")?, recording)?;
+        if catalog.total == 0 {
+            return Ok(());
+        }
         self.archive(
             Query::Trim {
                 keep: 0,
                 confirmed: true,
+                revision: catalog.revision,
             },
             false,
+            true,
             || Some(()),
         )
         .map(|_| ())
@@ -255,11 +264,27 @@ impl Host {
         &self,
         query: Query,
         remote: bool,
+        can_manage: bool,
         authorize: impl Fn() -> Option<G>,
     ) -> Result<Value> {
         let dir = self.dir.as_deref().ok_or("记录目录不可用")?;
         let denied = "历史权限已失效";
         let _guard = query.writes().then(|| self.recording_gate.lock().unwrap());
+        // Check before stopping a writer, then again in the deletion transaction
+        // after its final sample, in case a reconnect created a new segment.
+        if let Query::Trim {
+            keep,
+            confirmed: true,
+            revision,
+        } = &query
+        {
+            let recording = {
+                let run = self.run.lock().unwrap();
+                let _permit = authorize().ok_or(denied)?;
+                run.writer.is_some()
+            };
+            archive::index(dir, recording)?.validate(*keep, revision)?;
+        }
         let mut run = self.run.lock().unwrap();
         let permit = authorize().ok_or(denied)?;
         if run.exiting {
@@ -294,6 +319,7 @@ impl Host {
             | Query::Trim {
                 keep: 0 | 3,
                 confirmed: true,
+                ..
             } => {
                 let writer = run.take_writer();
                 drop(permit);
@@ -301,8 +327,8 @@ impl Host {
                 if let Some((writer, last)) = writer {
                     writer.finish(last)?;
                 }
-                if let Query::Trim { keep, .. } = query {
-                    archive::trim(dir, keep, authorize)?;
+                if let Query::Trim { keep, revision, .. } = query {
+                    archive::trim(dir, keep, &revision, recording, authorize)?;
                 }
                 return Ok(json!({"recording":false}));
             }
@@ -320,7 +346,15 @@ impl Host {
                 data
             }
             Query::Index => {
-                json!({"recording":recording,"connected":connected,"ids":archive::index(dir)?})
+                let catalog = archive::index(dir, recording)?;
+                let mut info =
+                    json!({"recording":recording,"connected":connected,"ids":catalog.ids});
+                if can_manage {
+                    info["truncated"] = json!(catalog.truncated);
+                    info["total"] = json!(catalog.total);
+                    info["revision"] = json!(catalog.revision);
+                }
+                info
             }
             _ => unreachable!(),
         };

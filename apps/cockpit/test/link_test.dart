@@ -208,6 +208,11 @@ void main() {
       await archive(tablet, 'request');
       await local.manage('details');
       expect(local.sharing!['devices'][0]['history'], 'requested');
+      await local.manage('history_revoke', id);
+      await until(() => tablet.screen.history == 'denied');
+      expect(tablet.screen.actions, isNotEmpty);
+      await archive(tablet, 'request');
+      await until(() => tablet.screen.history == 'requested');
       await local.manage('history_manage', id);
       await local.manage('history_view', browserId);
       await until(
@@ -253,6 +258,8 @@ void main() {
       expect((await archive(tablet, 'stop'))['recording'], false);
       final ledger = await archive(browser, 'index');
       expect(ledger.containsKey('history'), false);
+      expect(ledger.containsKey('revision'), false);
+      expect(ledger.containsKey('total'), false);
       final record = (ledger['ids'] as List).single;
       final args = {'id': record};
       final replay = await archive(browser, 'open', args);
@@ -285,13 +292,17 @@ void main() {
         archive(tablet, 'trim', {'keep': 0}),
         throwsA(isA<LinkError>()),
       );
-      final purge = {'keep': 0, 'confirmed': true};
+      final purge = {
+        'keep': 0,
+        'confirmed': true,
+        'revision': (await archive(tablet, 'index'))['revision'],
+      };
       await expectLater(
         archive(browser, 'trim', purge),
         throwsA(isA<LinkError>()),
       );
       await local.manage('history_revoke', id);
-      await until(() => tablet.screen.history == 'locked');
+      await until(() => tablet.screen.history == 'revoked');
       await expectLater(
         archive(tablet, 'open', args),
         throwsA(isA<LinkError>()),
@@ -301,7 +312,30 @@ void main() {
       await local.manage('history_manage', browserId);
       await until(() => browser.screen.history == 'manage');
       expect((await archive(browser, 'index'))['ids'], [record]);
-      expect((await archive(browser, 'trim', purge))['recording'], false);
+      await expectLater(
+        archive(browser, 'trim', {'keep': 0, 'confirmed': true}),
+        throwsA(isA<LinkError>()),
+      );
+      await expectLater(
+        archive(browser, 'trim', {...purge, 'keep': 3}),
+        throwsA(isA<LinkError>()),
+      );
+      expect((await archive(local, 'start'))['recording'], true);
+      // A stale purge must not even stop another screen's new writer.
+      await expectLater(
+        archive(browser, 'trim', purge),
+        throwsA(isA<LinkError>()),
+      );
+      final updated = await archive(browser, 'index');
+      expect(updated['recording'], true);
+      expect(updated['ids'], hasLength(2));
+      expect(
+        (await archive(browser, 'trim', {
+          ...purge,
+          'revision': updated['revision'],
+        }))['recording'],
+        false,
+      );
       expect((await archive(browser, 'index'))['ids'], isEmpty);
       await expectLater(
         archive(local, 'open', args),

@@ -134,7 +134,7 @@ class _SettingsState extends State<Settings> {
               child: Scaffold(
                 appBar: AppBar(title: const Text('09 · 本机存档')),
                 body: SafeArea(
-                  child: SingleChildScrollView(
+                  child: Padding(
                     padding: const EdgeInsets.all(18),
                     child: ListenableBuilder(
                       listenable: link.screen,
@@ -286,6 +286,8 @@ class _SettingsState extends State<Settings> {
           if (d['history'] != null && d['history'] != 'unavailable') ...[
             Text(switch (d['history']) {
               'requested' => '09 · 申请查看历史，等待你确认',
+              'denied' => '09 · 已拒绝本次申请',
+              'revoked' => '09 · 历史访问已撤销',
               'view' => '09 · 已允许查看及回放',
               'manage' => '09 · 可查看、启停和删除本机记录',
               _ => '09 · 历史未授权',
@@ -329,7 +331,11 @@ class _SettingsState extends State<Settings> {
                             }
                           },
                   ),
-                if (d['history'] != 'locked')
+                if (const {
+                  'requested',
+                  'view',
+                  'manage',
+                }.contains(d['history']))
                   action(
                     d['history'] == 'requested' ? '拒绝申请' : '撤销历史',
                     () => link.manage('history_revoke', d['id']),

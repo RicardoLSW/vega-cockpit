@@ -25,6 +25,8 @@ pub(super) enum History {
     Unavailable,
     Locked,
     Requested,
+    Denied,
+    Revoked,
     View,
     Manage,
 }
@@ -201,10 +203,18 @@ impl Book {
                 return Err("请先用新版客户端完成配对");
             }
             d.history = match action {
-                "history_request" if d.history == History::Locked => History::Requested,
+                "history_request"
+                    if matches!(
+                        d.history,
+                        History::Locked | History::Denied | History::Revoked
+                    ) =>
+                {
+                    History::Requested
+                }
                 "history_view" => History::View,
                 "history_manage" => History::Manage,
-                "history_revoke" => History::Locked,
+                "history_revoke" if d.history == History::Requested => History::Denied,
+                "history_revoke" if d.history.allows(false) => History::Revoked,
                 _ => return Err("不可用的历史授权"),
             };
             // Do not reset the current panel or its independent 07 lease.

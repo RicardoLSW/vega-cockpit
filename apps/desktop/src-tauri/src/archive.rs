@@ -3,6 +3,7 @@ use crate::session::Snapshot;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 
@@ -25,10 +26,16 @@ pub(crate) enum Query {
     Request,
     Index,
     Current,
-    Open { id: i64 },
+    Open {
+        id: i64,
+    },
     Start,
     Stop,
-    Trim { keep: u8, confirmed: bool },
+    Trim {
+        keep: u8,
+        confirmed: bool,
+        revision: String,
+    },
 }
 impl Query {
     pub fn writes(&self) -> bool {
@@ -55,14 +62,71 @@ fn connect(dir: &Path) -> Result<Connection, &'static str> {
     Ok(db)
 }
 
-pub fn index(dir: &Path) -> Result<Vec<i64>, &'static str> {
+pub struct Catalog {
+    pub ids: Vec<i64>,
+    pub total: usize,
+    pub truncated: bool,
+    pub revision: String,
+}
+
+impl Catalog {
+    // One definition of visibility for both the picker and the delete plan.
+    // Bind consent to membership and recording state, not changing samples.
+    fn read(db: &Connection, recording: bool) -> Result<Self, &'static str> {
+        let mut query = db
+            .prepare(
+                "SELECT id, CASE WHEN length(CAST(body AS BLOB)) <= 131072 AND json_valid(body)
+             THEN json_type(body,'$.simulated')='false' AND json_extract(body,'$.id')=id
+                  AND json_type(body,'$.history')='array' AND json_type(body,'$.log')='array'
+             ELSE 0 END FROM recordings ORDER BY id DESC",
+            )
+            .map_err(|_| IO_ERROR)?;
+        let mut rows = query.query([]).map_err(|_| IO_ERROR)?;
+        let mut ids = Vec::new();
+        let mut total = 0;
+        let mut truncated = false;
+        let mut digest = Sha256::new();
+        digest.update([recording as u8]);
+        while let Some(row) = rows.next().map_err(|_| IO_ERROR)? {
+            let id: i64 = row.get(0).map_err(|_| IO_ERROR)?;
+            let visible = row.get::<_, Option<bool>>(1).map_err(|_| IO_ERROR)? == Some(true);
+            total += 1;
+            digest.update(id.to_be_bytes());
+            digest.update([visible as u8]);
+            if visible {
+                if ids.len() < 10 {
+                    ids.push(id);
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+        Ok(Self {
+            ids,
+            total,
+            truncated,
+            revision: format!("{:x}", digest.finalize()),
+        })
+    }
+    pub fn validate(&self, keep: u8, expected: &str) -> WriteResult {
+        if self.revision != expected {
+            return Err("存档目录或记录状态已变化，请刷新后重新确认");
+        }
+        match keep {
+            0 if self.total > 0 => Ok(()),
+            3 if self.truncated => Err("目录超出显示上限，已禁止部分清理"),
+            3 if self.ids.len() > 3 => Ok(()),
+            _ => Err("没有符合此范围的待删航程"),
+        }
+    }
+}
+
+pub fn index(dir: &Path, recording: bool) -> Result<Catalog, &'static str> {
     let mut db = connect(dir)?;
     let tx = transaction(&mut db)?;
-    let ids = tx.prepare("SELECT id FROM recordings WHERE json_valid(body) AND json_extract(body,'$.simulated')=0 ORDER BY id DESC LIMIT 10")
-        .map_err(|_| IO_ERROR)?.query_map([], |r| r.get(0)).map_err(|_| IO_ERROR)?
-        .collect::<rusqlite::Result<_>>().map_err(|_| IO_ERROR)?;
+    let catalog = Catalog::read(&tx, recording)?;
     tx.commit().map_err(|_| IO_ERROR)?;
-    Ok(ids)
+    Ok(catalog)
 }
 
 pub fn open(dir: &Path, id: i64) -> Result<Recording, &'static str> {
@@ -198,12 +262,29 @@ fn store(
 }
 // Do the potentially slow delete in a private transaction. Revocation during
 // that work rolls it back; hold the permission guard only through commit.
-pub fn trim<G>(dir: &Path, keep: u8, authorize: impl FnOnce() -> Option<G>) -> WriteResult {
+pub fn trim<G>(
+    dir: &Path,
+    keep: u8,
+    expected: &str,
+    was_recording: bool,
+    authorize: impl FnOnce() -> Option<G>,
+) -> WriteResult {
     let mut db = connect(dir)?;
     let tx = transaction(&mut db)?;
+    let catalog = Catalog::read(&tx, was_recording)?;
+    catalog.validate(keep, expected)?;
     tx.pragma_update(None, "secure_delete", true)
         .map_err(|_| IO_ERROR)?;
-    tx.execute("DELETE FROM recordings WHERE id NOT IN (SELECT id FROM recordings ORDER BY id DESC LIMIT ?1)",[keep]).map_err(|_|IO_ERROR)?;
+    if keep == 0 {
+        // Only the explicitly labelled full purge includes hidden legacy rows.
+        tx.execute("DELETE FROM recordings", [])
+            .map_err(|_| IO_ERROR)?;
+    } else {
+        for id in &catalog.ids[3..] {
+            tx.execute("DELETE FROM recordings WHERE id=?1", [id])
+                .map_err(|_| IO_ERROR)?;
+        }
+    }
     let _permit = authorize().ok_or("历史授权变更，已停止记录，未清理存档")?;
     tx.commit().map_err(|_| IO_ERROR)
 }
@@ -387,18 +468,39 @@ mod tests {
                 };
                 access(&dir, "save", Some(data)).unwrap();
             }
-            let before = index(&dir).unwrap();
-            let result = trim(&dir, 3, || Some(()));
-            let after = index(&dir).unwrap();
+            let before = index(&dir, false).unwrap();
+            let result = trim(&dir, 3, &before.revision, false, || Some(()));
+            let after = index(&dir, false).unwrap().ids;
             let stored = access(&dir, "read", None).unwrap();
             std::fs::remove_dir_all(dir).unwrap();
             assert_eq!(after, expected, "{layout}");
-            assert_eq!(result.is_ok(), before.len() > 3, "{layout}");
+            assert_eq!(result.is_ok(), before.ids.len() > 3, "{layout}");
             assert_eq!(
                 stored.iter().filter(|r| r.simulated).count(),
                 layout.matches('S').count()
             );
         }
+    }
+    #[test]
+    fn no_partial_cleanup_of_an_oversized_legacy_directory() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let db = connect(&dir).unwrap();
+        db.execute_batch("CREATE TABLE recordings(id INTEGER PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=1;").unwrap();
+        for id in 1..=11 {
+            let body = json!({"id":id,"simulated":false,"history":[],"log":[],"stats":{}});
+            db.execute(
+                "INSERT INTO recordings VALUES(?1,?2)",
+                params![id, body.to_string()],
+            )
+            .unwrap();
+        }
+        let before = index(&dir, false).unwrap();
+        let result = trim(&dir, 3, &before.revision, false, || Some(()));
+        let after = index(&dir, false).unwrap();
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(result.is_err());
+        assert_eq!(before.total, after.total);
     }
     #[test]
     fn v1_read_is_idempotent_and_only_one_filtered_record_leaves_host() {
@@ -426,7 +528,7 @@ mod tests {
         )
         .unwrap();
         for _ in 0..2 {
-            assert_eq!(index(&dir).unwrap(), [5, 4, 3, 2]);
+            assert_eq!(index(&dir, false).unwrap().ids, [5, 4, 3, 2]);
             assert!(open(&dir, 1).is_err());
             let view = open(&dir, 5).unwrap().project(true);
             assert_eq!(view["history"][0]["speed"], 0);
@@ -441,13 +543,23 @@ mod tests {
             );
         }
         assert_eq!(raw(), original);
-        assert!(trim(&dir, 0, || None::<()>).is_err());
-        assert_eq!(index(&dir).unwrap(), [5, 4, 3, 2]);
-        trim(&dir, 3, || Some(())).unwrap();
-        assert_eq!(index(&dir).unwrap(), [5, 4, 3]);
+        let catalog = index(&dir, false).unwrap();
+        assert_eq!(catalog.total, 6);
+        assert!(trim(&dir, 0, &catalog.revision, false, || None::<()>).is_err());
+        assert!(trim(&dir, 0, &catalog.revision, true, || Some(())).is_err());
+        // Same count, different membership: neither stale scope may apply.
+        db.execute("UPDATE recordings SET id=-2 WHERE id=-1", [])
+            .unwrap();
+        for keep in [0, 3] {
+            assert!(trim(&dir, keep, &catalog.revision, false, || Some(())).is_err());
+        }
+        let catalog = index(&dir, false).unwrap();
+        assert_eq!(index(&dir, false).unwrap().ids, [5, 4, 3, 2]);
+        trim(&dir, 3, &catalog.revision, false, || Some(())).unwrap();
+        assert_eq!(index(&dir, false).unwrap().ids, [5, 4, 3]);
         db.execute_batch("PRAGMA user_version=2").unwrap();
-        assert!(trim(&dir, 0, || Some(())).is_err());
-        assert!(index(&dir).is_err());
+        assert!(trim(&dir, 0, &catalog.revision, false, || Some(())).is_err());
+        assert!(index(&dir, false).is_err());
         assert_eq!(raw(), original);
         drop(db);
         std::fs::remove_dir_all(dir).unwrap();

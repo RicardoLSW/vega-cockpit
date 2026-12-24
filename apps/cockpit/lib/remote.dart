@@ -74,7 +74,11 @@ class Remote {
     final mode = query['mode'];
     final write = const {'start', 'stop', 'trim'}.contains(mode);
     final permitted = switch (mode) {
-      'request' => screen.history == 'locked',
+      'request' => const {
+        'locked',
+        'denied',
+        'revoked',
+      }.contains(screen.history),
       'current' ||
       'index' ||
       'open' => screen.history == 'view' || screen.history == 'manage',
