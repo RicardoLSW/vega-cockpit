@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
@@ -93,7 +95,12 @@ class _HeartTrendState extends State<HeartTrend> {
                       child: SizedBox(
                         height: 126,
                         child: CustomPaint(
-                          painter: _Pulse(rows, index, low, high),
+                          painter: SamplePlot(
+                            rows.map((s) => s.bpm).toList(),
+                            index,
+                            low,
+                            high,
+                          ),
                         ),
                       ),
                     ),
@@ -151,9 +158,16 @@ class _HeartTrendState extends State<HeartTrend> {
   }
 }
 
-class _Pulse extends CustomPainter {
-  const _Pulse(this.rows, this.index, this.low, this.high);
-  final List<Sample> rows;
+class SamplePlot extends CustomPainter {
+  const SamplePlot(
+    this.rows,
+    this.index,
+    this.low,
+    this.high, {
+    this.breaks = const {},
+  });
+  final List<double?> rows;
+  final Set<int> breaks;
   final int index;
   final double low, high;
   @override
@@ -174,8 +188,8 @@ class _Pulse extends CustomPainter {
       Paint()..color = dim,
     );
     Offset? last;
-    for (final (i, row) in rows.indexed) {
-      final n = row.bpm;
+    for (final (i, n) in rows.indexed) {
+      if (breaks.contains(i)) last = null;
       if (n == null) {
         last = null;
         continue;
@@ -193,8 +207,10 @@ class _Pulse extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Pulse old) =>
+  bool shouldRepaint(SamplePlot old) =>
       index != old.index ||
-      rows.last.time != old.rows.last.time ||
-      rows.length != old.rows.length;
+      low != old.low ||
+      high != old.high ||
+      !listEquals(rows, old.rows) ||
+      !setEquals(breaks, old.breaks);
 }

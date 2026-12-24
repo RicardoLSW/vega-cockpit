@@ -18,6 +18,70 @@ PUSH = dict(before=BEFORE, after=SHA, forced=False, deleted=False, created=False
 MAIN = "refs/heads/main"
 
 
+class PullRequestChecks(unittest.TestCase):
+    def test_only_needed_inputs_and_checks_without_release_build(self):
+        for scope, rust, mk2 in [("rust", True, False), ("mk2", False, True), ("both", True, True)]:
+            with (
+                self.subTest(scope=scope),
+                tempfile.TemporaryDirectory() as temp,
+                patch.object(release, "checked_inputs", return_value=("star", "proto", "font")) as verify,
+                patch.object(release, "check_windows") as test,
+                patch.object(release, "build_windows") as build,
+                patch.object(release, "build_mk2") as deck,
+                patch("subprocess.run") as download,
+                patch("subprocess.check_output", return_value=b"") as font,
+            ):
+                inputs = Path(temp) / "inputs"
+                release.fetch(inputs, scope)
+                downloads = [call.args[0][call.args[0].index("--pattern") + 1] for call in download.call_args_list]
+                self.assertEqual(release.PROTOC in downloads, rust)
+                self.assertEqual(release.STAR_ZIP in downloads, mk2)
+                self.assertEqual(font.called, mk2)
+                release.check(inputs, scope)
+                self.assertEqual(verify.call_count, 2)
+                self.assertEqual(verify.call_args.args, (inputs, scope))
+                self.assertEqual(test.called, rust)
+                self.assertEqual(deck.called, mk2)
+                build.assert_not_called()
+
+    def test_full_build_and_mk2_check_reject_each_tampered_input(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        digests = {}
+        for name in release.DIGESTS:
+            path = root / Path(name).stem / name
+            path.parent.mkdir()
+            path.write_bytes(name.encode())
+            digests[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        with patch.dict(release.DIGESTS, digests):
+            self.assertEqual([p.name for p in release.checked_inputs(root)],
+                             [release.STAR_ZIP, release.PROTOC, release.FONT])
+            for name in digests:
+                with self.subTest(name=name), patch.dict(release.DIGESTS, {name: "0" * 64}):
+                    with self.assertRaisesRegex(ValueError, "Unexpected SHA-256"):
+                        release.checked_inputs(root)
+                    if name != release.PROTOC:
+                        with self.assertRaisesRegex(ValueError, "Unexpected SHA-256"):
+                            release.check(root, "mk2")
+
+    def test_pr_rust_still_enforces_checksums_and_locked_checks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / Path(release.PROTOC).stem / release.PROTOC
+            archive.parent.mkdir()
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("bin/protoc.exe", b"fixture")
+            with self.assertRaisesRegex(ValueError, "Unexpected SHA-256"):
+                release.check(root, "rust")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(release.DIGESTS, {release.PROTOC: digest}), patch("subprocess.run") as run:
+                release.check(root, "rust")
+            self.assertEqual([c.args[0] for c in run.call_args_list], [
+                ["cargo", "fmt", "--check"],
+                ["cargo", "test", "--locked"],
+                ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"],
+            ])
+
+
 class PackageNotesTests(unittest.TestCase):
     def test_current_version_leads_release_and_both_archives(self):
         version = release.version()

@@ -1,6 +1,6 @@
 //! Single owner of the live session. Views read snapshots; only this pump drains the feed.
 use crate::{
-    archive::{self, Writer},
+    archive::{self, Query, Writer},
     credentials::Vault,
     lan::Lan,
     mirror::Display,
@@ -23,6 +23,9 @@ pub struct Host {
     pub lan: Lan,
     pub display: Display,
     dir: Option<PathBuf>,
+    // Serialize explicit writer transitions without making display reads or
+    // frame consumption wait for a database commit or a thread join.
+    recording_gate: Mutex<()>,
     run: Mutex<Run>,
     changed: Notify,
 }
@@ -44,9 +47,14 @@ struct Run {
     exiting: bool,
 }
 impl Run {
+    fn take_writer(&mut self) -> Option<(Writer, archive::Recording)> {
+        let writer = self.writer.take()?;
+        let last = writer.final_sample(&self.session.snapshot);
+        Some((writer, last))
+    }
     fn finish(&mut self) -> Result<()> {
-        if let Some(writer) = self.writer.take() {
-            writer.finish(&self.session.snapshot)?;
+        if let Some((writer, last)) = self.take_writer() {
+            writer.finish(last)?;
         }
         Ok(())
     }
@@ -87,7 +95,18 @@ impl Run {
             self.pending.clear();
             self.overflow = false;
         }
-        if status_changed {
+        // A new SDK subscription may restart both the clock and sequence at
+        // zero. Keep the recording choice, never its samples/counters/incident.
+        if batch.status == "connected" && (reset || status_changed) && self.session.has_samples() {
+            if let Some(writer) = &mut self.writer {
+                if let Err(e) = writer.rotate(&self.session.snapshot) {
+                    self.error = Some(e);
+                    self.writer = None;
+                }
+            }
+            self.session.new_segment();
+        }
+        if reset || status_changed {
             self.session.snapshot.status = batch.status;
             self.session
                 .snapshot
@@ -146,11 +165,13 @@ impl Host {
             lan: Lan::default(),
             display: Display::default(),
             dir,
+            recording_gate: Mutex::default(),
             run: Mutex::default(),
             changed: Notify::new(),
         })
     }
     pub fn switch(self: &Arc<Self>, request: Selection) -> Result<LinkInfo> {
+        let _guard = self.recording_gate.lock().unwrap();
         let mut run = self.run.lock().unwrap();
         if run.exiting {
             return Err("正在退出");
@@ -192,6 +213,7 @@ impl Host {
         self.reset(true)
     }
     fn reset(&self, exit: bool) -> Result<()> {
+        let _guard = self.recording_gate.lock().unwrap();
         let mut run = self.run.lock().unwrap();
         run.exiting |= exit;
         if let Some(task) = run.pump.take() {
@@ -208,24 +230,136 @@ impl Host {
         result
     }
     pub fn record(&self, enabled: bool) -> Result<()> {
-        let mut run = self.run.lock().unwrap();
-        if !enabled {
-            return run.finish();
-        }
-        if run.exiting || run.session.snapshot.status != "connected" {
-            return Err("请先连接游戏");
-        }
-        if run.writer.is_none() {
-            let dir = self.dir.clone().ok_or("记录目录不可用")?;
-            run.writer = Some(Writer::start(dir, &run.session.snapshot)?);
-        }
-        Ok(())
+        self.archive(
+            if enabled { Query::Start } else { Query::Stop },
+            false,
+            true,
+            || Some(()),
+        )
+        .map(|_| ())
     }
     pub fn clear(&self) -> Result<()> {
+        // Legacy Tauri already confirms a full purge in its own window.
+        let recording = self.run.lock().unwrap().writer.is_some();
+        let catalog = archive::index(self.dir.as_deref().ok_or("记录目录不可用")?, recording)?;
+        if catalog.total == 0 {
+            return Ok(());
+        }
+        self.archive(
+            Query::Trim {
+                keep: 0,
+                confirmed: true,
+                revision: catalog.revision,
+            },
+            false,
+            true,
+            || Some(()),
+        )
+        .map(|_| ())
+    }
+    // Order: writer gate -> run -> pairing book. A write is accepted at
+    // the in-lock lease check, not at HTTP receipt. An accepted operation
+    // is not retried or reversed if its caller disconnects during commit.
+    pub(crate) fn archive<G>(
+        &self,
+        query: Query,
+        remote: bool,
+        can_manage: bool,
+        authorize: impl Fn() -> Option<G>,
+    ) -> Result<Value> {
+        let dir = self.dir.as_deref().ok_or("记录目录不可用")?;
+        let denied = "历史权限已失效";
+        let _guard = query.writes().then(|| self.recording_gate.lock().unwrap());
+        // Check before stopping a writer, then again in the deletion transaction
+        // after its final sample, in case a reconnect created a new segment.
+        if let Query::Trim {
+            keep,
+            confirmed: true,
+            revision,
+        } = &query
+        {
+            let recording = {
+                let run = self.run.lock().unwrap();
+                let _permit = authorize().ok_or(denied)?;
+                run.writer.is_some()
+            };
+            archive::index(dir, recording)?.validate(*keep, revision)?;
+        }
         let mut run = self.run.lock().unwrap();
-        run.finish()?;
-        archive::access(self.dir.as_deref().ok_or("记录目录不可用")?, "clear", None)?;
-        Ok(())
+        let permit = authorize().ok_or(denied)?;
+        if run.exiting {
+            return Err(denied);
+        }
+        let connected = run.session.snapshot.status == "connected";
+        let recording = run.writer.is_some();
+        let current = (connected && matches!(query, Query::Current))
+            .then(|| run.session.snapshot.recording(0));
+        match query {
+            Query::Request => return Err("请在设备端申请"),
+            Query::Start => {
+                if !connected {
+                    return Err("请先连接游戏");
+                }
+                if !recording {
+                    let (writer, ready) = Writer::start(dir.to_owned(), &run.session.snapshot)?;
+                    run.writer = Some(writer);
+                    drop(permit);
+                    drop(run);
+                    if let Err(e) = ready.recv().unwrap_or(Err("无法初始化记录")) {
+                        let failed = self.run.lock().unwrap().take_writer();
+                        if let Some((writer, last)) = failed {
+                            writer.finish(last)?;
+                        }
+                        return Err(e);
+                    }
+                }
+                return Ok(json!({"recording":true}));
+            }
+            Query::Stop
+            | Query::Trim {
+                keep: 0 | 3,
+                confirmed: true,
+                ..
+            } => {
+                let writer = run.take_writer();
+                drop(permit);
+                drop(run);
+                if let Some((writer, last)) = writer {
+                    writer.finish(last)?;
+                }
+                if let Query::Trim { keep, revision, .. } = query {
+                    archive::trim(dir, keep, &revision, recording, authorize)?;
+                }
+                return Ok(json!({"recording":false}));
+            }
+            Query::Trim { .. } => return Err("清理前请确认删除范围"),
+            _ => (),
+        }
+        drop(permit);
+        drop(run);
+        let data = match query {
+            Query::Open { id } => archive::open(dir, id)?.project(remote),
+            Query::Current => {
+                let mut data = current.map_or_else(|| json!({}), |c| c.project(remote));
+                data["recording"] = json!(recording);
+                data["connected"] = json!(connected);
+                data
+            }
+            Query::Index => {
+                let catalog = archive::index(dir, recording)?;
+                let mut info =
+                    json!({"recording":recording,"connected":connected,"ids":catalog.ids});
+                if can_manage {
+                    info["truncated"] = json!(catalog.truncated);
+                    info["total"] = json!(catalog.total);
+                    info["revision"] = json!(catalog.revision);
+                }
+                info
+            }
+            _ => unreachable!(),
+        };
+        let _permit = authorize().ok_or(denied)?;
+        Ok(data)
     }
     pub fn action_result(&self, feed: &Arc<Feed>, text: &str) {
         let mut run = self.run.lock().unwrap();
@@ -294,8 +428,10 @@ impl Host {
                 Instant::now(),
             );
         }
-        Ok(json!({"frame":frame,"credential":run.credential.take(),
-            "warning":run.error.take(),"devices":self.lan.summary()}))
+        Ok(
+            json!({"frame":frame,"recording":run.writer.is_some(),"credential":run.credential.take(),
+            "warning":run.error.take(),"devices":self.lan.summary()}),
+        )
     }
     pub fn summary(&self) -> String {
         let run = self.run.lock().unwrap();
@@ -381,16 +517,24 @@ mod tests {
             .next()
             .unwrap();
         assert!(host.summary().contains("本机共享中"));
-        let before = host.frames().await.unwrap()["received"].as_u64().unwrap();
-        server
-            .wait_for_frames_sent(before as usize + 8, Duration::from_secs(2))
-            .await;
         host.stop_sharing();
         host.stop_sharing();
         assert!(host.summary().contains("记录中"));
-        let view = host.frames().await.unwrap();
-        assert_eq!(view["sharing"], false);
-        assert!(view["received"].as_u64().unwrap() > before);
+        // Mock send completion only enqueues a frame. Observe both ends of
+        // the progress interval on the host, using its bounded frame wait.
+        timeout(Duration::from_secs(3), async {
+            let baseline = host.frames().await.unwrap()["received"].as_u64().unwrap();
+            loop {
+                let view = host.frames().await.unwrap();
+                assert_eq!(view["sharing"], false);
+                assert_eq!(view["recording"], true);
+                if view["received"].as_u64().unwrap() >= baseline + 8 {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("host stopped consuming telemetry after sharing stopped");
         assert_eq!(server.counters().stream_opens, 1);
         tokio::task::yield_now().await;
         assert!(tokio::net::TcpStream::connect(addr).await.is_err());

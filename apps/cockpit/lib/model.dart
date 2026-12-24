@@ -188,6 +188,17 @@ typedef WindowActions = ({
 class ScreenModel extends ChangeNotifier {
   ScreenModel({this.reminders});
   final Reminders? reminders;
+  // Only an access state and a request channel are shared with the panel.
+  // Record content lives in the keyed 09 widget, never in Frame or the deck.
+  Future<Json> Function(Json)? archive;
+  String history = 'unavailable';
+  int historyGeneration = 0;
+  void setHistory(String access) {
+    history = access;
+    historyGeneration++;
+    notifyListeners();
+  }
+
   Future<Json> Function(Json)? sendAction;
   List<Json> actions = const [];
   String deckState = 'readonly', receipt = '';
@@ -274,6 +285,7 @@ class ScreenModel extends ChangeNotifier {
   @override
   void dispose() {
     deckRevision++;
+    archive = null;
     sendAction = null;
     reminders?.dispose();
     super.dispose();

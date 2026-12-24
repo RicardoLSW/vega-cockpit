@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'archive.dart';
 import 'deck.dart';
 import 'instruments.dart';
 import 'model.dart';
@@ -145,9 +146,11 @@ class Panel extends StatelessWidget {
                                       deckStore,
                                     ),
                                   );
-                                  // 07 owns its scroll view so the phone receipt stays
-                                  // outside it, directly above the shared navigation.
-                                  if (id == 'deck') return content;
+                                  // Station-owned scrolling keeps 07 receipts and the
+                                  // 09 replay bar outside the scrollable content.
+                                  if (id == 'deck' || id == 'archive') {
+                                    return content;
+                                  }
                                   return SingleChildScrollView(
                                     key: ValueKey((id, model.alarmVisit)),
                                     child: content,
@@ -529,6 +532,13 @@ class _Station extends StatelessWidget {
           ? null
           : () => model.select('quantum'),
     );
+    if (model.station == 'archive') {
+      return ArchiveStation(
+        model,
+        remote: remote,
+        key: ValueKey(model.historyGeneration),
+      );
+    }
     if (f.state.isEmpty) {
       return SizedBox(
         height: height,
@@ -553,11 +563,6 @@ class _Station extends StatelessWidget {
         motion: motion,
         height: height,
         store: deckStore,
-      );
-    }
-    if (model.station == 'archive') {
-      return const Center(
-        child: Text('此版本未接入历史记录。请在原版 Windows 黑匣子查看，设备配对不授予历史权限。'),
       );
     }
     if (f.unavailableFor(model.station) case final scene?) {

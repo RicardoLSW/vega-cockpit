@@ -36,6 +36,9 @@ enum Request {
     Action {
         command: Gesture,
     },
+    Archive {
+        query: crate::archive::Query,
+    },
     Forget,
     Disconnect,
     Read {
@@ -104,6 +107,7 @@ impl Bridge {
                 let owner = self.deck.as_ref().ok_or("请在电脑主动连接游戏")?;
                 return Ok(Deck::submit(Arc::downgrade(owner), command).await);
             }
+            Request::Archive { query } => return host.archive(query, false, true, || Some(())),
             Request::Forget => host.link.forget()?,
             Request::Disconnect => {
                 host.switch(Selection::Disconnect)?;
@@ -124,7 +128,8 @@ impl Bridge {
                         address,
                         confirmed,
                         self.dir.join("display-tls"),
-                        self.deck.as_deref()
+                        self.deck.as_deref(),
+                        Arc::downgrade(host)
                     )
                     .await?
                 ))

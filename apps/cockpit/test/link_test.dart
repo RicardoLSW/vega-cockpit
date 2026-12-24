@@ -105,6 +105,7 @@ void main() {
           'VEGA_DISABLE_SAVED_LINK': '1',
           'HOME': home.path,
           'XDG_CONFIG_HOME': home.path,
+          'XDG_DATA_HOME': home.path,
         },
       );
       addTearDown(pipe.quit);
@@ -193,7 +194,34 @@ void main() {
       final browser = Session();
       addTearDown(browser.dispose);
       await local.manage('invite');
-      await approve(browser, 'browser');
+      final browserId = await approve(browser, 'browser');
+      Future<Json> archive(
+        Session device,
+        String mode, [
+        Json args = const {},
+      ]) => device.screen.archive!({'mode': mode, ...args});
+      expect((await archive(local, 'index'))['recording'], false);
+      expect((await archive(local, 'index'))['ids'], isEmpty);
+      for (final device in [phone, tablet, browser]) {
+        await expectLater(archive(device, 'index'), throwsA(isA<LinkError>()));
+      }
+      await archive(tablet, 'request');
+      await local.manage('details');
+      expect(local.sharing!['devices'][0]['history'], 'requested');
+      await local.manage('history_revoke', id);
+      await until(() => tablet.screen.history == 'denied');
+      expect(tablet.screen.actions, isNotEmpty);
+      await archive(tablet, 'request');
+      await until(() => tablet.screen.history == 'requested');
+      await local.manage('history_manage', id);
+      await local.manage('history_view', browserId);
+      await until(
+        () =>
+            tablet.screen.history == 'manage' &&
+            browser.screen.history == 'view',
+      );
+      await expectLater(archive(browser, 'start'), throwsA(isA<LinkError>()));
+      expect((await archive(tablet, 'start'))['recording'], true);
       expect(phone.screen.actions, isEmpty);
       expect(local.screen.actions.first['action_name'], 'v_lights');
       await local.manage('assign', id, 'deck');
@@ -223,9 +251,98 @@ void main() {
         (await tablet.remote!.sendAction({...old, 'hold': 800}))['error'],
         contains('不支持'),
       );
-      await browser.disconnect();
       await until(() => (tablet.screen.frame.number('speed') ?? -1) > speed);
+      tablet.screen.select('archive');
+      browser.screen.select('archive');
+      expect(tablet.screen.command('v_lights', 0), isNull);
+      expect((await archive(tablet, 'stop'))['recording'], false);
+      final ledger = await archive(browser, 'index');
+      expect(ledger.containsKey('history'), false);
+      expect(ledger.containsKey('revision'), false);
+      expect(ledger.containsKey('total'), false);
+      final record = (ledger['ids'] as List).single;
+      final args = {'id': record};
+      final replay = await archive(browser, 'open', args);
+      expect(replay['history'], isNotEmpty);
+      if (const bool.fromEnvironment('VEGA_STATION_BENCH')) {
+        final samples = <int>[];
+        for (int i = 0; i < 22; i++) {
+          final watch = Stopwatch()..start();
+          expect((await archive(tablet, 'open', args))['id'], record);
+          if (i >= 2) samples.add(watch.elapsedMicroseconds);
+        }
+        samples.sort();
+        stdout.writeln(
+          'BENCH TLS open n=20 p50=${samples[9]}us p95=${samples[18]}us',
+        );
+      }
+      expect(replay, await archive(tablet, 'open', args));
+      expect(replay['stats'].containsKey('uec'), false);
       local.visibility(true);
+      await until(() => local.screen.actions.isNotEmpty);
+      expect(
+        (await archive(local, 'open', args))['stats'].containsKey('uec'),
+        true,
+      );
+      await expectLater(
+        archive(phone, 'open', args),
+        throwsA(isA<LinkError>()),
+      );
+      await expectLater(
+        archive(tablet, 'trim', {'keep': 0}),
+        throwsA(isA<LinkError>()),
+      );
+      final purge = {
+        'keep': 0,
+        'confirmed': true,
+        'revision': (await archive(tablet, 'index'))['revision'],
+      };
+      await expectLater(
+        archive(browser, 'trim', purge),
+        throwsA(isA<LinkError>()),
+      );
+      await local.manage('history_revoke', id);
+      await until(() => tablet.screen.history == 'revoked');
+      await expectLater(
+        archive(tablet, 'open', args),
+        throwsA(isA<LinkError>()),
+      );
+      expect(tablet.screen.station, 'archive');
+      expect(tablet.screen.actions, isNotEmpty);
+      await local.manage('history_manage', browserId);
+      await until(() => browser.screen.history == 'manage');
+      expect((await archive(browser, 'index'))['ids'], [record]);
+      await expectLater(
+        archive(browser, 'trim', {'keep': 0, 'confirmed': true}),
+        throwsA(isA<LinkError>()),
+      );
+      await expectLater(
+        archive(browser, 'trim', {...purge, 'keep': 3}),
+        throwsA(isA<LinkError>()),
+      );
+      expect((await archive(local, 'start'))['recording'], true);
+      // A stale purge must not even stop another screen's new writer.
+      await expectLater(
+        archive(browser, 'trim', purge),
+        throwsA(isA<LinkError>()),
+      );
+      final updated = await archive(browser, 'index');
+      expect(updated['recording'], true);
+      expect(updated['ids'], hasLength(2));
+      expect(
+        (await archive(browser, 'trim', {
+          ...purge,
+          'revision': updated['revision'],
+        }))['recording'],
+        false,
+      );
+      expect((await archive(browser, 'index'))['ids'], isEmpty);
+      await expectLater(
+        archive(local, 'open', args),
+        throwsA(isA<LinkError>()),
+      );
+      tablet.screen.select('deck');
+      await browser.disconnect();
       local.visibility(true);
       await until(() => local.screen.actions.isNotEmpty);
       final priorStream = tablet.screen.command('v_lights', 0)!;
@@ -242,9 +359,13 @@ void main() {
       await until(() => tablet.remote!.ended);
       expect(tablet.screen.frame.state, isEmpty);
       expect(phone.screen.frame.number('speed'), isNotNull);
-      await phone.disconnect();
+      // A display with no 07 lease can independently receive 09 view access.
+      await local.manage('history_view', phoneId);
+      await until(() => phone.screen.history == 'view');
+      expect((await archive(phone, 'current'))['history'], isNotEmpty);
+      expect(phone.screen.actions, isEmpty);
       await local.manage('details');
-      expect(local.sharing!['devices'], isEmpty);
+      expect(local.sharing!['devices'], hasLength(1));
       mock.stdin.writeln('counts');
       expect(await output.moveNext(), isTrue);
       expect(output.current, matches(r'^1 \d+ 2$'));
@@ -254,9 +375,17 @@ void main() {
       mock.stdin.writeln('counts');
       expect(await output.moveNext(), isTrue);
       expect(output.current, matches(r'^1 \d+ 3$'));
-      await local.disconnect();
-      expect(local.screen.actions, isEmpty);
+      // Explicit host exit, not a clean client leave. Check the still-paired
+      // screen clears its current readings and permission even after EOF.
+      local.visibility(false);
       await pipe.quit();
+      await until(
+        () =>
+            phone.screen.frame.state.isEmpty &&
+            phone.screen.history == 'unavailable',
+      );
+      await expectLater(archive(phone, 'current'), throwsA(isA<LinkError>()));
+      expect(phone.screen.actions, isEmpty);
       await expectLater(
         Socket.connect('127.0.0.1', Uri.parse(origin).port),
         throwsA(isA<SocketException>()),

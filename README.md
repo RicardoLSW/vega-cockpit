@@ -2,7 +2,7 @@
 
 非官方、个人本机使用的中文多功能显示器（MFD）。本项目独立开发，不隶属于 RSI、Cloud Imperium Games 或 Elgato，也未获其背书或支持。Windows 版内置官方协议的本机 gRPC 客户端，无需部署服务器或自行编译。**默认不自动连接、不监听、不记录**。只有主动记住口令后，下次启动才会只读连接本机游戏。目标为 SDK 标签 `sc-5.0.4`，使用官方 Mock 验证，未实测真实游戏或移动设备。支持、隐私与删除问题请在本工作区私下联系项目维护人，不要附口令、真实帧或记录库。
 
-**3.0 源码预览**：[Flutter Windows / Android 与新版网页：01–08 实时工作站](apps/cockpit/README.md)。同一主机会话，新网页入口为配对地址加 `/v3/`，旧版 `/` 不变。下文的 2.1.8 下载包不包含新版。
+**3.0 源码预览**：[Flutter Windows / Android 与新版网页：01–09 工作站与独立授权的黑匣子](apps/cockpit/README.md)。同一主机会话，新网页入口为配对地址加 `/v3/`，旧版 `/` 不变。下文的 2.1.8 下载包不包含新版。
 
 ## 下载与安装
 
@@ -136,7 +136,8 @@
 
 ## 自动构建与正式发布
 
-- [Windows and Stream Deck](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 以只读权限执行 Node、Python、Rust 测试及打包检查。PR 只验证；`main` 推送或手动构建成功后，两个 ZIP 和 `SHA256SUMS` 在 Actions 中分别保留 14 天。
+- [Windows and Stream Deck](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 保留 `check / windows` 检查。每个 PR 都跑轻量的 Node、Python、动作目录与版本说明校验；涉及 Rust 主机、嵌入网页或共用场景样本时加跑 Windows `fmt`、`test --locked` 和 Clippy，涉及 MK2 或动作目录时校验生成器。工作流、打包脚本变化或无法取差异时两组都跑。同一 PR 更新会取消旧检查；Rust 调试缓存仅供 PR 使用。Flutter 的分析、组件测试和构建仍按[客户端说明](apps/cockpit/README.md)在本地执行。
+- PR 不执行第二次优化编译，不生成发布 ZIP。`main` 推送和手动构建仍走完整测试、打包和校验；主线产物两个 ZIP 和 `SHA256SUMS` 在 Actions 中分别保留 14 天。
 - **发布新版本**：同步提高 `apps/desktop/src-tauri/` 下 `Cargo.toml`、`Cargo.lock` 和 `tauri.conf.json` 的应用版本（`X.Y.Z`），并在同一次提交中新增 `releases/vX.Y.Z.md`（[示例](https://github.com/RicardoLSW/vega-cockpit/blob/main/releases/v2.1.7.md)）。用中文说明相对上一版改了什么、对玩家有什么影响、是否需要更新客户端或重新导入 MK2 配置。每行以 `- ` 开头写一条，不加标题或空行。
 - **更新说明必填**：构建按完整版本号读取文件，缺失、空白或只有占位符（如 `TODO`）会报错，不沿用上一版。正式版和草稿的正文开头、两个 ZIP 中的 `首次使用.txt` 均显示同一份「本次更新」，后接安装说明。
 - 仅当正常推送到 `main` 后的版本高于本次推送前的版本且构建通过，独立的发布任务才会复核校验和，在[正式版下载页](https://github.com/RicardoLSW/vega-cockpit/releases/latest) 公开同一批文件。标签指向通过检查的提交。普通提交、降版、强推、PR 和手动运行都不会自动发版。
