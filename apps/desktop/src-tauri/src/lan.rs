@@ -932,7 +932,8 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn history_is_screen_scoped_and_never_granted_by_pairing_or_old_cookies() {
+    async fn confirmed_pair_includes_archive_but_wrong_screen_stale_revision_and_old_cookies_fail()
+    {
         use crate::archive::Query;
         let host = crate::host::Host::new(
             None,
@@ -954,7 +955,9 @@ mod tests {
             .unwrap();
         let id = book.cockpit(&key, now).unwrap().id;
         assert!(book.change(&id, "history_view", "", now).is_err());
-        book.change(&id, "approve", "archive", now).unwrap();
+        // Model a V3-capable screen, without a live game or action channel.
+        book.devices.last_mut().unwrap().capable = true;
+        book.change(&id, "grant", "archive", now).unwrap();
         let hub = Arc::new(Hub {
             book: Mutex::new(book),
             status: Mutex::default(),
@@ -967,18 +970,11 @@ mod tests {
         h.insert("x-vega-history", "0".parse().unwrap());
         let read = |headers: HeaderMap| archive(hub.clone(), headers, Query::Current);
         assert_eq!(read(h.clone()).await.status(), 403);
-        hub.book
-            .lock()
-            .unwrap()
-            .change(&id, "history_view", "", now)
-            .unwrap();
-        assert_eq!(read(h.clone()).await.status(), 403);
         h.insert("x-vega-history", "1".parse().unwrap());
         assert_eq!(read(h.clone()).await.status(), 200);
-        assert!(!hub.book.lock().unwrap().cockpit(&key, now).unwrap().manual);
         assert_eq!(
             archive(hub.clone(), h.clone(), Query::Stop).await.status(),
-            403
+            200
         );
         for (name, wrong) in [
             ("cookie", format!("{COOKIE}{old}")),
@@ -992,19 +988,7 @@ mod tests {
         hub.book
             .lock()
             .unwrap()
-            .change(&id, "history_revoke", "", now)
-            .unwrap();
-        hub.book
-            .lock()
-            .unwrap()
-            .change(&id, "history_view", "", now)
-            .unwrap();
-        assert_eq!(read(h.clone()).await.status(), 403);
-        hub.book
-            .lock()
-            .unwrap()
             .prune(now + Duration::from_secs(8 * 3600 + 1));
-        h.insert("x-vega-history", "3".parse().unwrap());
         assert_eq!(read(h).await.status(), 403);
     }
     #[test]
@@ -1061,6 +1045,27 @@ mod tests {
             ])
         );
     }
+    #[test]
+    fn cockpit_receives_live_readings_but_not_unlisted_fields() {
+        let payload = public_frame(&json!({
+            "state":{"player":"mock","uec":"9007199254740993","crime":0,"quantumActive":true,
+                "debug":{"shard_name":"sample","shard_id":"sample-id","extra":"hidden"},
+                "recovery":2,"secret":"hidden"},
+            "history":["hidden"],"log":["hidden"],"trip":42
+        }))
+        .unwrap();
+        assert!(!payload.contains("hidden"));
+        let frame: Value = serde_json::from_str(&payload).unwrap();
+        let s = &frame["state"];
+        assert_eq!(s["player"], "mock");
+        assert_eq!(s["uec"], "9007199254740993");
+        assert_eq!(s["crime"], 0);
+        assert_eq!(s["debug"]["shard_name"], "sample");
+        assert_eq!(s["debug"]["shard_id"], "sample-id");
+        assert_eq!(s["quantumActive"], true);
+        assert!(s.get("recovery").is_none() && frame.get("trip").is_none());
+    }
+
     #[test]
     fn live_station_projection_excludes_private_context() {
         let payload = public_frame(&json!({

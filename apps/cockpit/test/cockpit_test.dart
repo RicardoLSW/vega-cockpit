@@ -56,6 +56,27 @@ void main() {
     left.select(null);
     expect(left.station, 'combat');
   });
+  testWidgets('drive start uses the same 01 and 04 dial before any target or ETA', (tester) async {
+    final m = ScreenModel()..setMotion(false);
+    addTearDown(m.dispose);
+    await tester.pumpWidget(MaterialApp(home: Panel(model: m, remote: true, onSettings: () {})));
+    for (final pin in [null, 'flight', 'quantum']) {
+      m.select(pin);
+      m.receive(sample({'phase': 2, 'mode': 'NAV', 'quantumActive': true, 'spool': 0, 'eta': 20})..['view'] = 'quantum');
+      await tester.pump();
+      expect(m.station, pin ?? 'flight');
+      expect(find.text('量子启动'), findsOneWidget);
+      expect(find.text('引擎启动'), findsOneWidget);
+      expect(find.text('距抵达'), findsNothing);
+      expect(find.text('00:00:20'), findsNothing);
+      m.receive(sample({'quantumActive': true, 'spool': 100}));
+      await tester.pump();
+      expect(find.text('量子启动'), findsOneWidget);
+      m.receive(sample({'phase': 2, 'mode': 'SCM', 'quantumActive': false}));
+      await tester.pump();
+      expect(find.text('量子启动'), findsNothing);
+    }
+  });
   testWidgets('R5 quantum: only genuine completion shows 100%, no early ETA', (
     tester,
   ) async {
@@ -276,6 +297,8 @@ void main() {
         ..receive(
           sample({
             'radar': 1234,
+            'crime': 0,
+            'uec': '9007199254740993',
             'heading': 360,
             'contract': {'title': '运输任务' * 50},
           }),
@@ -287,7 +310,8 @@ void main() {
       );
       expect(find.text('000°'), findsOneWidget);
       expect(find.text('1234'), findsOneWidget);
-      expect(find.text('未共享'), findsNWidgets(2));
+      expect(find.text('未共享'), findsNothing);
+      expect(find.text('9,007,199,254,740,993 UEC'), findsOneWidget);
       expect(tester.takeException(), isNull);
       model.receive(sample({'phase': 3, 'spool': 0}));
       await tester.pump();

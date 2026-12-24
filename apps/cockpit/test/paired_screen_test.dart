@@ -123,7 +123,6 @@ void main() {
         id = device['id'];
         await local.manage('grant', id, 'flight');
         await waitFor(() => tablet.screen.frame.number('speed') != null);
-        await local.manage('history_manage', id);
         await waitFor(() => tablet.screen.history == 'manage');
         await local.screen.archive!({'mode': 'start'});
         local.visibility(false);
@@ -150,8 +149,8 @@ void main() {
         expect(tester.takeException(), isNull);
         await tester.pumpAndSettle();
         expect(tablet.remote!.approved, isTrue);
-        expect(tablet.screen.frame.state.keys, isNot(contains('uec')));
-        expect(tablet.screen.frame.state.keys, isNot(contains('crime')));
+        expect(tablet.screen.frame.state.keys, contains('uec'));
+        expect(tablet.screen.frame.state.keys, contains('crime'));
         expect(find.byTooltip('关闭至托盘'), findsNothing);
       }
 
@@ -176,19 +175,17 @@ void main() {
         (f) =>
             f.number('speed') != null &&
             f.state['phase'] == null &&
-            !f.state.containsKey('crime'),
+            f.state['crime'] == 0,
       );
-      expect(find.text('未共享'), findsNWidgets(2));
+      expect(find.text('9,007,199,254,740,993 UEC'), findsOneWidget);
+      expect(find.text('未共享'), findsNothing);
       await capture('remote');
       Future<void> station(String name, String expected) async {
         await tester.tap(find.text(stations[name]!).last);
         await tester.pumpAndSettle();
         expect(find.textContaining(expected), findsWidgets);
-        expect(find.textContaining('private-test-shard'), findsNothing);
-        expect(
-          tablet.screen.frame.state['debug'].containsKey('shard_name'),
-          isFalse,
-        );
+        expect(tablet.screen.frame.state['debug']['shard_name'], 'private-test-shard');
+        if (name == 'perf') expect(find.text('private-test-shard'), findsOneWidget);
         await capture(name);
         if (name == 'engineering') {
           await tester.tap(find.byKey(const ValueKey('circuit-1')));
@@ -239,7 +236,7 @@ void main() {
       await scene((f) => f.mode == 'travel');
       expect(find.text('00:01:48'), findsOneWidget);
       await capture('travel');
-      expect(tablet.screen.frame.state['trip'], closeTo(2, .01));
+      expect(tablet.screen.frame.state.containsKey('trip'), isFalse);
       await station('life', '心率趋势');
       await scene((f) => f.state['phase'] == 5);
       expect(find.text('量子冷却'), findsOneWidget);
@@ -399,16 +396,6 @@ void main() {
       expect(find.text('返回实时').hitTestable(), findsOneWidget);
       await capture('archive-scrolled');
       await tester.runAsync(() async {
-        await local.manage('history_revoke', id);
-        await waitFor(() => tablet.screen.history == 'revoked');
-      });
-      await tester.pumpAndSettle();
-      expect(find.textContaining('历史访问已结束'), findsOneWidget);
-      expect(find.text('重新申请'), findsOneWidget);
-      await capture('archive-revoked');
-      expect(find.text('历史回放'), findsNothing);
-      expect(tablet.screen.actions, isNotEmpty);
-      await tester.runAsync(() async {
         await local.manage('remove', id);
         await waitFor(() => tablet.remote!.ended);
         mock.stdin.writeln('counts');
@@ -418,6 +405,8 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(tablet.screen.frame.state, isEmpty);
+      expect(find.text('历史回放'), findsNothing);
+      expect(tablet.screen.actions, isEmpty);
       expect(find.text('提交配对'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },

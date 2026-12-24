@@ -342,7 +342,6 @@ void main() {
             '收集样本',
             '已完成 0 / 3',
             '测试辖区',
-            '00:00:${60 - phase}',
           ]) {
             expect(find.text(text), findsOneWidget);
           }
@@ -384,7 +383,7 @@ void main() {
       for (final text in ['已完成 0 / 3', '当前目标', '无时限', 'Pilot', '驾驶员']) {
         expect(find.text(text), findsWidgets);
       }
-      expect(find.text('private-test'), findsNothing);
+      expect(find.text('private-test'), findsOneWidget);
       m.select('life');
       await tester.pump();
       expect(find.textContaining('最近采样'), findsOneWidget);
@@ -643,7 +642,7 @@ void main() {
             ],
             'engineering': ['已供电 / 已知', '严重 · 闪烁', '阻力 / 阻尼'],
             'quantum': ['目标校准', '引擎启动', '边界星', '量子燃料'],
-            'mission': ['测试委托方', '收集样本', '测试辖区', '00:00:59'],
+            'mission': ['测试委托方', '收集样本', '测试辖区', '本地截止'],
             'life': ['心率趋势', '不可呼吸', '0.00 atm', '-12.0 °C'],
             'perf': [
               '2.5 ms',
@@ -664,16 +663,20 @@ void main() {
               );
             }
             expect(find.textContaining('导弹来袭，请采取对抗措施　·　舰体受击'), findsOneWidget);
+            expect(find.textContaining('未共享'), findsNothing);
+            expect(find.textContaining('距截止'), findsNothing);
+            expect(find.textContaining('推算'), findsNothing);
+            expect(find.textContaining('估算'), findsNothing);
             if (entry.key == 'life' || entry.key == 'mission') {
               expect(
                 find.textContaining('9,007,199,254,740,993'),
-                remote ? findsNothing : findsWidgets,
+                findsWidgets,
               );
             }
             if (entry.key == 'perf') {
               expect(
                 find.textContaining('private-shard'),
-                remote ? findsNothing : findsOneWidget,
+                findsOneWidget,
               );
             }
           }
@@ -702,7 +705,13 @@ void main() {
       );
       await tester.pump();
       expect(find.text('00:00:00'), findsOneWidget);
-      expect(find.textContaining('0.0 个百分点'), findsWidgets);
+      expect(find.textContaining('航段消耗'), findsNothing);
+      expect(find.text('本地抵达'), findsNothing);
+      m.select('combat');
+      m.receive(packet(3, {'shieldPaused': false, 'recovery': 1.5}));
+      await tester.pump();
+      expect(find.textContaining('总盾变化'), findsNothing);
+      m.select('quantum');
       m.receive(packet(4, {'phase': 5, 'eta': 102}));
       await tester.pump();
       expect(find.text('00:01:42'), findsNothing);

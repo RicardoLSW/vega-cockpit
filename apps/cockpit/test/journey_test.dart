@@ -169,7 +169,7 @@ void main() {
       expect(find.text('连接 平板？'), findsOneWidget);
       expect(pipe.calls, isNot(contains('devices')));
       expect(
-        find.textContaining('配对后，平板可查看实时数据并手动操控游戏，不影响其他设备'),
+        find.textContaining('管理黑匣子（含删除电脑存档）'),
         findsOneWidget,
       );
       await tap('确认配对');

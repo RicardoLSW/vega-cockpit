@@ -983,6 +983,76 @@ mod tests {
     }
 
     #[test]
+    fn drive_start_replaces_approach_before_alignment_but_not_on_standby() {
+        let mut session = Session::default();
+        for (n, (phase, mode, operator, expected)) in [
+            (Some(2), Some(2), None, false), // SCM standby
+            (Some(2), Some(1), None, true),  // NAV, no destination or progress yet
+            (Some(2), None, None, true),     // no master mode on this vehicle
+            (None, None, Some(8), true),     // explicit quantum navigation
+            (Some(3), None, None, true),
+            (Some(4), None, None, true),
+            (Some(5), Some(1), Some(8), false),
+            (Some(1), Some(1), Some(8), false),
+            (Some(2), Some(3), None, false), // stealth standby
+            (None, None, None, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut f = sample(n as u64 + 1);
+            f.actor
+                .as_mut()
+                .unwrap()
+                .state
+                .as_mut()
+                .unwrap()
+                .operator_mode = operator;
+            let v = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+            v.shields = None;
+            v.master_mode = mode.map(|mode| VehicleMasterModeState {
+                mode,
+                spooled: false,
+            });
+            v.quantum_travel = phase.map(|state| VehicleQuantumTravel {
+                state,
+                eta_seconds: Some(20.),
+                remaining_distance_m: Some(400.),
+                ..Default::default()
+            });
+            session.accept(&f);
+            let frame = session.snapshot.public_input();
+            assert_eq!(
+                frame["view"],
+                if expected { "quantum" } else { "flight" },
+                "step {n}"
+            );
+            assert_eq!(frame["state"]["approach"], !expected);
+            assert_eq!(frame["state"]["eta"].is_number(), phase == Some(4));
+            assert_eq!(frame["state"]["remaining"].is_number(), phase == Some(4));
+        }
+    }
+
+    #[test]
+    fn live_and_archive_omit_sample_estimates() {
+        let mut session = Session::default();
+        for i in 1..=3 {
+            session.accept(&sample(i));
+        }
+        let packet = session.snapshot.public_input();
+        assert!(packet.get("trip").is_none());
+        assert!(packet["state"].get("recovery").is_none());
+        let stats = session.snapshot.recording(1).stats;
+        for key in [
+            "distance", "online", "flight", "legs", "hydrogen", "quantum", "decoy", "noise",
+        ] {
+            assert!(stats.get(key).is_none(), "{key}");
+        }
+        assert_eq!(stats["maxSpeed"], 100.);
+        assert_eq!(stats["uec"], "2");
+    }
+
+    #[test]
     fn shared_cockpit_trace_matches_session_fixture() {
         let mut session = Session::default();
         let trace: Vec<Value> = serde_json::from_str(include_str!("../../stations.json")).unwrap();
@@ -990,6 +1060,10 @@ mod tests {
             let mut f = sample(index as u64 + 1);
             let v = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
             v.flight.as_mut().unwrap().state.as_mut().unwrap().gear = Some(1);
+            v.master_mode = Some(VehicleMasterModeState {
+                mode: 2,
+                spooled: true,
+            });
             v.shields.as_mut().unwrap().faces[1] = row[1].as_f64().unwrap() as f32 / 100.;
             v.quantum_travel = Some(VehicleQuantumTravel {
                 state: row[0].as_i64().unwrap() as i32,
@@ -1024,16 +1098,12 @@ mod tests {
         let snap = &session.snapshot;
         assert_eq!(snap.alarms, ["近地下降过快", "后盾过低", "诱饵弹余量低"]);
         assert_eq!(snap.view, "combat");
-        assert_eq!(snap.stats.distance, Some(50.));
         assert_eq!(snap.stats.uec.as_deref(), Some("1"));
-        assert_eq!(snap.stats.decoy, Some(3));
-        assert_eq!(snap.stats.noise, None);
         assert!(snap.state.altitude.is_none());
         assert_eq!(snap.state.contract.as_ref().unwrap().title, "任务");
         assert_eq!(snap.state.display["switches"]["coupled"], true);
         assert_eq!(snap.state.display["path"][0], "合成地点");
         assert!(!session.accept(&next));
-        assert_eq!(session.snapshot.stats.online, 0.5);
         let mut landing = sample(3);
         let ship = landing.vehicle.as_mut().unwrap().state.as_mut().unwrap();
         ship.flight
@@ -1051,7 +1121,6 @@ mod tests {
         assert_eq!(session.snapshot.incident.len(), 2);
         session.accept(&sample(6));
         assert!(session.snapshot.alarms.is_empty());
-        assert_eq!(session.snapshot.stats.distance, Some(50.));
         assert_eq!(session.snapshot.history.last().unwrap()["break"], true);
         let mut menu = sample(7);
         menu.game.as_mut().unwrap().state = 1;
@@ -1085,7 +1154,7 @@ mod tests {
             assert_eq!(session.snapshot.view, "quantum");
             assert_eq!(session.snapshot.alarms, ["量子航行即将抵达"]);
         }
-        assert_eq!(session.snapshot.trip, Some(25.));
+        assert_eq!(session.snapshot.state.quantum, Some(50.));
         session.accept(&sample(3));
         assert!(session.snapshot.state.shield_paused);
         for n in 4..=7 {

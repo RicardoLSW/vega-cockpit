@@ -510,7 +510,7 @@ mod tests {
         for id in 1..=5 {
             let body=json!({"id":id,"simulated":id==1,
                 "history":[{"time":1000,"speed":0,"shield":null,"extra":"private", "faces":[{"name":"前","value":0,"id":"private"}],"alarms":["舰体受击"]}],
-                "stats":{"uec":"9007199254740993","legs":[{"time":1000,"seconds":0,"extra":"private"}]},
+                "stats":{"uec":"9007199254740993","distance":500,"legs":[{"time":1000,"seconds":0,"extra":"private"}]},
                 "log":[{"time":1000,"kind":"角色","text":"角色重生","name":"private"},{"kind":"操控","text":"private"}]}).to_string();
             db.execute("INSERT INTO recordings VALUES(?1,?2)", params![id, body])
                 .unwrap();
@@ -536,7 +536,7 @@ mod tests {
             assert_eq!(view["log"][0]["text"], "角色重生");
             assert_eq!(view["incident"], json!([]));
             assert!(!view.to_string().contains("private"));
-            assert!(view["stats"].get("uec").is_none());
+            assert_eq!(view["stats"], json!({"uec":"9007199254740993"}));
             assert_eq!(
                 open(&dir, 5).unwrap().project(false)["stats"]["uec"],
                 "9007199254740993"

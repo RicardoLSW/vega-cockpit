@@ -190,20 +190,12 @@ void main() {
         final slot = (local.sharing!['devices'] as List).last;
         expect(slot['proof'], device.remote!.proof);
         expect(device.screen.actions, isEmpty);
-        await local.manage(
-          kind == 'phone' ? 'approve' : 'grant',
-          slot['id'],
-          'flight',
-        );
-        // History access and the action roster arrive independently. Establish
-        // 07 availability before testing that denying 09 leaves it intact.
-        await until(
-          () =>
-              device.screen.frame.number('speed') != null &&
-              (kind == 'phone' || device.screen.actions.isNotEmpty),
-        );
-        expect(device.screen.frame.state.containsKey('uec'), isFalse);
-        expect(device.screen.frame.state.containsKey('crime'), isFalse);
+        await local.manage('grant', slot['id'], 'flight');
+        await until(() => device.screen.frame.number('speed') != null && device.screen.actions.isNotEmpty && device.screen.history == 'manage');
+        for (final field in ['uec', 'crime', 'player']) {
+          expect(device.screen.frame.state[field], isNotNull);
+          expect(device.screen.frame.state[field], local.screen.frame.state[field]);
+        }
         expect(
           device.screen.frame.number('radar'),
           local.screen.frame.number('radar'),
@@ -221,7 +213,7 @@ void main() {
       final browser = Session();
       addTearDown(browser.dispose);
       await local.manage('invite');
-      final browserId = await approve(browser, 'browser');
+      await approve(browser, 'browser');
       Future<Json> archive(
         Session device,
         String mode, [
@@ -230,26 +222,10 @@ void main() {
       expect((await archive(local, 'index'))['recording'], false);
       expect((await archive(local, 'index'))['ids'], isEmpty);
       for (final device in [phone, tablet, browser]) {
-        await expectLater(archive(device, 'index'), throwsA(isA<LinkError>()));
+        expect(await archive(device, 'index'), await archive(local, 'index'));
       }
-      await archive(tablet, 'request');
-      await local.manage('details');
-      expect(local.sharing!['devices'][0]['history'], 'requested');
-      await local.manage('history_revoke', id);
-      await until(() => tablet.screen.history == 'denied');
-      expect(tablet.screen.actions, isNotEmpty);
-      await archive(tablet, 'request');
-      await until(() => tablet.screen.history == 'requested');
-      await local.manage('history_manage', id);
-      await local.manage('history_view', browserId);
-      await until(
-        () =>
-            tablet.screen.history == 'manage' &&
-            browser.screen.history == 'view',
-      );
-      await expectLater(archive(browser, 'start'), throwsA(isA<LinkError>()));
       expect((await archive(tablet, 'start'))['recording'], true);
-      expect(phone.screen.actions, isEmpty);
+      expect(phone.screen.actions, isNotEmpty);
       expect(local.screen.actions.first['action_name'], 'v_lights');
       await local.manage('assign', id, 'deck');
       await until(
@@ -263,10 +239,7 @@ void main() {
         await until(() => device.screen.actions.isNotEmpty);
         final command = device.screen.command('v_lights', 0)!;
         expect(device.screen.command('v_lights', 800), isNull);
-        await expectLater(
-          phone.remote!.sendAction(command),
-          throwsA(isA<LinkError>()),
-        );
+        expect((await phone.remote!.sendAction(command))['status'], isNull);
         final result = await device.remote!.sendAction(command);
         expect(result['status'], 1);
         await Future<void>.delayed(const Duration(milliseconds: 240));
@@ -285,8 +258,8 @@ void main() {
       expect((await archive(tablet, 'stop'))['recording'], false);
       final ledger = await archive(browser, 'index');
       expect(ledger.containsKey('history'), false);
-      expect(ledger.containsKey('revision'), false);
-      expect(ledger.containsKey('total'), false);
+      expect(ledger.containsKey('revision'), true);
+      expect(ledger.containsKey('total'), true);
       final record = (ledger['ids'] as List).single;
       final args = {'id': record};
       final replay = await archive(browser, 'open', args);
@@ -304,17 +277,15 @@ void main() {
         );
       }
       expect(replay, await archive(tablet, 'open', args));
-      expect(replay['stats'].containsKey('uec'), false);
+      expect(replay['stats'].containsKey('uec'), true);
       local.visibility(true);
       await until(() => local.screen.actions.isNotEmpty);
       expect(
         (await archive(local, 'open', args))['stats'].containsKey('uec'),
         true,
       );
-      await expectLater(
-        archive(phone, 'open', args),
-        throwsA(isA<LinkError>()),
-      );
+      expect(replay, await archive(local, 'open', args));
+      expect(replay, await archive(phone, 'open', args));
       await expectLater(
         archive(tablet, 'trim', {'keep': 0}),
         throwsA(isA<LinkError>()),
@@ -324,20 +295,6 @@ void main() {
         'confirmed': true,
         'revision': (await archive(tablet, 'index'))['revision'],
       };
-      await expectLater(
-        archive(browser, 'trim', purge),
-        throwsA(isA<LinkError>()),
-      );
-      await local.manage('history_revoke', id);
-      await until(() => tablet.screen.history == 'revoked');
-      await expectLater(
-        archive(tablet, 'open', args),
-        throwsA(isA<LinkError>()),
-      );
-      expect(tablet.screen.station, 'archive');
-      expect(tablet.screen.actions, isNotEmpty);
-      await local.manage('history_manage', browserId);
-      await until(() => browser.screen.history == 'manage');
       expect((await archive(browser, 'index'))['ids'], [record]);
       await expectLater(
         archive(browser, 'trim', {'keep': 0, 'confirmed': true}),
@@ -386,11 +343,9 @@ void main() {
       await until(() => tablet.remote!.ended);
       expect(tablet.screen.frame.state, isEmpty);
       expect(phone.screen.frame.number('speed'), isNotNull);
-      // A display with no 07 lease can independently receive 09 view access.
-      await local.manage('history_view', phoneId);
-      await until(() => phone.screen.history == 'view');
+      await expectLater(archive(tablet, 'current'), throwsA(isA<LinkError>()));
       expect((await archive(phone, 'current'))['history'], isNotEmpty);
-      expect(phone.screen.actions, isEmpty);
+      expect(phone.screen.actions, isNotEmpty);
       await local.manage('details');
       expect(local.sharing!['devices'], hasLength(1));
       mock.stdin.writeln('counts');

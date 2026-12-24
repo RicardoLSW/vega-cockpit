@@ -108,11 +108,7 @@ void main() async {
       await sim(['launch', id, 'com.apple.Preferences']);
       expect(await next(), 'inactive');
       await sim(['launch', id, _app]);
-      expect(await next(), 'history-request');
-      await local.manage('history_view', device);
       await checkpoint('replay');
-      await local.manage('history_revoke', device);
-      expect(await next(), 'revoked');
       mock.stdin.writeln('counts');
       expect(await output.moveNext(), isTrue);
       expect(output.current, matches(r'^1 \d+ 1$'));
@@ -226,7 +222,7 @@ Future<void> _simulator() async {
     await wait(() => m.frame.number('speed') != null);
     final speed = m.frame.number('speed')!;
     await wait(() => (m.frame.number('speed') ?? -1) > speed);
-    check(m.history == 'locked' && !m.frame.state.containsKey('uec'));
+    check(m.history == 'manage' && m.frame.state.containsKey('uec'));
     await checkpoint('flight');
     for (final entry in stations.entries) {
       await ui.tap(find.text(entry.value).last);
@@ -272,19 +268,12 @@ Future<void> _simulator() async {
           m.actions.isNotEmpty,
     );
     listener.dispose();
-    check(m.receipt.isEmpty && m.history == 'locked');
+    check(m.receipt.isEmpty && m.history == 'manage');
     await tap('黑匣子');
-    await tap('申请查看历史');
-    await wait(() => m.history == 'requested');
-    channel.writeln('history-request');
-    await wait(() => m.history == 'view');
     await tap('查看存档');
     await tap('回放 1');
     await wait(() => find.text('返回实时').evaluate().isNotEmpty);
     await checkpoint('replay');
-    await wait(() => m.history == 'revoked');
-    check(find.text('返回实时').evaluate().isEmpty && m.actions.isNotEmpty);
-    channel.writeln('revoked');
     await wait(() => m.frame.state.isEmpty && m.history == 'unavailable');
     check(m.actions.isEmpty && m.receipt.isEmpty);
     stage = 'render $renderError';

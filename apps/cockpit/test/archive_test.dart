@@ -19,7 +19,7 @@ const data = {
       'alarms': ['舰体受击'],
     },
   ],
-  'stats': {'missiles': 0, 'uec': '99001'},
+  'stats': {'missiles': 0, 'uec': '99001', 'distance': 80, 'flight': 4, 'hydrogen': 3},
   'log': [
     {'time': 3000, 'kind': '角色', 'text': '角色倒地'},
   ],
@@ -135,7 +135,7 @@ void main() {
     (tester) async {
       final screen = ScreenModel()
         ..select('archive')
-        ..setHistory('view')
+        ..setHistory('manage')
         ..setMotion(false);
       addTearDown(screen.dispose);
       var failOnce = false;
@@ -147,7 +147,7 @@ void main() {
         }
         if (q['mode'] == 'current') return {...data, 'connected': true};
         expect(q['mode'], 'index');
-        return {'ids': ids};
+        return {'ids': ids, 'total': ids.length, 'recording': false};
       };
       await tester.pumpWidget(
         MaterialApp(
@@ -347,7 +347,7 @@ void main() {
       failed = false;
       await tick();
       await press('清空记录');
-      screen.setHistory('revoked');
+      screen.setHistory('unavailable');
       await tester.pumpAndSettle();
       expect(find.text('取消'), findsNothing);
       expect(deletes, isEmpty);
@@ -356,18 +356,17 @@ void main() {
   );
 
   testWidgets(
-    'refusal, re-application, view-only empty list, failure and revocation are distinct',
+    'unpaired screens cannot read; losing the session closes the catalog',
     (tester) async {
       final screen = ScreenModel()
         ..setMotion(false)
-        ..select('archive')
-        ..setHistory('locked');
+        ..select('archive');
       addTearDown(screen.dispose);
-      var asked = 0, failRead = false;
+      var calls = 0, failRead = false;
       screen.archive = (q) async {
-        if (q['mode'] == 'request') asked++;
+        calls++;
         if (q['mode'] == 'index' && failRead) throw const LinkError('读取测试失败');
-        return {'ids': <int>[], 'recording': false};
+        return {'ids': <int>[], 'recording': false, 'total': 0};
       };
       await tester.pumpWidget(
         MaterialApp(
@@ -376,31 +375,21 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('申请查看历史'), findsOneWidget);
-      screen.setHistory('requested');
-      await tester.pumpAndSettle();
-      expect(find.textContaining('已申请'), findsOneWidget);
-      screen.setHistory('denied');
-      await tester.pumpAndSettle();
-      expect(find.textContaining('申请未通过'), findsOneWidget);
-      expect(asked, 0);
-      await tester.tap(find.text('重新申请'));
-      await tester.pumpAndSettle();
-      expect(asked, 1);
-      screen.setHistory('view');
+      expect(calls, 0);
+      expect(find.text('申请查看历史'), findsNothing);
+      screen.setHistory('manage');
       await tester.pumpAndSettle();
       await tester.tap(find.text('查看存档'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('电脑或已获管理权限的设备'), findsOneWidget);
+      expect(find.textContaining('暂无可见航程'), findsOneWidget);
       failRead = true;
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
       expect(find.textContaining('读取中断'), findsOneWidget);
-      expect(find.textContaining('暂无存档'), findsNothing);
-      screen.setHistory('revoked');
+      expect(find.textContaining('暂无可见航程'), findsNothing);
+      screen.setHistory('unavailable');
       await tester.pumpAndSettle();
-      expect(find.textContaining('历史访问已结束'), findsOneWidget);
-      expect(asked, 1);
+      expect(find.text('查看存档'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -415,7 +404,7 @@ void main() {
         final screen = ScreenModel()
           ..setMotion(false)
           ..select('archive')
-          ..setHistory('view');
+          ..setHistory('manage');
         addTearDown(screen.dispose);
         screen.receive({
           'status': 'connected',
@@ -428,6 +417,9 @@ void main() {
         ];
         screen.archive = (_) async => {
           'connected': true,
+          'ids': <int>[],
+          'total': 0,
+          'recording': false,
           'history': rows.take(61).toList(),
           'incident': rows,
           'log': [
@@ -484,9 +476,9 @@ void main() {
       final screen = ScreenModel()
         ..select('archive')
         ..setMotion(false)
-        ..setHistory('view');
+        ..setHistory('manage');
       screen.archive = (query) async {
-        if (query['mode'] == 'index') return {'ids': <int>[]};
+        if (query['mode'] == 'index') return {'ids': <int>[], 'total': 0, 'recording': false};
         expect(query['mode'], 'current');
         reads++;
         return {...data, 'connected': true};
@@ -549,7 +541,7 @@ void main() {
       expect(find.textContaining('3 / 3'), findsOneWidget);
       expect(find.text('93 m/s'), findsOneWidget);
       expect(find.text('返回实时').hitTestable(), findsOneWidget);
-      screen.setHistory('revoked');
+      screen.setHistory('unavailable');
       await tester.pumpAndSettle();
       expect(curve, findsNothing);
       expect(find.text('历史回放'), findsNothing);
@@ -603,15 +595,14 @@ void main() {
       }
 
       expect(calls, isEmpty);
-      screen.setHistory('locked');
-      await tester.pumpAndSettle();
-      await press('申请查看历史');
-      expect(calls.single['mode'], 'request');
-      screen.setHistory('view');
+      screen.setHistory('manage');
       await tester.pumpAndSettle();
       expect(find.text('角色倒地'), findsOneWidget);
-      expect(find.textContaining('99001'), findsNothing);
-      expect(find.text('开始记录'), findsNothing);
+      expect(find.textContaining('99001'), findsOneWidget);
+      expect(find.text('开始记录'), findsOneWidget);
+      for (final text in ['未共享', '积分航程', '有效连接 / 驾驶', '氢 / 量子消耗', '推算']) {
+        expect(find.textContaining(text), findsNothing);
+      }
       await press('冻结回放');
       expect(find.textContaining('历史回放'), findsWidgets);
       final slider = find.byType(Slider);
@@ -637,11 +628,11 @@ void main() {
       await press('查看存档');
       await press('回放 1');
       expect(calls.last['id'], 1000);
-      screen.setHistory('locked');
+      screen.setHistory('unavailable');
       late.complete(data);
       await tester.pumpAndSettle();
       expect(find.text('角色倒地'), findsNothing);
-      expect(find.text('申请查看历史'), findsOneWidget);
+      expect(find.text('查看存档'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       screen.dispose();
     });
