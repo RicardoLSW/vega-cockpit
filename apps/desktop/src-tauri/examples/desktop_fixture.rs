@@ -130,6 +130,128 @@ fn r5(sequence: u64) -> TelemetryStreamResponse {
         shield_emitters: true,
     });
     let phase = (sequence - 1) / 40 % 10;
+    // Same authenticated projection for all six live stations. Synthetic
+    // debug fields include a private shard label which must not reach SSE.
+    frame.game.as_mut().unwrap().debug = Some(GameDebugInfo {
+        fps: 60. + (sequence / 20 % 6) as f32,
+        frame_time_ms: 16.,
+        main_thread_ms: 7.,
+        render_thread_ms: 5.,
+        gpu_ms: Some(12.),
+        vram: Some(VideoMemory {
+            used_mb: 6144,
+            budget_mb: 8192,
+        }),
+        server: Some(ServerPerformance {
+            fps: 25.,
+            min_frame_time_ms: 22.,
+            max_frame_time_ms: 67.,
+            hitch_count: 0,
+        }),
+        network: Some(NetworkStats {
+            ping_ms: 28.,
+            packet_loss_percent: 0.,
+            bits_per_second_in: 128000,
+            bits_per_second_out: 32000,
+        }),
+        shard_name: Some("private-test-shard".into()),
+        ..Default::default()
+    });
+    ship.flight
+        .as_mut()
+        .unwrap()
+        .instruments
+        .as_mut()
+        .unwrap()
+        .quantum_fuel = Some(if phase == 4 { 0.74 } else { 0.76 });
+    ship.health = Some(0.94);
+    ship.annunciators = Some(VehicleAnnunciator {
+        pwr: 1,
+        thr: 1,
+        wpn: 1,
+        cool: 1,
+        radr: 1,
+        shld: 1,
+        qdrv: 1,
+        hit: 1,
+        prox: 1,
+        misl: if phase == 8 { 5 } else { 1 },
+    });
+    frame.weapons = Some(WeaponsFrame {
+        preset_name: "主炮组".into(),
+        weapons: vec![
+            WeaponState {
+                name: "脉冲炮 · 左舷".into(),
+                is_powered: true,
+                ready_to_fire: true,
+                contained_in_preset: true,
+            },
+            WeaponState {
+                name: "脉冲炮 · 右舷".into(),
+                is_powered: true,
+                ready_to_fire: false,
+                contained_in_preset: false,
+            },
+        ],
+        countermeasures: vec![
+            Countermeasures {
+                r#type: 1,
+                // Cooldown: one stock alert while auto-follow still recommends 01.
+                amount: match phase {
+                    1 => 20,
+                    5 => 4,
+                    _ => 24,
+                },
+            },
+            Countermeasures {
+                r#type: 2,
+                amount: 3,
+            },
+        ],
+        ..Default::default()
+    });
+    let place = |name: &str| LocationName {
+        display_name: name.into(),
+        ..Default::default()
+    };
+    actor.location = Some(ActorLocation {
+        hierarchy: vec![place("斯坦顿"), place("微科星")],
+        jurisdiction: Some(place("微科集团")),
+        armistice_zone: false,
+    });
+    let task = actor
+        .tracked_contract
+        .as_mut()
+        .unwrap()
+        .details
+        .as_mut()
+        .unwrap();
+    task.giver_name = "新巴贝奇物流中心".into();
+    task.current_objective = Some(ContractObjective {
+        text: "前往星际航空港货运区".into(),
+    });
+    task.objectives_total = 4;
+    task.objectives_completed = 2;
+    task.ends_at_unix_ms = Some(1_800_002_400_000);
+    let gauge = |current| Some(Gauge { current, max: 100. });
+    let person = frame.actor.as_mut().unwrap();
+    person.vitals = Some(ActorVitals {
+        health: gauge(98.),
+        oxygen: gauge(100.),
+        hunger: gauge(72.),
+        thirst: gauge(81.),
+        body_temperature: gauge(36.8),
+        heart_rate: 82. + (sequence / 20 % 4) as f32,
+        gravity: 1.,
+        pressure: 0.94,
+        intoxication_level: 0,
+    });
+    person.environment = Some(ActorEnvironment {
+        external_temperature: -12.,
+        ambient_radiation_rate: 0.015,
+        breathable_atmosphere: true,
+    });
+    let actor = person.state.as_mut().unwrap();
     match phase {
         1..=5 => {
             ship.quantum_travel = Some(VehicleQuantumTravel {
@@ -144,9 +266,9 @@ fn r5(sequence: u64) -> TelemetryStreamResponse {
                     _ => 1.,
                 },
                 spool_ratio: if phase == 2 { 0.36 } else { 1. },
+                destination: (phase != 5).then(|| place("弧光星")),
                 eta_seconds: (phase == 4).then_some(108.),
                 remaining_distance_m: (phase == 4).then_some(7_142_000.),
-                ..Default::default()
             })
         }
         6 => {

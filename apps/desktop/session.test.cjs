@@ -408,6 +408,17 @@ function shieldStream() {
   return { m, tick };
 }
 
+test("shared cockpit trace: alert order, quantum pause, re-arm and cooldown", () => {
+  const { m, tick } = shieldStream();
+  for (const [phase, rear, missile, view, alarms, notices] of require("./stations.json")) {
+    const count = m.log.length;
+    tick([1, rear / 100], { phase, missile, ms: 500 });
+    assert.equal(m.view, view);
+    assert.deepEqual(m.alarms, alarms);
+    assert.deepEqual(m.log.slice(0, m.log.length - count).reverse().map((e) => e.text), notices);
+  }
+});
+
 test("20 Hz quantum switch: a short all-face dip never enters combat, history, log or cooldown", () => {
   const { m, tick } = shieldStream();
   for (let i = 0; i < 17; i++) tick([1, 1, 1, 1]);

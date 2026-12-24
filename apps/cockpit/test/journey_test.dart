@@ -64,7 +64,11 @@ void main() {
         tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull,
       );
-      await tester.tap(find.byType(Switch));
+      final motion = find.byKey(const ValueKey('instrument-motion'));
+      await tester.ensureVisible(motion);
+      await tester.tap(motion);
+      await tester.pump();
+      expect(tester.widget<Switch>(motion).value, isFalse);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },

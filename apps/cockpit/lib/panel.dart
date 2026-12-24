@@ -8,6 +8,7 @@ import 'instruments.dart';
 import 'model.dart';
 import 'skyline.dart';
 import 'status_strip.dart';
+import 'stations.dart';
 import 'wings.dart';
 
 const _icons = [
@@ -148,7 +149,7 @@ class Panel extends StatelessWidget {
                                   // outside it, directly above the shared navigation.
                                   if (id == 'deck') return content;
                                   return SingleChildScrollView(
-                                    key: ValueKey(id),
+                                    key: ValueKey((id, model.alarmVisit)),
                                     child: content,
                                   );
                                 },
@@ -264,12 +265,18 @@ class _Header extends StatelessWidget {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanStart: window == null ? null : (_) => window!.drag(),
-              child: phone
-                  ? Align(
-                      alignment: Alignment.centerLeft,
-                      child: FittedBox(fit: BoxFit.scaleDown, child: caption),
-                    )
-                  : caption,
+              // A resize can constrain this row before MediaQuery updates.
+              child: LayoutBuilder(
+                builder: (_, box) {
+                  if (!phone && box.maxWidth >= (w >= 816 ? 470 : 300)) {
+                    return caption;
+                  }
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(fit: BoxFit.scaleDown, child: caption),
+                  );
+                },
+              ),
             ),
           ),
           TextButton(
@@ -360,7 +367,7 @@ class _Alarm extends StatelessWidget {
               ),
             ),
             TextButton(
-              onPressed: () => model.select(model.frame.view),
+              onPressed: model.inspectAlarm,
               style: TextButton.styleFrom(
                 backgroundColor: const Color(0xff603839),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -548,9 +555,18 @@ class _Station extends StatelessWidget {
         store: deckStore,
       );
     }
-    if (model.station != 'flight') return _detail(wings, core, f);
-    if (f.unavailable case final scene?) {
+    if (model.station == 'archive') {
+      return const Center(
+        child: Text('此版本未接入历史记录。请在原版 Windows 黑匣子查看，设备配对不授予历史权限。'),
+      );
+    }
+    if (f.unavailableFor(model.station) case final scene?) {
       final menu = scene.station == 'perf';
+      final explanation = model.station == 'flight'
+          ? (menu ? '暂无驾驶数据' : '无驾驶仪表')
+          : menu
+          ? '暂无角色或舰船'
+          : '${_titles[stations.keys.toList().indexOf(model.station)]}暂不可用';
       return ConstrainedBox(
         constraints: BoxConstraints(minHeight: height),
         child: Center(
@@ -559,11 +575,12 @@ class _Station extends StatelessWidget {
             spacing: 14,
             children: [
               glyph(menu ? 'cpu' : 'lock', 32, dim),
+              Text('${scene.reason} · $explanation', style: type(20)),
               Text(
-                '${scene.reason} · ${menu ? '暂无驾驶数据' : '无驾驶仪表'}',
-                style: type(20),
+                menu ? '进入游戏后等待有效数据。' : '已保留本屏固定选择，场景恢复后自动显示。',
+                textAlign: TextAlign.center,
+                style: type(15, dim),
               ),
-              Text(menu ? '进入游戏后等待有效数据。' : '先前舰船读数已清除。', style: type(15, dim)),
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xff21383e),
@@ -576,6 +593,9 @@ class _Station extends StatelessWidget {
           ),
         ),
       );
+    }
+    if (model.station != 'flight') {
+      return LiveStation(wings, core, height, motion);
     }
     final vertical = phone
         ? 7.0
@@ -655,102 +675,6 @@ class _Station extends StatelessWidget {
           SizedBox(height: phone ? null : 20, child: Brief(f)),
           StatusStrip(model),
         ],
-      ),
-    );
-  }
-
-  Widget _detail(Wings wings, Widget core, Frame f) {
-    final s = f.state;
-    Widget line(String label, String text) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: type(14, dim))),
-          Flexible(child: fitted(text, 16)),
-        ],
-      ),
-    );
-    return Center(
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 670),
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          children: [
-            switch (model.station) {
-              'engineering' => wings.port,
-              'mission' => wings.mission,
-              'life' => wings.life,
-              'combat' => Column(
-                children: [
-                  wings.cap('combat', '战斗与防御'),
-                  line('舰体', reading(f.number('hull'), unit: '%')),
-                  line('总盾', reading(f.number('shield'), unit: '%')),
-                  for (final face in s['faces'] ?? [])
-                    line('${face['name']}盾', reading(face['value'], unit: '%')),
-                  line('武器预设', s['preset'] ?? '—'),
-                  line(
-                    '诱饵弹 / 噪声场',
-                    '${reading(s['decoy'])} / ${reading(s['noise'])}',
-                  ),
-                  for (final (key, label) in [
-                    ('missile', '导弹'),
-                    ('hit', '受击'),
-                    ('prox', '接近'),
-                  ])
-                    line(label, switch (s[key]) {
-                      true => '告警',
-                      false => '未报告威胁',
-                      _ => '—',
-                    }),
-                ],
-              ),
-              'perf' => Column(
-                children: [
-                  wings.cap('perf', '性能监控'),
-                  line('客户端', reading(s['debug']?['fps'], unit: ' FPS')),
-                  line(
-                    '服务器',
-                    reading(s['debug']?['server']?['fps'], unit: ' FPS'),
-                  ),
-                  line(
-                    '延迟',
-                    reading(s['debug']?['network']?['ping_ms'], unit: ' ms'),
-                  ),
-                  if (s['debug'] == null)
-                    const Text('未收到调试字段 · 请在游戏检查 Telemetry Debug Info'),
-                ],
-              ),
-              'quantum' =>
-                f.mode == 'align' || f.mode == 'travel'
-                    ? SizedBox(
-                        height: (height - 36).clamp(415.0, 680.0),
-                        child: core,
-                      )
-                    : Column(
-                        children: [
-                          line('量子阶段', switch (s['phase']) {
-                            1 => '关闭',
-                            2 => '待机',
-                            5 => '冷却',
-                            _ => '—',
-                          }),
-                          line(
-                            '目标校准',
-                            reading(
-                              f.progress('calibration')?.floor(),
-                              unit: '%',
-                            ),
-                          ),
-                          line(
-                            '引擎启动',
-                            reading(f.progress('spool')?.floor(), unit: '%'),
-                          ),
-                        ],
-                      ),
-              _ => const Text('此版本未接入历史记录。请在原版 Windows 黑匣子查看，设备配对不授予历史权限。'),
-            },
-          ],
-        ),
       ),
     );
   }

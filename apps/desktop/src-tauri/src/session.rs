@@ -26,6 +26,8 @@ struct State {
     turret: bool,
     pilot: bool,
     down: bool,
+    aid: Option<&'static str>,
+    scene: u64,
     approach: bool,
     sink_warning: bool,
     gear: Option<i32>,
@@ -150,6 +152,7 @@ impl State {
         let gsafe = x.and_then(|x| x.ifcs_g_safe.as_ref());
         // Pass-through fields stay out of the accumulator and SQLite. LAN has its own allowlist.
         let display = json!({
+            "tracking":contract.is_some(),
             "mode":match mode {Some(1)=>Some("NAV"),Some(2)=>Some("SCM"),Some(3)=>Some("隐身"),_=>None},
             "ship":v.and_then(|v|label(&v.name,&v.class_name)),
             "debug":game.and_then(|g|g.debug.as_ref()),
@@ -294,8 +297,18 @@ struct Leg {
     seconds: f64,
 }
 
+#[derive(Clone, Serialize)]
+pub struct Notice {
+    time: i64,
+    text: String,
+    alarm: bool,
+}
+
 #[derive(Serialize)]
 pub struct Snapshot {
+    // Only the current frame's edges, never a slice of the private log.
+    #[serde(skip)]
+    pub notices: Vec<Notice>,
     state: State,
     alarms: Vec<String>,
     view: &'static str,
@@ -323,6 +336,7 @@ struct Continuity {
     incident_until: Option<i64>,
     ship_break: bool,
     heart_break: bool,
+    recovered_at: Option<i64>,
 }
 pub struct Session {
     pub snapshot: Snapshot,
@@ -334,6 +348,7 @@ impl Default for Session {
             snapshot: Snapshot {
                 state: State::from_frame(&Default::default()),
                 alarms: vec![],
+                notices: vec![],
                 view: "perf",
                 trip: None,
                 status: "connecting",
@@ -350,6 +365,7 @@ impl Default for Session {
 
 #[derive(PartialEq)]
 pub struct Transitions {
+    pub scene: u64,
     alarms: Vec<String>,
     view: &'static str,
     key: Option<String>,
@@ -364,6 +380,7 @@ impl Snapshot {
     pub fn transitions(&self) -> Transitions {
         let s = &self.state;
         Transitions {
+            scene: s.scene,
             alarms: self.alarms.clone(),
             view: self.view,
             key: s.key.clone(),
@@ -374,6 +391,14 @@ impl Snapshot {
             landed: s.landed,
             gear: s.gear,
         }
+    }
+    fn notify(&mut self, time: i64, text: &str, alarm: bool) {
+        self.record(if alarm { "告警" } else { "防御" }, text);
+        self.notices.push(Notice {
+            time,
+            text: text.into(),
+            alarm,
+        });
     }
     pub fn record(&mut self, kind: &str, text: &str) {
         let id = self.log.len() + self.dropped + 1;
@@ -397,7 +422,7 @@ impl Snapshot {
         }
     }
     pub fn public_input(&self) -> Value {
-        json!({"state":self.state,"view":self.view,"trip":self.trip,"status":self.status,"alarms":self.alarms})
+        json!({"state":self.state,"view":self.view,"trip":self.trip,"status":self.status,"alarms":self.alarms,"notices":self.notices})
     }
 }
 
@@ -417,13 +442,17 @@ pub fn connection(status: &str) -> &'static str {
 impl Session {
     pub fn disconnect(&mut self) {
         self.track = Continuity::default();
+        let scene = self.snapshot.state.scene.wrapping_add(1);
         self.snapshot.state = State::from_frame(&Default::default());
+        self.snapshot.state.scene = scene;
         self.snapshot.alarms.clear();
+        self.snapshot.notices.clear();
         self.snapshot.view = "perf";
         self.snapshot.trip = None;
     }
     // True when a new bounded black-box sample is ready. Never sample a status heartbeat.
     pub fn accept(&mut self, raw: &TelemetryStreamResponse) -> bool {
+        self.snapshot.notices.clear();
         let Some(header) = &raw.header else {
             return false;
         };
@@ -437,7 +466,13 @@ impl Session {
         let snap = &mut self.snapshot;
         let prev = std::mem::replace(&mut snap.state, State::from_frame(raw));
         if gap {
-            snap.record("系统", "采样序号跳变 · 期间可能缺少事件");
+            let text = "采样序号跳变 · 期间可能缺少事件";
+            snap.record("系统", text);
+            snap.notices.push(Notice {
+                time,
+                text: text.into(),
+                alarm: false,
+            });
         }
         let elapsed = prev
             .time
@@ -446,15 +481,22 @@ impl Session {
         let was_injured = t.injury.is_some();
         let changed = actor_events(snap, t, raw, elapsed);
         let s = &mut snap.state;
+        // Details are sent once per revision, not on every seat/life event.
         if s.revision.is_some() && s.revision == prev.revision && s.contract.is_none() {
             s.contract = prev.contract.clone();
         }
-        let same = s.key.is_some()
-            && elapsed.is_some()
-            && !changed
-            && s.key == prev.key
-            && s.seat == prev.seat
-            && s.role == prev.role;
+        // A gap breaks rate estimates, not the scene or its event queue.
+        // A local read can coalesce a leave/enter pair with identical seat labels.
+        let boundary = changed
+            || s.game != prev.game
+            || s.seated != prev.seated
+            || s.key != prev.key
+            || s.display["ship"] != prev.display["ship"]
+            || s.seat != prev.seat
+            || s.role != prev.role
+            || s.movement.is_some() != prev.movement.is_some();
+        let same = s.key.is_some() && elapsed.is_some() && !boundary;
+        s.scene = prev.scene.wrapping_add(u64::from(boundary));
         if !same {
             t.last_quantum = None;
             t.previous_sample = None;
@@ -475,7 +517,7 @@ impl Session {
             (s.down && !was_injured) || (same && s.hull == Some(0.) && prev.hull > Some(0.));
         let touchdown = same && s.pilot && prev.landed == Some(false) && s.landed == Some(true);
         for event in defense {
-            snap.record("防御", &event);
+            snap.notify(time, &event, false);
         }
         if touchdown {
             snap.record("着陆", "已接地");
@@ -485,7 +527,7 @@ impl Session {
             {
                 continue;
             }
-            snap.record("告警", text);
+            snap.notify(time, text, true);
             t.cooldown.insert(text.clone(), time.saturating_add(8000));
         }
         snap.alarms = alarms;
@@ -590,7 +632,7 @@ impl Continuity {
                 .last_quantum
                 .is_some_and(|p| time.saturating_sub(p) <= 1000);
         }
-        if s.shield_paused || prev.shield_paused {
+        if s.shield_paused || prev.shield_paused || s.shield.is_none() {
             self.previous_sample = None;
         }
         if let Some(((at, before), now)) = self
@@ -652,6 +694,15 @@ fn actor_events(
     raw: &TelemetryStreamResponse,
     elapsed: Option<i64>,
 ) -> bool {
+    if raw.actor.is_none()
+        || snap.state.seated
+        || snap.state.game != Some(3)
+        || t.recovered_at
+            .zip(snap.state.time)
+            .is_some_and(|(at, now)| !(0..5000).contains(&now.saturating_sub(at)))
+    {
+        t.recovered_at = None;
+    }
     if snap.state.game == Some(1) {
         t.injury = None;
     }
@@ -668,6 +719,9 @@ fn actor_events(
         };
         snap.record("角色", text);
         changed |= matches!(e.r#type, 1..=5);
+        if matches!(e.r#type, 1..=3 | 5 | 6) {
+            t.recovered_at = None;
+        }
         match e.r#type {
             1 | 5 => t.injury = None,
             2 | 6 => {
@@ -707,11 +761,17 @@ fn actor_events(
             i.stable = stable.then(|| i.stable.zip(elapsed).map_or(0, |(n, dt)| n + dt.min(500)));
             if i.stable >= Some(1000) {
                 t.injury = None;
+                t.recovered_at = s.time;
                 snap.record("角色", "恢复行动能力（推断）");
             }
         }
     }
     snap.state.down = t.injury.is_some() && (injured || raw.actor.is_some());
+    snap.state.aid = match &t.injury {
+        Some(i) if snap.state.down => Some(if i.dead { "dead" } else { "downed" }),
+        None if t.recovered_at.is_some() => Some("recovered"),
+        _ => None,
+    };
     changed
 }
 
@@ -876,6 +936,76 @@ mod tests {
         }
     }
     #[test]
+    fn gap_is_not_a_new_scene_and_reconnect_is() {
+        let mut session = Session::default();
+        session.accept(&sample(1));
+        let scene = session.snapshot.state.scene;
+        session.accept(&sample(3));
+        assert_eq!(session.snapshot.state.scene, scene);
+        assert!(session
+            .snapshot
+            .notices
+            .iter()
+            .any(|n| !n.alarm && n.text.contains("序号跳变")));
+        let mut respawn = sample(4);
+        respawn.events = Some(EventsFrame {
+            events: vec![GameEvent { r#type: 5 }],
+        });
+        session.accept(&respawn);
+        assert_eq!(
+            session.snapshot.state.contract.as_ref().unwrap().title,
+            "任务"
+        );
+        let before = session.snapshot.state.scene;
+        session.disconnect();
+        session.accept(&sample(5));
+        assert!(session.snapshot.state.scene > before);
+        assert!(session.snapshot.state.contract.is_none());
+        let mut renamed = sample(6);
+        renamed
+            .vehicle
+            .as_mut()
+            .unwrap()
+            .state
+            .as_mut()
+            .unwrap()
+            .name = "另一艘".into();
+        session.accept(&renamed);
+        assert!(!session.snapshot.state.faces[1].low);
+    }
+
+    #[test]
+    fn shared_cockpit_trace_matches_session_fixture() {
+        let mut session = Session::default();
+        let trace: Vec<Value> = serde_json::from_str(include_str!("../../stations.json")).unwrap();
+        for (index, row) in trace.into_iter().enumerate() {
+            let mut f = sample(index as u64 + 1);
+            let v = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+            v.flight.as_mut().unwrap().state.as_mut().unwrap().gear = Some(1);
+            v.shields.as_mut().unwrap().faces[1] = row[1].as_f64().unwrap() as f32 / 100.;
+            v.quantum_travel = Some(VehicleQuantumTravel {
+                state: row[0].as_i64().unwrap() as i32,
+                ..Default::default()
+            });
+            v.annunciators = Some(VehicleAnnunciator {
+                misl: if row[2] == true { 5 } else { 1 },
+                ..Default::default()
+            });
+            session.accept(&f);
+            let frame = session.snapshot.public_input();
+            assert_eq!(frame["view"], row[3]);
+            assert_eq!(frame["alarms"], row[4]);
+            let notices: Vec<_> = frame["notices"]
+                .as_array()
+                .expect("live notices")
+                .iter()
+                .map(|n| &n["text"])
+                .collect();
+            assert_eq!(json!(notices), row[5]);
+        }
+    }
+
+    #[test]
     fn native_alarms_statistics_and_event_boundaries() {
         let mut session = Session::default();
         session.accept(&sample(1));
@@ -963,6 +1093,18 @@ mod tests {
             assert_eq!(session.snapshot.state.down, n < 7);
             assert!(session.snapshot.state.key.is_none());
         }
+        assert_eq!(session.snapshot.state.aid, Some("recovered"));
+        session.accept(&sample(8));
+        let mut foot = sample(9);
+        foot.actor
+            .as_mut()
+            .unwrap()
+            .state
+            .as_mut()
+            .unwrap()
+            .locomotion = 1;
+        session.accept(&foot);
+        assert_eq!(session.snapshot.state.aid, None);
         assert_eq!(session.snapshot.log[0]["text"], "恢复行动能力（推断）");
         session.disconnect();
         for n in 1..=140 {

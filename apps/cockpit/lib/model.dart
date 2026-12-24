@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-typedef Json = Map<String, dynamic>;
+import 'live.dart';
+import 'reminders.dart';
+export 'live.dart';
 
 abstract interface class LocalHost {
   Future<dynamic> request(String op, [Json args = const {}]);
@@ -88,6 +90,31 @@ class Frame {
     return null;
   }
 
+  // A pin is a preference, not proof that the selected scene is available.
+  // Mission and personal data remain useful on foot and in a turret.
+  ({String reason, String station})? unavailableFor(String station) {
+    final scene = unavailable;
+    if (scene == null) return null;
+    return switch (station) {
+      'flight' || 'engineering' || 'quantum' => scene,
+      'combat' when scene.station != 'combat' => scene,
+      'mission' || 'life' when scene.station == 'perf' => scene,
+      _ => null,
+    };
+  }
+
+  // Route only a player's tap, using the host's first (highest-priority)
+  // raw alert, not the enriched banner text or the auto-follow suggestion.
+  String get alarmStation => switch (alarms.firstOrNull) {
+    '导弹来袭，请采取对抗措施' || '舰体受击' || '接近警告' || '诱饵弹余量低' => 'combat',
+    final String alert when alert.endsWith('盾过低') => 'combat',
+    '武器系统未供电' => 'engineering',
+    '角色失去行动能力' || '血氧过低' || '生命值过低' || '大气不可呼吸' => 'life',
+    '量子航行即将抵达' => 'quantum',
+    '近地下降过快' => 'flight',
+    _ => view,
+  };
+
   // Keep the actual ratio for drawing; only the displayed integer is floored.
   double? progress(String key) {
     final v = number(key);
@@ -159,6 +186,8 @@ typedef WindowActions = ({
 });
 
 class ScreenModel extends ChangeNotifier {
+  ScreenModel({this.reminders});
+  final Reminders? reminders;
   Future<Json> Function(Json)? sendAction;
   List<Json> actions = const [];
   String deckState = 'readonly', receipt = '';
@@ -246,12 +275,14 @@ class ScreenModel extends ChangeNotifier {
   void dispose() {
     deckRevision++;
     sendAction = null;
+    reminders?.dispose();
     super.dispose();
   }
 
   WindowActions? window;
   Future<bool> Function()? confirmTray;
   VoidCallback? openDevices;
+  final live = LiveReadings();
   Frame frame = const Frame('未连接');
   String? pinned;
   // R5 follows quantum *inside* station 01. Only the player's selection opens
@@ -287,6 +318,14 @@ class ScreenModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Reopen at the top even when the user has scrolled down on this station.
+  int alarmVisit = 0;
+  void inspectAlarm() {
+    if (frame.alarms.isEmpty) return;
+    alarmVisit++;
+    select(frame.alarmStation);
+  }
+
   void select(String? id) {
     if (id != null && !stations.containsKey(id)) return;
     pinned = id;
@@ -305,12 +344,22 @@ class ScreenModel extends ChangeNotifier {
       samples++;
     }
     _updateDeck(next.state.isEmpty ? null : packet['deck'] as Json?);
+    final prior = live.generation;
+    final edges = live.accept(next.state, packet);
+    if (frame.state.isNotEmpty &&
+        next.state.isNotEmpty &&
+        prior != live.generation) {
+      reminders?.stop();
+    }
+    reminders?.update(next.state, next.alarms, edges);
     frame = next;
     notifyListeners();
   }
 
   void clear(String message) {
     _updateDeck(null);
+    live.clear();
+    reminders?.stop();
     frame = Frame(message);
     notifyListeners();
   }

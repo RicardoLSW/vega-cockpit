@@ -4,7 +4,7 @@ use crate::{
     credentials::Vault,
     lan::Lan,
     mirror::Display,
-    session::{connection, Session},
+    session::{connection, Notice, Session},
     telemetry::Feed,
     Link, LinkInfo, Selection, Update,
 };
@@ -37,6 +37,10 @@ struct Run {
     actions: Option<Value>,
     meta: Value,
     last_publish: Option<Instant>,
+    // SSE sends each edge immediately. The private pipe may read less often,
+    // so retain a bounded batch separately, never in the LAN projection.
+    pending: Vec<Notice>,
+    overflow: bool,
     exiting: bool,
 }
 impl Run {
@@ -80,6 +84,8 @@ impl Run {
         }
         if reset || (status_changed && batch.status != "connected") {
             self.session.disconnect();
+            self.pending.clear();
+            self.overflow = false;
         }
         if status_changed {
             self.session.snapshot.status = batch.status;
@@ -101,8 +107,19 @@ impl Run {
         while let Some(frame) = frames.pop_front() {
             let before = self.session.snapshot.transitions();
             sample |= self.session.accept(&frame);
+            let snap = &self.session.snapshot;
+            let after = snap.transitions();
+            if before.scene != after.scene {
+                self.overflow |= !self.pending.is_empty();
+                self.pending.clear();
+            }
+            self.pending.extend_from_slice(&snap.notices);
+            if self.pending.len() > 64 {
+                self.pending.drain(..self.pending.len() - 64);
+                self.overflow = true;
+            }
             let urgent =
-                before != self.session.snapshot.transitions() || self.meta["epoch"] != batch.epoch;
+                !snap.notices.is_empty() || before != after || self.meta["epoch"] != batch.epoch;
             // Only the final sample in a drained batch matches its action context.
             self.publish(
                 host,
@@ -253,13 +270,24 @@ impl Host {
             .map(|a| crate::telemetry::Deck::new(Arc::downgrade(&a.feed), None))
     }
     // Private pipe only. Keep action tickets out of all shared snapshots and logs.
-    pub async fn cockpit(&self, deck: Option<&crate::telemetry::Deck>) -> Result<Value> {
+    pub async fn cockpit(
+        &self,
+        deck: Option<&crate::telemetry::Deck>,
+        refresh: bool,
+    ) -> Result<Value> {
         let _ = timeout(Duration::from_millis(200), self.changed.notified()).await;
         let mut run = self.run.lock().unwrap();
         if run.pump.is_none() {
             return Err("连接已关闭");
         }
         let mut frame = run.session.snapshot.public_input();
+        if refresh {
+            // First read after restore: current state, no catch-up speech or events.
+            run.pending.clear();
+            run.overflow = false;
+        }
+        frame["notices"] = json!(std::mem::take(&mut run.pending));
+        frame["noticeGap"] = json!(std::mem::take(&mut run.overflow));
         if let Some(deck) = deck {
             frame["deck"] = deck.view(
                 run.meta["epoch"].as_u64().unwrap_or_default(),
