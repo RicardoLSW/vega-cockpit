@@ -69,19 +69,25 @@ def available(version, sha, mode):
 
 
 def download(folder, version):
-    ids = os.environ["ARTIFACT_IDS"]
-    if not re.fullmatch(r"[0-9]+,[0-9]+,[0-9]+", ids):
-        raise ValueError("Expected exactly three build artifact IDs")
-    names = (f"VEGA-{version}-Windows-x64.zip", f"VEGA-{version}-StreamDeck-MK2.zip", "SHA256SUMS")
+    ids = os.environ["ARTIFACT_IDS"].split(",")
+    names = (
+        f"VEGA-{version}-Windows-x64-Setup.exe",
+        f"VEGA-{version}-Windows-x64.zip",
+        f"VEGA-{version}-StreamDeck-MK2.zip",
+        f"VEGA-{version}-Android.apk",
+        "SHA256SUMS",
+    )
+    if len(ids) != len(names) or len(set(ids)) != len(names) or not all(re.fullmatch(r"[0-9]+", i) for i in ids):
+        raise ValueError("Expected all five distinct build artifact IDs")
     files = []
-    for name, artifact in zip(names, ids.split(","), strict=True):
+    for name, artifact in zip(names, ids, strict=True):
         dest = folder / artifact / name
         dest.parent.mkdir()
         # upload-artifact uses archive: false. Preserve the raw bytes, never extract or run them.
         dest.write_bytes(fetch(f"actions/artifacts/{artifact}/zip"))
         files.append(dest)
     sums = files[-1].read_bytes()
-    expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files[:2])
+    expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files[:-1])
     if hashlib.sha256(sums).hexdigest() != os.environ["SUMS_DIGEST"] or sums != expected.encode("ascii"):
         raise ValueError("Release assets differ from the verified build")
     return files
@@ -103,7 +109,7 @@ def release(mode):
             print(f"Skipping v{version}: stale commit or existing release/tag. Nothing replaced.")
             return
         tag = f"v{version}"
-        title = f"VEGA {tag} · Windows x64 + Stream Deck MK2"
+        title = f"VEGA {tag} · Windows x64 + Android + Web"
         command = ["gh", "release", "create", tag, "--repo", os.environ["GITHUB_REPOSITORY"], flag]
         command.extend(["--target", sha, "--title", title, "--notes", notes])
         subprocess.run([*command, *files], check=True)

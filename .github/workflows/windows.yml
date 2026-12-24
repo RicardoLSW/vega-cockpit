@@ -1,4 +1,4 @@
-name: Windows and Stream Deck
+name: VEGA · Windows, Android, Web and Stream Deck
 
 on:
   push:
@@ -19,6 +19,9 @@ permissions:
 jobs:
   check:
     uses: ./.github/workflows/build.yml
+    secrets:
+      ANDROID_RELEASE_P12_BASE64: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.ANDROID_RELEASE_P12_BASE64 || '' }}
+      ANDROID_RELEASE_PASSWORD: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.ANDROID_RELEASE_PASSWORD || '' }}
 
   release:
     needs: check

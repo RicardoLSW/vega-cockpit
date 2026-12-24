@@ -472,6 +472,7 @@ class _SettingsState extends State<Settings> {
   Future<void> license() async {
     final text = await Future.wait(
       [
+        'SDK-LICENSE.txt',
         'sc-notice.txt',
         'OFL.txt',
         'Arimo-OFL.txt',

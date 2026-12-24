@@ -88,10 +88,19 @@ class PackageNotesTests(unittest.TestCase):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         out = folder / "dist"
         # Exercise the actual packager, substituting only the external build inputs.
-        for name in ("VEGA.exe", "StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile", "StarDeck-MK2-ZH-Guide.png"):
+        runtime = folder / "runtime"
+        runtime.mkdir()
+        for name in ("StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile", "StarDeck-MK2-ZH-Guide.png"):
             (folder / name).write_bytes(b"fixture")
+        for name in ("cockpit.exe", "vega-host.exe", "cockpit-web/index.html", "data/app.so"):
+            (runtime / name).parent.mkdir(exist_ok=True)
+            (runtime / name).write_bytes(b"fixture")
         self.enterContext(patch.object(release, "checked_inputs", return_value=(None, None, None)))
-        self.enterContext(patch.object(release, "build_windows", return_value=folder / "VEGA.exe"))
+        self.enterContext(patch.object(release, "build_windows", return_value=runtime))
+        def installer(bundle, target, ver):
+            self.assertTrue((bundle / "SDK-LICENSE.txt").is_file())
+            (target / f"VEGA-{ver}-Windows-x64-Setup.exe").write_bytes(b"installer")
+        self.enterContext(patch.object(release, "build_installer", side_effect=installer))
         self.enterContext(patch.object(release, "build_mk2", return_value=(folder, b"notice")))
         release.build(folder, out)
         notes = (out / "RELEASE.md").read_text(encoding="utf8")
@@ -103,6 +112,33 @@ class PackageNotesTests(unittest.TestCase):
             self.assertIn(name, notes)
             with zipfile.ZipFile(out / name) as archive:
                 self.assertEqual(archive.read("首次使用.txt").decode("utf-8-sig"), notes)
+
+        with zipfile.ZipFile(out / f"VEGA-{version}-Windows-x64.zip") as archive:
+            self.assertTrue({"cockpit.exe", "vega-host.exe", "cockpit-web/index.html"} <= set(archive.namelist()))
+            self.assertNotIn("VEGA.exe", archive.namelist())
+        for name in (f"VEGA-{version}-Windows-x64-Setup.exe", f"VEGA-{version}-Android.apk"):
+            self.assertIn(name, notes)
+        apk = folder / "signed.apk"
+        apk.write_bytes(b"signed Android")
+        with patch.object(release, "verify_apk") as verify:
+            release.add_apk(apk, out)
+            verify.assert_called_once_with(apk, version)
+        rows = (out / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            digest, name = row.split("  ")
+            self.assertEqual(hashlib.sha256((out / name).read_bytes()).hexdigest(), digest)
+        self.assertEqual((out / f"VEGA-{version}-Android.apk").read_bytes(), apk.read_bytes())
+
+    def test_apk_rejects_debug_wrong_package_and_mismatched_versions(self):
+        good = b"package: name='local.vega.cockpit' versionCode='30000' versionName='3.0.0'\n"
+        for identity, manifest in [
+            (b"CN=Android Debug", good), (b"CN=VEGA", good + b"application-debuggable\n"),
+            (b"CN=VEGA", good.replace(b"cockpit", b"other")), (b"CN=VEGA", good.replace(b"3.0.0", b"3.0.1")),
+        ]:
+            with self.subTest(identity=identity, manifest=manifest), patch.dict(os.environ, ANDROID_HOME="sdk"), \
+                    patch("subprocess.check_output", side_effect=[identity, manifest]), self.assertRaises(ValueError):
+                release.verify_apk(Path("test.apk"), "3.0.0")
 
     def test_windows_notes_are_normalized(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -133,17 +169,22 @@ class PackageNotesTests(unittest.TestCase):
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.files = {"VEGA-2.1.10-Windows-x64.zip": b"windows", "VEGA-2.1.10-StreamDeck-MK2.zip": b"deck"}
+        self.files = {
+            "VEGA-2.1.10-Windows-x64-Setup.exe": b"installer",
+            "VEGA-2.1.10-Windows-x64.zip": b"windows",
+            "VEGA-2.1.10-StreamDeck-MK2.zip": b"deck",
+            "VEGA-2.1.10-Android.apk": b"android",
+        }
         sums = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in self.files.items())
         self.files["SHA256SUMS"] = sums.encode()
-        self.outputs = dict(zip(("11", "12", "13"), self.files.values()))
+        self.outputs = dict(zip(("11", "12", "13", "14", "15"), self.files.values(), strict=True))
         env = {
             "GITHUB_REPOSITORY": "owner/project",
             "GITHUB_SHA": SHA,
             "GITHUB_REF": MAIN,
             "GITHUB_EVENT_NAME": "push",
             "VERSION": "2.1.10",
-            "ARTIFACT_IDS": "11,12,13",
+            "ARTIFACT_IDS": ",".join(self.outputs),
             "SUMS_DIGEST": hashlib.sha256(sums.encode()).hexdigest(),
             "NOTES": "## 本次更新（v2.1.10）\n\n- 修复告警\n- 改进仪表\n\n## 下载与安装\n\n说明",
         }
@@ -183,7 +224,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(command[:4], ["gh", "release", "create", "v2.1.10"])
         self.assertEqual(command[command.index("--target") + 1], SHA)
         self.assertEqual(command[command.index("--notes") + 1], os.environ["NOTES"])
-        self.assertEqual({Path(p).name: Path(p).read_bytes() for p in command[-3:]}, self.files)
+        self.assertEqual({Path(p).name: Path(p).read_bytes() for p in command[-len(self.files):]}, self.files)
         self.created.append(command)
 
     def test_numeric_increase_across_whole_push(self):

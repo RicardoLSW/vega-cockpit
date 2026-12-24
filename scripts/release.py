@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "apps/desktop/src-tauri"
+COCKPIT = ROOT / "apps/cockpit"
 DECK = ROOT / "integrations/stream-deck"
 SDK_LICENSE = APP / "sdk-5.0.4/LICENSE"
 STAR = "cig-oss/sc-stardeck-plugin"
@@ -67,8 +69,12 @@ def fetch(folder, scope="both"):
 def version():
     cargo = tomllib.loads((APP / "Cargo.toml").read_text(encoding="utf8"))["package"]["version"]
     tauri = json.loads((APP / "tauri.conf.json").read_bytes())["version"]
-    if cargo != tauri or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cargo):
-        raise ValueError("Expected matching Cargo and Tauri versions in X.Y.Z format")
+    lock = tomllib.loads((APP / "Cargo.lock").read_text(encoding="utf8"))
+    locked = [p["version"] for p in lock["package"] if p["name"] == "vega-deck"]
+    mobile = (COCKPIT / "pubspec.yaml").read_text(encoding="utf8")
+    if (cargo != tauri or locked != [cargo] or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cargo)
+            or not re.search(rf"^version: {re.escape(cargo)}\+[1-9][0-9]*$", mobile, re.MULTILINE)):
+        raise ValueError("Expected matching Cargo, Tauri and Flutter versions in X.Y.Z format")
     return cargo
 
 
@@ -152,31 +158,64 @@ def check(inputs, scope="both"):
 
 def build_windows(protoc, work):
     env = check_windows(protoc, work)
-    # Cargo may have a custom target directory. Never pick up an old EXE by guessing its path.
-    output = subprocess.check_output(
-        [
-            "cargo",
-            "build",
-            "--release",
-            "--locked",
-            "--bin",
-            "vega-deck",
-            "--message-format=json-render-diagnostics",
-        ],
-        cwd=APP,
-        env=env,
-    )
-    (exe,) = (
-        Path(msg["executable"])
-        for msg in map(json.loads, output.splitlines())
-        if msg.get("executable") and msg["target"]["name"] == "vega-deck"
-    )
-    with exe.open("rb") as f:
-        f.seek(0x3C)
-        f.seek(int.from_bytes(f.read(4), "little"))
-        if f.read(6) != b"PE\x00\x00\x64\x86":
-            raise ValueError("Expected an x64 Windows executable")
-    return exe
+    flutter = shutil.which("flutter")
+    if not flutter:
+        raise RuntimeError("Flutter is required for the 3.x cockpit")
+    # CMake includes the offline web client and builds the locked Rust stdio host.
+    for args in [("web", "--no-web-resources-cdn", "--base-href", "/v3/"), ("windows",)]:
+        subprocess.run([flutter, "build", *args, "--release", "--no-pub", "--target", "lib/main.dart"],
+                       cwd=COCKPIT, env=env, check=True)
+    source = COCKPIT / "build/windows/x64/runner/Release"
+    bundle = work / "runtime"
+    bundle.mkdir()
+    for name in ("cockpit.exe", "vega-host.exe"):
+        with (source / name).open("rb") as f:
+            f.seek(0x3C)
+            f.seek(int.from_bytes(f.read(4), "little"))
+            if f.read(6) != b"PE\x00\x00\x64\x86":
+                raise ValueError(f"Expected an x64 Windows executable: {name}")
+        shutil.copyfile(source / name, bundle / name)
+    for dll in source.glob("*.dll"):
+        shutil.copyfile(dll, bundle / dll.name)
+    for folder in ("data", "cockpit-web"):
+        shutil.copytree(source / folder, bundle / folder)
+    for path in ("flutter_windows.dll", "data/app.so", "data/icudtl.dat", "data/flutter_assets/assets/SDK-LICENSE.txt",
+                 "cockpit-web/main.dart.js", "cockpit-web/flutter_bootstrap.js", "cockpit-web/canvaskit/canvaskit.wasm"):
+        if not (bundle / path).is_file():
+            raise ValueError(f"Missing runtime file: {path}")
+    if '<base href="/v3/">' not in (bundle / "cockpit-web/index.html").read_text(encoding="utf8"):
+        raise ValueError("Expected the production /v3/ web client")
+    return bundle
+
+
+def build_installer(bundle, out, ver):
+    iscc = shutil.which("ISCC") or Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
+    subprocess.run([iscc, "/Qp", f"/DVersion={ver}", f"/DBundle={bundle}", f"/O{out}",
+                    ROOT / "scripts/vega.iss"], check=True)
+
+
+def verify_apk(apk, ver):
+    tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0"
+    signer = tools / ("apksigner.bat" if os.name == "nt" else "apksigner")
+    aapt = tools / ("aapt.exe" if os.name == "nt" else "aapt")
+    cert = subprocess.check_output([signer, "verify", "--print-certs", apk])
+    manifest = subprocess.check_output([aapt, "dump", "badging", apk])
+    if not cert or b"android debug" in cert.lower() or b"application-debuggable" in manifest:
+        raise ValueError("Refusing a debug APK or signing certificate")
+    if not manifest.startswith(b"package: name='local.vega.cockpit' ") or f"versionName='{ver}'".encode() not in manifest.splitlines()[0]:
+        raise ValueError("Wrong Android package or version")
+
+
+def add_apk(apk, out):
+    ver = version()
+    if (out / "VERSION").read_text(encoding="ascii") != ver:
+        raise ValueError("Wrong Windows build version")
+    verify_apk(apk, ver)
+    dest = out / f"VEGA-{ver}-Android.apk"
+    with dest.open("xb") as target, apk.open("rb") as source:
+        shutil.copyfileobj(source, target)
+    with (out / "SHA256SUMS").open("a", encoding="ascii", newline="\n") as sums:
+        sums.write(f"{hashlib.sha256(dest.read_bytes()).hexdigest()}  {dest.name}\n")
 
 
 def build(inputs, out):
@@ -188,7 +227,8 @@ def build(inputs, out):
     with tempfile.TemporaryDirectory(prefix="vega-build-") as temp:
         work = Path(temp)
         profile, notice = build_mk2(archive, font, work)
-        exe = build_windows(protoc, work)
+        bundle = build_windows(protoc, work)
+        installer = f"VEGA-{ver}-Windows-x64-Setup.exe"
         desktop = f"VEGA-{ver}-Windows-x64.zip"
         mk2 = f"VEGA-{ver}-StreamDeck-MK2.zip"
         notes = f"""## 本次更新（v{ver}）
@@ -199,18 +239,21 @@ def build(inputs, out):
 
 VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato，也未获其背书或支持。
 
-1. **Windows x64**：解压 `{desktop}`，阅读 `README.md` 后运行 `VEGA.exe`（未签名，需要 WebView2）。默认手动连接。选择记住口令后，下次启动只读连接本机游戏，不自动共享或记录。遥测留在本机和主动配对的只读副屏。
-2. **Stream Deck MK2（15 键，可选）**：先下载 [CIG 官方 StarDeck v1.0.1 插件 ZIP]({STAR_URL})，解压并打开 `StarDeck.streamDeckPlugin`。再解压 `{mk2}`，双击其中的 `.streamDeckProfile` 导入 VEGA 中文键位。配置包不含官方插件程序或图标，静态按键图不是实时状态。
-3. `SHA256SUMS` 可校验两份 ZIP。仪表数据取决于游戏版本、场景和座位。可选黑匣子在本机最多保留 10 条会话记录，可在设置中清除。详见随包说明。
+1. **Windows x64 主机**：运行 `{installer}`，或完整解压 `{desktop}` 后运行 `cockpit.exe`。Windows 程序未做代码签名，需要 Visual C++ x64 运行库。保持游戏 Local Only，只在这台电脑输入遥测口令。
+2. **Android**：安装 `VEGA-{ver}-Android.apk`，选择主机导出的公开证书并核对指纹。**浏览器**：在已信任该证书的设备打开电脑显示的 `/v3/` 地址，不要跳过证书错误。仅为自己的设备开启可信私网共享，在电脑核对确认码和权限。操控仅限本人主动操作，历史权限另授。
+3. **Stream Deck MK2（15 键，可选）**：先安装 [CIG 官方 StarDeck v1.0.1 插件]({STAR_URL})，再解压 `{mk2}` 导入 `.streamDeckProfile`。不含官方插件程序或图标。
+4. 安装前用 `SHA256SUMS` 校验。仪表取决于游戏版本、场景和座位。默认不共享、不记录。记住的口令可在主机忘记，黑匣子仅在 Windows 保存最近 10 条，可在 09 清空。详见[安装与隐私说明](https://github.com/RicardoLSW/vega-cockpit/blob/v{ver}/README.md)。
 
 [支持与隐私问题](https://github.com/RicardoLSW/vega-cockpit/issues/new)：请只描述问题，不要公开口令、个人信息、真实遥测、配对信息或记录库。
 """
         out.mkdir(parents=True)
+        shutil.copyfile(SDK_LICENSE, bundle / "SDK-LICENSE.txt")
+        (bundle / "首次使用.txt").write_bytes(notes.encode("utf-8-sig"))
+        build_installer(bundle, out, ver)
         with zipfile.ZipFile(out / desktop, "x", zipfile.ZIP_DEFLATED) as z:
-            z.write(exe, "VEGA.exe")
-            z.write(ROOT / "README.md", "README.md")
-            z.write(SDK_LICENSE, "SDK-LICENSE.txt")
-            z.writestr("首次使用.txt", notes.encode("utf-8-sig"))
+            for path in sorted(bundle.rglob("*")):
+                if path.is_file():
+                    z.write(path, path.relative_to(bundle))
         with zipfile.ZipFile(out / mk2, "x", zipfile.ZIP_DEFLATED) as z:
             for name in ("StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile", "StarDeck-MK2-ZH-Guide.png"):
                 z.write(profile / name, name)
@@ -219,7 +262,7 @@ VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato�
             z.write(SDK_LICENSE, "LICENSE")
             z.writestr("StarDeck-NOTICE.txt", notice)
             z.writestr("首次使用.txt", notes.encode("utf-8-sig"))
-        sums = []
+        sums = [f"{hashlib.sha256((out / installer).read_bytes()).hexdigest()}  {installer}\n"]
         for name in (desktop, mk2):
             with zipfile.ZipFile(out / name) as z:
                 if z.testzip() is not None:
@@ -232,14 +275,16 @@ VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato�
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["fetch", "check", "build"])
+    parser.add_argument("command", choices=["fetch", "check", "build", "add-apk"])
     parser.add_argument("--scope", choices=SCOPES, default="both", help="Only for fetch/check; build requires all inputs")
     parser.add_argument(
-        "--inputs", type=Path, required=True, help="Pinned downloads; use an absent directory for fetch"
+        "--inputs", type=Path, required=True, help="Pinned input folder, or a signed APK for add-apk"
     )
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="New package directory")
     args = parser.parse_args()
-    if args.command == "fetch":
+    if args.command == "add-apk":
+        add_apk(args.inputs.resolve(), args.out.resolve())
+    elif args.command == "fetch":
         fetch(args.inputs.resolve(), args.scope)
     elif args.command == "check":
         check(args.inputs.resolve(), args.scope)
