@@ -1,5 +1,7 @@
 import 'dart:io' show ProcessInfo;
 
+import 'package:cockpit/main.dart';
+import 'package:cockpit/remote.dart';
 import 'package:cockpit/reminders.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cockpit/model.dart';
@@ -88,7 +90,250 @@ Json packet(int second, [Json overrides = const {}]) => {
   },
 };
 
+// Use the production app shell without OS startup, credentials or sockets.
+class _ReviewSession extends Session {
+  @override
+  Future<void> startup([LocalHost? pipe]) async {}
+}
+
 void main() {
+  Future<ScreenModel> cockpit(
+    WidgetTester tester, {
+    Size size = const Size(1280, 800),
+  }) async {
+    await tester.binding.setSurfaceSize(size);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final session = _ReviewSession()..active = true;
+    final screen = session.screen
+      ..setMotion(false)
+      ..sendAction = (_) => fail('station navigation sent a game action');
+    await tester.pumpWidget(MainApp(session: session));
+    return screen;
+  }
+
+  Future<void> open(WidgetTester tester, String label) async {
+    final link = find.text(label).last;
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('R5 A: pinned station stays put until the scene link is tapped', (
+    tester,
+  ) async {
+    final m = await cockpit(tester);
+    for (final (scene, ids, next, button)
+        in <(Json, List<String>, String, String)>[
+          (
+            {'movement': 1, 'seated': false},
+            ['combat', 'engineering', 'quantum'],
+            'life',
+            '查看当前场景',
+          ),
+          (
+            {'down': true},
+            ['combat', 'engineering', 'quantum'],
+            'life',
+            '查看当前场景',
+          ),
+          ({'role': 2}, ['engineering', 'quantum'], 'combat', '查看当前场景'),
+          (
+            {'game': 1},
+            ['combat', 'engineering', 'quantum', 'mission', 'life'],
+            'perf',
+            '查看性能',
+          ),
+        ]) {
+      for (final id in ids) {
+        m.select(id);
+        m.receive(packet(0, scene)..['alarms'] = []);
+        await tester.pump();
+        expect(m.station, id);
+        expect(find.text(button), findsOneWidget);
+        expect(find.text('供电回路'), findsNothing);
+        await open(tester, button);
+        expect(m.station, next);
+        if (next == 'combat') expect(find.text('粒子测试炮'), findsOneWidget);
+      }
+    }
+    m.select('engineering');
+    m.receive(packet(1, {'power': {}}));
+    await tester.pump();
+    expect(find.text('供电回路'), findsOneWidget);
+    expect(find.text('— 未提供'), findsWidgets);
+  });
+  testWidgets(
+    'R5 B: first alarm target differs from follow; a tap opens the actual section',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(390, 844));
+      for (final (alarm, station, visible) in [
+        ('诱饵弹余量低', 'combat', '诱饵弹'),
+        ('武器系统未供电', 'engineering', '03  武器'),
+        ('血氧过低', 'life', '血氧'),
+        ('量子航行即将抵达', 'quantum', '距抵达'),
+        ('近地下降过快', 'flight', '进近辅助'),
+        ('后盾过低', 'combat', '舰体与护盾'),
+        ('导弹来袭，请采取对抗措施', 'combat', '来袭导弹'),
+      ]) {
+        m.select('mission');
+        m.receive(
+          packet(1, {
+              'phase': station == 'quantum' ? 4 : 2,
+              'approach': station == 'flight',
+              'decoy': 3,
+              'power': {'weapons': false},
+            })
+            ..['view'] = 'flight'
+            ..['alarms'] = [alarm],
+        );
+        await tester.pumpAndSettle();
+        expect(m.station, 'mission');
+        await open(tester, '查看 ›');
+        expect(m.station, station, reason: alarm);
+        expect(find.text(visible), findsWidgets);
+        if (alarm == '诱饵弹余量低')
+          expect(find.text('诱饵弹').hitTestable(), findsOneWidget);
+        m.select(null);
+        expect(m.station, 'flight');
+      }
+      m.select('perf');
+      m.receive(
+        packet(2)
+          ..['view'] = 'flight'
+          ..['alarms'] = ['生命值过低', '接近警告'],
+      );
+      await tester.pumpAndSettle();
+      await open(tester, '查看 ›');
+      expect(m.station, 'life');
+    },
+  );
+  testWidgets(
+    'R5 C: stock shares the first row, zero is not missing, 07 is navigation only',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(390, 844));
+      m.receive(packet(0)..['alarms'] = ['诱饵弹余量低']);
+      await tester.pumpAndSettle();
+      final decoy = find.text('诱饵弹'), noise = find.text('噪声场');
+      expect(tester.getCenter(decoy).dy, tester.getCenter(noise).dy);
+      expect(
+        tester.getCenter(decoy).dy,
+        lessThan(tester.getCenter(find.text('来袭导弹')).dy),
+      );
+      expect(find.text('0').hitTestable(), findsWidgets);
+      expect(find.text('—').hitTestable(), findsWidgets);
+      expect(find.text('余量低'), findsOneWidget);
+      await open(tester, '查看动作清单');
+      expect(m.station, 'deck');
+      expect(m.pending, isFalse);
+    },
+  );
+  testWidgets(
+    'R5 D: circuit index and selection follow the panel, not telemetry updates',
+    (tester) async {
+      final m = await cockpit(tester);
+      m.select('engineering');
+      m.receive(packet(1));
+      await tester.pumpAndSettle();
+      for (int i = 1; i <= 9; i++) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('index-${i - 1}')),
+            matching: find.text('0$i'),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(find.text('01  发电机'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('circuit-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('02  引擎'), findsOneWidget);
+      expect(find.text('01  发电机'), findsNothing);
+      m.receive(packet(2));
+      await tester.pump();
+      expect(find.text('02  引擎'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('index-8')));
+      await tester.pumpAndSettle();
+      expect(find.text('09  盾发射器'), findsOneWidget);
+      expect(find.textContaining('THR').hitTestable(), findsOneWidget);
+      expect(find.textContaining('阻力 / 阻尼'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'R5 E: contract survives travel, clears on revision, and links out of 04/06',
+    (tester) async {
+      final m = await cockpit(tester);
+      for (final station in ['quantum', 'life']) {
+        m.select(station);
+        for (final phase in [3, 4, 5]) {
+          m.receive(
+            packet(phase, {
+              'phase': phase,
+              'eta': 18,
+              'seated': station == 'quantum',
+              'movement': station == 'life' ? 1 : 3,
+            }),
+          );
+          await tester.pumpAndSettle();
+          for (final text in [
+            '合成运输',
+            '收集样本',
+            '已完成 0 / 3',
+            '测试辖区',
+            '00:00:${60 - phase}',
+          ]) {
+            expect(find.text(text), findsOneWidget);
+          }
+          if (station == 'life') {
+            expect(find.text('禁火区'), findsOneWidget);
+            expect(
+              tester.getTopLeft(find.textContaining('不可呼吸').first).dy,
+              lessThan(tester.getTopLeft(find.text('合成运输')).dy),
+            );
+          }
+        }
+        m.receive(packet(6, {'contract': null, 'tracking': true}));
+        await tester.pump();
+        expect(find.text('合成运输'), findsNothing);
+        expect(find.text('等待任务详情'), findsOneWidget);
+        await open(tester, '追踪任务');
+        expect(m.station, 'mission');
+      }
+      m.select('quantum');
+      m.receive(packet(7));
+      await tester.pump();
+      await open(tester, '回到综合驾驶舱');
+      expect(m.station, 'flight');
+    },
+  );
+  testWidgets(
+    'R5 P2: separate visible completion, sampled BPM and game ping from the link',
+    (tester) async {
+      final m = await cockpit(tester);
+      final p = packet(0, {
+        'seat': 'Pilot',
+        'movement': 3,
+        'player': 'private-test',
+      });
+      p['state']['contract'].remove('ends_at_unix_ms');
+      m.select('mission');
+      m.receive(p);
+      await tester.pump();
+      for (final text in ['已完成 0 / 3', '当前目标', '无时限', 'Pilot', '驾驶员']) {
+        expect(find.text(text), findsWidgets);
+      }
+      expect(find.text('private-test'), findsNothing);
+      m.select('life');
+      await tester.pump();
+      expect(find.textContaining('最近采样'), findsOneWidget);
+      m.select('perf');
+      await tester.pump();
+      expect(find.text('游戏网络延迟'), findsOneWidget);
+      expect(find.text('本屏接收'), findsOneWidget);
+      expect(find.textContaining('本屏样本数'), findsWidgets);
+      expect(find.textContaining('↑'), findsNothing);
+    },
+  );
+
   test('one host edge, priority, cancellation and no game calls', () async {
     final calls = <(String, Object?)>[];
     final alerts = Reminders((method, arg) async {
