@@ -105,6 +105,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Flutter extraction failed' }
           Remove-Item $zip
           'C:\vega-sdk\flutter\bin' >> $env:GITHUB_PATH
+          # Kotlin plugin sources and the checkout must share a Windows drive.
+          $cache = Join-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) 'vega-pub-cache'
+          "PUB_CACHE=$cache" >> $env:GITHUB_ENV
       - name: Provision the Flutter Android toolchain
         if: github.event_name != 'pull_request'
         shell: pwsh
@@ -135,6 +138,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           flutter test --no-pub
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Clean CI builds cannot reuse Kotlin incremental state. Avoid cache-close
+          # errors from Android plugins without changing local developer builds.
+          $env:GRADLE_OPTS = "$env:GRADLE_OPTS -Dorg.gradle.project.kotlin.incremental=false"
           flutter build apk --release --no-pub --target lib/main.dart
       - name: Test Rust and build offline web, Windows x64 and MK2 packages
         if: github.event_name != 'pull_request'
@@ -143,7 +149,7 @@ jobs:
           python -I -X utf8 scripts/release.py build --inputs "$RUNNER_TEMP/vega-inputs" --out dist
           echo "version=$(<dist/VERSION)" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum --check SHA256SUMS)
-      - name: Plan the offline signing handoff for a version bump, recovery or draft
+      - name: Plan the signing handoff for a version bump, recovery or draft
         id: plan
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
@@ -179,12 +185,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       # Only eligible main runs expose a signing input. It is never a Release asset.
-      - name: Prepare offline signing handoff
+      - name: Prepare Android signing handoff
         if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
         run: |
           cp apps/cockpit/build/app/outputs/flutter-apk/app-release.apk "dist/VEGA-$(<dist/VERSION)-Android-UNSIGNED.apk"
-          echo "Offline signing required. Run ID: $GITHUB_RUN_ID. See docs/build.md." >> "$GITHUB_STEP_SUMMARY"
-      - name: Retain unsigned input for offline signing
+          echo "[Request Android signing]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/android-sign.yml) on main with build_run_id: $GITHUB_RUN_ID. See docs/build.md." >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain unsigned Android signing input
         if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

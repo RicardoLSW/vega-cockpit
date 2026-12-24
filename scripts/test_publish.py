@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import actions_sign
 import publish
 import release
 
@@ -185,6 +186,22 @@ class PackageNotesTests(unittest.TestCase):
             ):
                 release.verify_apk(apk, "3.0.0")
 
+    def test_unsigned_input_is_not_a_signed_package_or_an_arbitrary_tool_failure(self):
+        self.enterContext(patch.dict(os.environ, ANDROID_HOME="sdk"))
+        self.enterContext(patch.object(release, "android_version_code", return_value="30000"))
+        manifest = b"package: name='local.vega.cockpit' versionCode='30000' versionName='3.0.0'\n"
+        self.enterContext(patch("subprocess.check_output", return_value=manifest))
+        run = self.enterContext(patch("subprocess.run"))
+        run.return_value.stdout = b""
+        run.return_value.stderr = b"DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n"
+        run.return_value.returncode = 1
+        release.check_unsigned_apk(Path("unsigned.apk"), "3.0.0")
+        for code, error in [(0, b""), (1, b"Java error"), (1, b"DOES NOT VERIFY\nERROR: Broken signature\n")]:
+            run.return_value.returncode = code
+            run.return_value.stderr = error
+            with self.subTest(code=code, error=error), self.assertRaises(ValueError):
+                release.check_unsigned_apk(Path("unsigned.apk"), "3.0.0")
+
     def test_windows_notes_are_normalized(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(release, "ROOT", root))
@@ -339,6 +356,84 @@ class ReleaseTests(unittest.TestCase):
         for event in ("pull_request", "workflow_dispatch"):
             with patch.dict(os.environ, GITHUB_EVENT_NAME=event):
                 self.assertEqual(publish.plan({"inputs": {"create_draft": "false"}}), "skip")
+
+    def signing_environment(self):
+        self.enterContext(patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
+                                     GITHUB_REPOSITORY=publish.REPO, GITHUB_REF=MAIN, GITHUB_SHA=SHA))
+        self.enterContext(patch.object(release, "check_unsigned_apk"))
+
+    def test_actions_signing_verifies_same_run_without_publishing(self):
+        self.signing_environment()
+        work, result = self.root / "stage", self.root / "out"
+        _, artifact, approval = actions_sign.prepare("42", self.root / "inspect")
+        work.mkdir()
+        (work / "unsigned.apk").write_bytes(self.files[artifact["name"]])
+        self.assertEqual((work / "unsigned.apk").read_bytes(), self.files[self.unsigned])
+        (work / "signed.apk").write_bytes(self.apk.read_bytes())
+        actions_sign.finish(work, result, "42", approval)
+        self.verify.assert_called_once()
+        signed = "VEGA-2.1.10-Android.apk"
+        self.assertEqual({p.name for p in result.iterdir()}, {signed, "SHA256SUMS"})
+        self.assertEqual((result / signed).read_bytes(), self.apk.read_bytes())
+        row = f"{hashlib.sha256(self.apk.read_bytes()).hexdigest()}  {signed}\n".encode()
+        self.assertEqual((result / "SHA256SUMS").read_bytes(), self.files["SHA256SUMS"] + row)
+        self.assertFalse(self.created)
+
+    def test_signing_refuses_untrusted_dispatch_or_source(self):
+        self.signing_environment()
+        for env in (dict(GITHUB_REF="refs/heads/topic"), dict(GITHUB_EVENT_NAME="pull_request"),
+                    dict(GITHUB_EVENT_NAME="push"), dict(GITHUB_REPOSITORY="fork/project")):
+            with patch.dict(os.environ, env), self.assertRaises(ValueError):
+                actions_sign.source("42", self.version)
+        for value in ("42;echo", "42\n", "-1", "0", ""):
+            with self.assertRaises(ValueError):
+                actions_sign.source(value, self.version)
+        for override in (dict(conclusion="failure"), dict(event="pull_request"), dict(head_branch="topic"),
+                         dict(path=".github/workflows/other.yml"), dict(head_repository={"full_name": "fork/repo"})):
+            with patch.dict(self.run, override), self.assertRaises(ValueError):
+                actions_sign.source("42", self.version)
+        self.assets.pop()
+        with self.assertRaises(ValueError):
+            actions_sign.source("42", self.version)
+
+    def test_signing_rechecks_approved_artifacts_before_export(self):
+        self.signing_environment()
+        work, result = self.root / "stage", self.root / "out"
+        _, _, approval = actions_sign.prepare("42", self.root / "inspect")
+        for change in (dict(id=77), dict(digest="sha256:" + "1" * 64), dict(expired=True)):
+            with patch.dict(self.assets[4], change), self.assertRaises(ValueError):
+                actions_sign.finish(work, result, "42", approval)
+        with patch.dict(self.files, {self.unsigned: b"changed"}), self.assertRaisesRegex(ValueError, "digest"):
+            actions_sign.prepare("42", self.root / "bad")
+        work.mkdir()
+        (work / "unsigned.apk").write_bytes(b"swapped")
+        with self.assertRaisesRegex(ValueError, "changed after approval"):
+            actions_sign.finish(work, result, "42", approval)
+        (work / "unsigned.apk").write_bytes(self.files[self.unsigned])
+        with patch.dict(self.assets[0], digest="sha256:" + "1" * 64):
+            _, _, invalid = actions_sign.source("42", self.version)
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                actions_sign.finish(work, result, "42", invalid)
+        self.assertFalse(result.exists())
+        self.verify.assert_not_called()
+        self.assertFalse(self.created)
+
+    def test_signing_never_exports_bad_signature_or_changed_payload(self):
+        self.signing_environment()
+        work, result = self.root / "stage", self.root / "out"
+        _, artifact, approval = actions_sign.prepare("42", self.root / "inspect")
+        work.mkdir()
+        (work / "unsigned.apk").write_bytes(self.files[artifact["name"]])
+        with zipfile.ZipFile(work / "signed.apk", "w") as apk:
+            apk.writestr("classes.dex", b"different")
+        self.verify.side_effect = ValueError("wrong certificate")
+        with self.assertRaisesRegex(ValueError, "certificate"):
+            actions_sign.finish(work, result, "42", approval)
+        self.verify.side_effect = None
+        with self.assertRaisesRegex(ValueError, "payload"):
+            actions_sign.finish(work, result, "42", approval)
+        self.assertFalse(result.exists())
+        self.assertFalse(self.created)
 
     def test_prepare_and_verify_never_publish(self):
         out = self.root / "input"

@@ -8,12 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       create_draft:
-        description: '在 main 准备离线签名材料，签名后仅允许本机创建草稿'
+        description: '在 main 准备待签材料，签名后仅允许本机创建草稿'
         type: boolean
         required: true
         default: false
 
-# CI has no signing material or release write access. Finalize on the signing machine.
+# The build never handles signing material. Signing is a separate approved dispatch.
 permissions:
   contents: read
   actions: read # Check the preceding main push when recovering a failed signing handoff.

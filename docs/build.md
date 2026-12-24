@@ -1,8 +1,16 @@
 # VEGA 3.x · 构建与发布
 
-[工作流](../.github/workflows/windows.yml)只读构建，**不保管密钥、不签名、不发布**。正式版只使用同一次成功主线构建的 Windows 成品和 Android 待签包，不能用分支或本地重新编译的 APK 代替。开发调试见[客户端手册](../apps/cockpit/README.md)。
+[主线构建](../.github/workflows/windows.yml)不接触签名密钥。[Android 签名](../.github/workflows/android-sign.yml)独立手动触发，须通过 `android-release` 环境审批。**两者都不创建标签或发布 Release**。正式版必须使用同一次成功主线构建的 Windows 成品和 Android 待签包。开发调试见[客户端手册](../apps/cockpit/README.md)。
 
-## 正式版：本机离线签名
+## 首选：Actions 审批后签名
+
+1. 在仓库 **Settings → Environments → android-release** 只允许 `main` 分支，设置 Required reviewers，关闭管理员绕过。只有自己审批时，勿勾选 Prevent self-review。环境 Secrets 为 `ANDROID_RELEASE_P12_BASE64`（单密钥 PKCS#12 的 Base64）、`ANDROID_RELEASE_PASSWORD`（库和密钥用同一密码）；环境 Variable `ANDROID_RELEASE_CERT_SHA256` 是独立核对的正式证书公开 SHA-256 指纹。仅用于这个受保护的环境，勿放入仓库、命令行、日志或工单。保留原密钥的离线备份，以便覆盖升级。
+2. 在 [Actions → 主线构建](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml) 找到成功、含 `Android-UNSIGNED.apk` 的 `main` 构建，复制 URL 的 `runs/` 后面的数字，即 **构建 Run ID**。不要用 PR、分支构建、失败记录或签名任务自身的 ID。
+3. 打开 [Actions → VEGA · Android 签名（需审批）](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/android-sign.yml)，点 **Run workflow**，选择 `main`，填入 `build_run_id`。先在 `inspect` 摘要核对来源、提交、版本与 APK 摘要，再点 **Review deployments → android-release → Approve and deploy**。这是放行签名，不是部署应用。
+4. `sign` 再次核对产物 ID 与摘要，签名后验证证书、包名、版本码及 APK 内容。审批期间换包、错签或内容不一致都会停止。只在签名步骤临时还原密钥库，退出即清理。成功后在**签名运行**的 Artifacts 下载 `VEGA-<版本>-Android.apk` 和最终 `SHA256SUMS`；Windows 安装器及两个 ZIP 仍从**原构建运行**下载。保留期 14 天。
+5. 需要正式发布时，跳到下文第 4 步，使用**原构建 Run ID**，把 `signed.apk` 替换为下载的签名包路径。本地 `publish` 仍会再次验签。手动草稿来源不能转为正式发布。
+
+## 主线构建和可选的本机离线签名
 
 1. 同步 `apps/desktop/src-tauri/` 的 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json` 与 `apps/cockpit/pubspec.yaml` 的 `X.Y.Z`，递增 `+` 后的版本码，更新首页和 `releases/vX.Y.Z.md`（每行一条 `- ` 开头的更新）。人工合并后，`main` 正常升版推送会准备正式版待签文件。若上一次主线推送构建失败，下一次同版本正常推送可为尚未发布的版本补齐待签材料；请使用**修复后成功的 Run ID**，不要重跑旧代码。PR 仅用临时样本试编译安装模板，不上传成品；在 `main` 手动勾选 `create_draft` 只准备草稿材料。Actions 产物保留 14 天，`UNSIGNED` 不是安装成品。
 2. 在与待发布版本一致的检出目录，准备 Python 3.13、已登录的 GitHub CLI、JDK 17+ 和 Android Build Tools 36.0.0。从[构建记录](https://github.com/RicardoLSW/vega-cockpit/actions/workflows/windows.yml)复制成功运行 URL 中 `runs/` 后的数字。以下以 macOS / Linux 为例，`RUN_ID` 为该数字，`ANDROID_HOME` 为本机 Android SDK 目录。Windows PowerShell 使用 `$env:RUN_ID`、`$env:ANDROID_HOME` 及 `apksigner.bat`。
@@ -29,7 +37,7 @@ python3.13 -I scripts/publish.py verify --run "$RUN_ID" --apk signed.apk
 python3.13 -I scripts/publish.py publish --run "$RUN_ID" --apk signed.apk
 ```
 
-`verify` 不写 GitHub。Actions 中的 `SHA256SUMS` 只对应 Windows 和 MK2，待签 APK 单独用 Actions 的 SHA-256 摘要校验。`publish` 重新核对证书、包名、版本码、逐项 APK 内容、同次构建的 Windows 安装器、便携 ZIP、MK2 ZIP、更新说明与摘要，在本机生成含签名 APK 的最终 `SHA256SUMS`，再复核主线和已有标签。缺件、错签、旧版本或已有同版均停止，不覆盖。手动草稿运行只能用 `draft` 代替 `publish`；生成的 Release 草稿不会自动公开。
+`verify` 不写 GitHub。原构建运行的 `SHA256SUMS` 只对应 Windows 和 MK2；签名运行的同名清单才包含签名 APK。待签 APK 单独用 Actions 的 SHA-256 摘要校验。`publish` 重新核对证书、包名、版本码、逐项 APK 内容、同次构建的 Windows 安装器、便携 ZIP、MK2 ZIP、更新说明与摘要，在本机生成含签名 APK 的最终 `SHA256SUMS`，再复核主线和已有标签。缺件、错签、旧版本或已有同版均停止，不覆盖。手动草稿运行只能用 `draft` 代替 `publish`；生成的 Release 草稿不会自动公开。
 
 ## 本机打包（仅用于本地验证）
 
