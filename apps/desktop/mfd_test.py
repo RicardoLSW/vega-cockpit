@@ -621,6 +621,12 @@ def tracked_mission(page):
     expect(brief).to_contain_text('前往第二座航标')
     expect(progress).to_have_text('目标 0 / 2')
     expect(brief).to_contain_text('本地截止 —')
+    page.evaluate('''() => {
+      window.tracked.details.ends_at_unix_ms = 9000000000000000;
+      window.tracked.details.title = '航标检修 · 截止异常';
+    }''')
+    expect(brief).to_contain_text('截止异常')
+    expect(brief).to_contain_text('本地截止 —')
     # Two subsequent frame reads guarantee the first revision-only frame was consumed
     # before navigation can render the previously cached details.
     frame = page.evaluate('() => { window.tracked = {revision: 2}; return fixture.t; }')
