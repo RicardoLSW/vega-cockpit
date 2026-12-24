@@ -145,6 +145,22 @@ void main() {
       );
       await local.manage('details');
       expect(local.sharing!['devices'], hasLength(1));
+      second.visibility(false);
+      second.visibility(true);
+      await expectLater(
+        second.remote!.sendAction({'ticket': 'stale'}),
+        throwsA(isA<LinkError>()),
+      );
+      await until(() => second.screen.actions.isNotEmpty);
+      // Explicitly switching to a one-time connection must not revive the old profile.
+      await second.pair(config.origin, config.root, '', 'tablet');
+      await until(() => second.remote!.proof.isNotEmpty);
+      expect(second.remembered, isFalse);
+      await local.manage('details');
+      final replacement = (local.sharing!['devices'] as List).single;
+      expect(replacement['remember'], false);
+      await local.manage('grant', replacement['id']);
+      await until(() => second.screen.actions.isNotEmpty);
       await second.disconnect();
       await local.manage('details');
       expect(local.sharing!['devices'], isEmpty);

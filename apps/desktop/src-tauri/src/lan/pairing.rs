@@ -378,6 +378,11 @@ mod tests {
         let fresh = book.resume(&trust, "second", now).unwrap();
         assert!(book.cockpit(&key, now).is_none());
         assert_eq!(book.cockpit(&fresh, now).unwrap().screen, "second");
+        let expired = now + SESSION;
+        assert!(book.cockpit(&fresh, expired).is_none());
+        assert!(book.devices[0].key.is_empty());
+        assert!(!book.devices[0].manual);
+        assert!(book.resume(&trust, "after-expiry", expired).is_ok());
         let mut restarted = Book::default();
         restarted.load_trusted(dir.clone(), now).unwrap();
         assert!(restarted.cockpit(&fresh, now).is_none());
