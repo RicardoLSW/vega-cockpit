@@ -6,6 +6,8 @@ import 'package:cockpit/panel.dart';
 import 'package:cockpit/remote.dart';
 import 'package:cockpit/settings.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 class Peripheral extends Session {
@@ -53,6 +55,10 @@ class FakeHost implements LocalHost {
 }
 
 void main() {
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+  });
   testWidgets(
     'mobile does not expose a game passphrase or enable submit without trust',
     (tester) async {

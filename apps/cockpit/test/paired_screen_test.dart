@@ -418,7 +418,7 @@ void main() {
       expect(tablet.screen.frame.state, isEmpty);
       expect(find.text('历史回放'), findsNothing);
       expect(tablet.screen.actions, isEmpty);
-      expect(find.text('提交配对'), findsOneWidget);
+      expect(find.text('连接电脑'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
     skip:

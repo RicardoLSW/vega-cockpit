@@ -307,7 +307,7 @@ class _DemoState extends State<Demo> {
                         proof: '482105',
                         reject: () => Navigator.pop(ctx),
                         approve: () => Navigator.pop(ctx),
-                        close: () => Navigator.pop(ctx),
+                        remember: true,
                       ),
                     ),
                   ),

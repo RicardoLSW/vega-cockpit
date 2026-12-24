@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:tray_manager/tray_manager.dart';
@@ -11,6 +12,18 @@ import 'package:window_manager/window_manager.dart';
 import 'model.dart';
 
 bool get desktop => Platform.isWindows;
+
+const _vault = FlutterSecureStorage(
+  iOptions: IOSOptions(
+    accessibility: KeychainAccessibility.unlocked_this_device,
+  ),
+);
+const _connectionKey = 'vega.display.v1';
+Future<String?> readConnection() => _vault.read(key: _connectionKey);
+Future<void> writeConnection(String? value) => value == null
+    ? _vault.delete(key: _connectionKey)
+    : _vault.write(key: _connectionKey, value: value);
+
 const _alerts = MethodChannel('vega/local-alerts');
 Future<bool> output(String method, Object? value) async =>
     await _alerts.invokeMethod<bool>(method, value) ?? false;

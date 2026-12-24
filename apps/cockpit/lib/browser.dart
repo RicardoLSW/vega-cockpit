@@ -2,11 +2,28 @@ import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web/web.dart' as web;
 
 import 'model.dart';
 
 bool get desktop => false;
+
+// The browser manages the Secure, HttpOnly credential. JS only persists
+// whether this origin should try reconnecting, never an address or token.
+const _connectionKey = 'vega.display.auto';
+Future<String?> readConnection() async =>
+    (await SharedPreferences.getInstance()).getBool(_connectionKey) == true
+    ? 'auto'
+    : null;
+Future<void> writeConnection(String? value) async {
+  final store = await SharedPreferences.getInstance();
+  if (value == null) {
+    await store.remove(_connectionKey);
+  } else {
+    await store.setBool(_connectionKey, true);
+  }
+}
 
 int _speechGeneration = 0;
 Future<bool> output(String method, Object? value) async {

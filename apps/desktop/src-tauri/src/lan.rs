@@ -13,6 +13,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
@@ -132,6 +133,7 @@ pub struct Report {
     id: String,
     origin: String,
     fingerprint: String,
+    connection: String,
     remaining: u64,
     devices: Vec<Device>,
     invite: Option<Invite>,
@@ -172,6 +174,12 @@ impl Server {
             id: self.id.clone(),
             origin: self.origin.clone(),
             fingerprint: self.fingerprint.clone(),
+            // Public trust anchor only. Never put an invitation or cookie in a link.
+            connection: format!(
+                "{}/v3/#ca={}",
+                self.origin,
+                URL_SAFE_NO_PAD.encode(&self.root)
+            ),
             remaining: book.remaining(now),
             devices: book.devices.clone(),
             invite,
@@ -220,17 +228,32 @@ pub(crate) async fn open(
         }
         h.revision
     };
-    let creds = tokio::task::spawn_blocking(move || tls::prepare(address, &dir))
-        .await
-        .map_err(|_| "无法初始化证书")??;
+    let (creds, mut devices) = tokio::task::spawn_blocking(move || {
+        let creds = tls::prepare(address, &dir)?;
+        let mut devices = Book::default();
+        if host.upgrade().is_some() {
+            devices.load_trusted(
+                dir.join(format!("devices-{}", creds.fingerprint)),
+                Instant::now(),
+            )?;
+            devices.host = host;
+        }
+        Ok::<_, &'static str>((creds, devices))
+    })
+    .await
+    .map_err(|_| "无法初始化证书")??;
     let server = start(network, creds).await?;
     let mut h = lan.0.lock().unwrap();
     if h.revision != version || h.server.is_some() {
         return Err("会话已切换，未启用共享");
     }
-    server.hub.book.lock().unwrap().host = host;
     if let Some(owner) = deck {
-        server.hub.book.lock().unwrap().feed = owner.feed.clone();
+        devices.feed = owner.feed.clone();
+    }
+    {
+        let mut book = server.hub.book.lock().unwrap();
+        devices.ticket = book.ticket.take();
+        *book = devices;
     }
     let report = server.report(true)?;
     *server.hub.status.lock().unwrap() = h.status;
@@ -295,7 +318,11 @@ pub(crate) fn export(
     let h = lan.0.lock().unwrap();
     let server = h.server.as_ref().filter(|s| s.id == id).ok_or(NO_SERVER)?;
     let filename = format!(
-        "VEGA-{}-{}.cer",
+        "VEGA-{}-{}-{}.cer",
+        server
+            .origin
+            .trim_start_matches("https://")
+            .replace(':', "-"),
         &server.fingerprint[..12],
         &Uuid::new_v4().simple().to_string()[..6]
     );
@@ -463,6 +490,7 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
         .unwrap_or("")
 }
 const COCKPIT: &str = "__Host-vega3=";
+const TRUST: &str = "__Host-vega3trust=";
 fn key<'a>(headers: &'a HeaderMap, cookie: &str) -> &'a str {
     header_value(headers, "cookie")
         .split(';')
@@ -481,17 +509,79 @@ fn leave_v3(hub: &Hub, headers: &HeaderMap) -> Response {
         if device.screen != header_value(headers, "x-vega-screen") {
             return StatusCode::FORBIDDEN.into_response();
         }
-        device.revoke();
-        book.devices.retain(|d| d.id != device.id);
+        if book
+            .change(&device.id, "remove", "", Instant::now())
+            .is_err()
+        {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
     }
-    (
-        StatusCode::NO_CONTENT,
-        [(
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    for cookie in [COCKPIT, TRUST] {
+        response.headers_mut().append(
             header::SET_COOKIE,
-            format!("{COCKPIT}; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict"),
-        )],
-    )
-        .into_response()
+            format!("{cookie}; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict")
+                .parse()
+                .unwrap(),
+        );
+    }
+    response
+}
+
+fn valid_screen(screen: &str) -> bool {
+    screen.len() == 32
+        && screen
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+// No display or action is authorized by the initial connect request. The
+// desktop grants it once after comparing the proof. A remembered device can
+// then exchange its separate HttpOnly token for a fresh tab-bound session.
+fn connect_v3(hub: &Hub, headers: &HeaderMap, resume: bool) -> Response {
+    let screen = header_value(headers, "x-vega-screen");
+    if !compatible(headers) || !valid_screen(screen) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let mut book = hub.book.lock().unwrap();
+    if !book.cockpit_ready() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let now = Instant::now();
+    let (session, trust) = if resume {
+        let Ok(session) = book.resume(key(headers, TRUST), screen, now) else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        (session, None)
+    } else {
+        let remember = header_value(headers, "x-vega-remember") == "1";
+        let Ok(result) = book.request(
+            header_value(headers, "x-vega-device"),
+            screen,
+            remember,
+            now,
+        ) else {
+            return StatusCode::CONFLICT.into_response();
+        };
+        result
+    };
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let cookies = response.headers_mut();
+    cookies.append(
+        header::SET_COOKIE,
+        format!("{COCKPIT}{session}; Path=/; HttpOnly; Secure; SameSite=Strict")
+            .parse()
+            .unwrap(),
+    );
+    if let Some(token) = trust {
+        cookies.append(
+            header::SET_COOKIE,
+            format!("{TRUST}{token}; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Strict")
+                .parse()
+                .unwrap(),
+        );
+    }
+    response
 }
 fn pair_v3(hub: &Hub, headers: &HeaderMap) -> Response {
     if !compatible(headers) {
@@ -508,12 +598,7 @@ fn claim(hub: &Hub, headers: &HeaderMap, cookie: &str) -> Response {
     let mut book = hub.book.lock().unwrap();
     let result = if cookie == COCKPIT {
         let screen = header_value(headers, "x-vega-screen");
-        if !screen.is_empty()
-            && (screen.len() != 32
-                || !screen
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-        {
+        if !screen.is_empty() && !valid_screen(screen) {
             return StatusCode::BAD_REQUEST.into_response();
         }
         book.claim_for(token, class, Instant::now(), Some(screen))
@@ -687,6 +772,8 @@ fn routes(origin: String, hub: Arc<Hub>) -> Router {
     let control = hub.clone();
     let pair = hub.clone();
     let protocol = hub.clone();
+    let connect = hub.clone();
+    let resume = hub.clone();
     let cockpit_pair = hub.clone();
     let cockpit_leave = hub.clone();
     let cockpit_live = hub.clone();
@@ -695,10 +782,12 @@ fn routes(origin: String, hub: Arc<Hub>) -> Router {
         .route("/api/v3/protocol",get(move || async move {
             let ready = protocol.book.lock().unwrap().cockpit_ready();
             axum::Json(json!({"version":3,"access":"display","deck":u8::from(ready),
-                "history":u8::from(ready),"unified":ready}))
+                "history":u8::from(ready),"unified":ready,"quick":1}))
         }))
         .route("/api/v3/archive",post(move|headers:HeaderMap, axum::Json(query):axum::Json<crate::archive::Query>| archive(history,headers,query)).layer(axum::extract::DefaultBodyLimit::max(512)))
         .route("/api/v3/action",post(move|headers:HeaderMap, axum::Json(command):axum::Json<Gesture>| action(control,headers,command)).layer(axum::extract::DefaultBodyLimit::max(2048)))
+        .route("/api/v3/connect",post(move|headers:HeaderMap|async move{connect_v3(&connect,&headers,false)}))
+        .route("/api/v3/resume",post(move|headers:HeaderMap|async move{connect_v3(&resume,&headers,true)}))
         .route("/api/v3/pair",post(move|headers:HeaderMap|async move{pair_v3(&cockpit_pair,&headers)}))
         .route("/api/v3/leave",post(move|headers:HeaderMap|async move{leave_v3(&cockpit_leave,&headers)}))
         .route("/api/v3/live",get(move|headers:HeaderMap|async move{live(cockpit_live,headers,COCKPIT)}))

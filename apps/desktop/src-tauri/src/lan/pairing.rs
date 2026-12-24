@@ -1,11 +1,26 @@
-//! Pairing state is scoped to a single server session.
+//! Live sessions are ephemeral. Only explicitly approved device verifiers persist.
 use crate::telemetry::Deck;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
+use std::{fs, path::PathBuf};
 use uuid::Uuid;
 
 const TTL: Duration = Duration::from_secs(120);
 const LIMIT: usize = 8;
+const SESSION: Duration = Duration::from_secs(8 * 3600);
+const STORAGE_ERROR: &str = "无法更新已记住的设备，请检查本机目录";
+
+#[derive(Serialize, Deserialize)]
+struct Trusted {
+    digest: String,
+    label: String,
+    proof: String,
+}
+
+fn verifier(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+}
 fn secret() -> String {
     Uuid::new_v4().simple().to_string()
 }
@@ -27,6 +42,9 @@ pub(super) struct Device {
     pub approved: bool,
     pub capable: bool,
     pub manual: bool,
+    pub remember: bool,
+    #[serde(skip)]
+    digest: Option<String>,
     #[serde(skip)]
     pub history_slots: std::sync::Arc<tokio::sync::Semaphore>,
     #[serde(skip)]
@@ -58,6 +76,7 @@ pub(super) struct Book {
     pub feed: std::sync::Weak<crate::telemetry::Feed>,
     pub devices: Vec<Device>,
     pub ticket: Option<Ticket>,
+    pub directory: Option<PathBuf>,
 }
 impl Book {
     pub fn cockpit_ready(&self) -> bool {
@@ -68,14 +87,15 @@ impl Book {
             self.ticket = None;
         }
         self.devices.retain(|d| {
-            if d.deadline > now {
+            if d.deadline > now || (d.approved && d.remember) {
                 return true;
             }
             d.revoke();
             false
         });
         for slot in &mut self.devices {
-            slot.online = now.saturating_duration_since(slot.seen) < Duration::from_secs(4);
+            slot.online = slot.deadline > now
+                && now.saturating_duration_since(slot.seen) < Duration::from_secs(4);
         }
     }
     pub fn remaining(&self, now: Instant) -> u64 {
@@ -116,6 +136,37 @@ impl Book {
             return Err(());
         }
         self.ticket = None;
+        self.insert(class, now, screen, None)
+    }
+
+    // A request only creates a pending screen. No data, actions, or trust
+    // until the owner confirms the matching proof on the private pipe.
+    pub fn request(
+        &mut self,
+        class: &str,
+        screen: &str,
+        remember: bool,
+        now: Instant,
+    ) -> Result<(String, Option<String>), ()> {
+        self.prune(now);
+        if screen.is_empty() || self.devices.iter().any(|d| !d.approved) {
+            return Err(());
+        }
+        let token = remember.then(secret);
+        let key = self.insert(class, now, Some(screen), token.as_deref().map(verifier))?;
+        Ok((key, token))
+    }
+
+    fn insert(
+        &mut self,
+        class: &str,
+        now: Instant,
+        screen: Option<&str>,
+        digest: Option<String>,
+    ) -> Result<String, ()> {
+        if self.devices.len() >= LIMIT {
+            return Err(());
+        }
         let key = secret();
         let label = match class {
             "phone" => "手机",
@@ -128,6 +179,8 @@ impl Book {
             v3: screen.is_some(),
             capable: screen.is_some_and(|s| !s.is_empty()) && self.cockpit_ready(),
             manual: false,
+            remember: digest.is_some(),
+            digest,
             history_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
             screen: screen.unwrap_or_default().to_owned(),
             stream: Default::default(),
@@ -142,6 +195,65 @@ impl Book {
         });
         Ok(key)
     }
+    // One small record per device, scoped to this TLS identity. Files contain
+    // neither the reusable cookie nor the active screen key or action tickets.
+    pub fn load_trusted(&mut self, dir: PathBuf, now: Instant) -> Result<(), &'static str> {
+        fs::create_dir_all(&dir).map_err(|_| STORAGE_ERROR)?;
+        for entry in fs::read_dir(&dir).map_err(|_| STORAGE_ERROR)? {
+            let path = entry.map_err(|_| STORAGE_ERROR)?.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(|_| STORAGE_ERROR)?;
+            let record: Trusted = serde_json::from_slice(&bytes).map_err(|_| STORAGE_ERROR)?;
+            if record.digest.len() != 64
+                || !record.digest.bytes().all(|c| c.is_ascii_hexdigit())
+                || path.file_stem() != Some(record.digest.as_ref())
+                || record.proof.len() != 6
+                || !record.proof.bytes().all(|c| c.is_ascii_digit())
+            {
+                return Err(STORAGE_ERROR);
+            }
+            let class = match record.label.as_str() {
+                "手机" => "phone",
+                "平板" => "tablet",
+                _ => "browser",
+            };
+            self.insert(class, now, Some(""), Some(record.digest))
+                .map_err(|_| STORAGE_ERROR)?;
+            let d = self.devices.last_mut().unwrap();
+            d.proof = record.proof;
+            d.approved = true;
+            d.online = false;
+            d.deadline = now;
+        }
+        self.directory = Some(dir);
+        Ok(())
+    }
+
+    pub fn resume(&mut self, token: &str, screen: &str, now: Instant) -> Result<String, ()> {
+        if token.len() != 32 || screen.is_empty() {
+            return Err(());
+        }
+        let digest = verifier(token);
+        let d = self
+            .devices
+            .iter_mut()
+            .find(|d| d.approved && d.digest.as_ref() == Some(&digest))
+            .ok_or(())?;
+        d.revoke();
+        d.stream = Default::default();
+        d.key = secret();
+        d.screen = screen.to_owned();
+        d.seen = now;
+        d.online = true;
+        d.manual = true;
+        d.capable = true;
+        d.deadline = now + SESSION;
+        d.revision += 1;
+        Ok(d.key.clone())
+    }
+
     pub fn lookup(&mut self, key: &str, now: Instant) -> Option<Device> {
         self.lookup_for(key, now, false)
     }
@@ -153,7 +265,7 @@ impl Book {
         let d = self
             .devices
             .iter_mut()
-            .find(|d| d.key == key && d.v3 == v3)?;
+            .find(|d| d.deadline > now && d.key == key && d.v3 == v3)?;
         d.seen = now;
         d.online = true;
         Some(d.clone())
@@ -172,12 +284,25 @@ impl Book {
             .position(|d| d.id == id)
             .ok_or("该配对已过期或已撤销")?;
         if action == "remove" {
+            let d = &self.devices[idx];
+            if let Some(hash) = d.digest.as_ref().filter(|_| d.approved) {
+                let path = self
+                    .directory
+                    .as_ref()
+                    .ok_or(STORAGE_ERROR)?
+                    .join(format!("{hash}.json"));
+                if let Err(err) = fs::remove_file(path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        return Err(STORAGE_ERROR);
+                    }
+                }
+            }
             self.devices.remove(idx).revoke();
             return Ok(());
         }
         let d = &mut self.devices[idx];
         let grant = action == "grant" && d.capable && !d.approved;
-        let legacy = action == "approve" && !d.capable && !d.approved;
+        let legacy = action == "approve" && !d.capable && !d.approved && !d.remember;
         if !(grant || legacy || action == "assign" && d.approved)
             || !(d.v3 && matches!(panel, "deck" | "archive")
                 || matches!(
@@ -198,10 +323,23 @@ impl Book {
         // Explicit desktop confirmation binds all V3 stations to one device
         // session. Legacy display-only approval must not upgrade an old cookie.
         if grant {
+            if let Some(hash) = &d.digest {
+                let dir = self.directory.as_ref().ok_or(STORAGE_ERROR)?;
+                let data = serde_json::to_vec(&Trusted {
+                    digest: hash.clone(),
+                    label: d.label.into(),
+                    proof: d.proof.clone(),
+                })
+                .map_err(|_| STORAGE_ERROR)?;
+                let temp = dir.join(format!("{}.tmp", secret()));
+                fs::write(&temp, data)
+                    .and_then(|_| fs::rename(&temp, dir.join(format!("{hash}.json"))))
+                    .map_err(|_| STORAGE_ERROR)?;
+            }
             d.manual = true;
         }
         if !d.approved {
-            d.deadline = now + Duration::from_secs(8 * 3600);
+            d.deadline = now + SESSION;
         }
         d.approved = true;
         d.panel = panel.to_owned();
