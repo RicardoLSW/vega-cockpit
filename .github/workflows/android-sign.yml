@@ -1,0 +1,97 @@
+name: VEGA · Android 签名（需审批）
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: '成功的 main 构建 Run ID（含 Android-UNSIGNED.apk）'
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  inspect:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'RicardoLSW/vega-cockpit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      approval: ${{ steps.source.outputs.approval }}
+      version: ${{ steps.source.outputs.version }}
+      apk_sha256: ${{ steps.source.outputs.apk_sha256 }}
+      apk_id: ${{ steps.source.outputs.apk_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Identify the main build for approval
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: python3 -I scripts/actions_sign.py inspect
+
+  sign:
+    needs: inspect
+    environment: android-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Fresh runner: no checkout, project code, Gradle or caches before key cleanup.
+      - name: Download the exact approved APK by immutable artifact ID
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_ID: ${{ needs.inspect.outputs.apk_id }}
+          APK_SHA256: ${{ needs.inspect.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$APK_ID" =~ ^[0-9]+$ && "$APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          mkdir "$RUNNER_TEMP/vega-sign"
+          apk="$RUNNER_TEMP/vega-sign/unsigned.apk"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APK_ID/zip" > "$apk"
+          printf '%s  %s\n' "$APK_SHA256" "$apk" | sha256sum -c -
+      # Only this step receives signing secrets. Never run project scripts here.
+      - name: Sign the verified APK
+        shell: bash
+        env:
+          STORE_BASE64: ${{ secrets.ANDROID_RELEASE_P12_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$STORE_BASE64" || -z "$STORE_PASSWORD" ]]; then
+            echo '::error::Missing android-release signing secrets'
+            exit 1
+          fi
+          store=$(mktemp "$RUNNER_TEMP/vega-p12.XXXXXXXX")
+          trap 'rm -f -- "$store"' EXIT
+          printf '%s' "$STORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$store"
+          unset STORE_BASE64
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$store" --ks-type PKCS12 \
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/vega-sign/signed.apk" "$RUNNER_TEMP/vega-sign/unsigned.apk"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify approved build, release certificate, manifest and unchanged APK payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          APPROVED_INPUT: ${{ needs.inspect.outputs.approval }}
+          ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: python3 -I scripts/actions_sign.py verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/vega-verified/VEGA-${{ needs.inspect.outputs.version }}-Android.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/vega-verified/SHA256SUMS
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

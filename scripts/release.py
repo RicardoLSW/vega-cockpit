@@ -212,22 +212,40 @@ def build_installer(bundle, out, ver):
                     ROOT / "scripts/vega.iss"], check=True)
 
 
+def android_tool(name):
+    if os.name == "nt":
+        name += ".bat" if name == "apksigner" else ".exe"
+    return Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0" / name
+
+
+def check_apk_manifest(apk, ver):
+    manifest = subprocess.check_output([android_tool("aapt"), "dump", "badging", apk])
+    code = android_version_code(ver)
+    package = f"package: name='local.vega.cockpit' versionCode='{code}' versionName='{ver}'"
+    if b"application-debuggable" in manifest or not manifest.startswith(package.encode()):
+        raise ValueError("Expected a non-debug VEGA APK with the matching version and build number")
+
+
+def check_unsigned_apk(apk, ver):
+    check_apk_manifest(apk, ver)
+    result = subprocess.run([android_tool("apksigner"), "verify", apk], capture_output=True)
+    # Build Tools 36.0.0 reports this specific error for our unsigned Gradle APK.
+    # A broken signature also exits 1 and must never be treated as unsigned.
+    lines = (result.stderr + result.stdout).splitlines()
+    errors = [line for line in lines if line.startswith(b"ERROR:")]
+    if result.returncode != 1 or b"DOES NOT VERIFY" not in lines or errors != [b"ERROR: Missing META-INF/MANIFEST.MF"]:
+        raise ValueError("Expected an unsigned APK, not a signed package or tool error")
+
+
 def verify_apk(apk, ver):
-    tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0"
-    signer = tools / ("apksigner.bat" if os.name == "nt" else "apksigner")
-    aapt = tools / ("aapt.exe" if os.name == "nt" else "aapt")
-    cert = subprocess.check_output([signer, "verify", "--print-certs", apk])
-    manifest = subprocess.check_output([aapt, "dump", "badging", apk])
-    if not cert or b"android debug" in cert.lower() or b"application-debuggable" in manifest:
-        raise ValueError("Refusing a debug APK or signing certificate")
+    cert = subprocess.check_output([android_tool("apksigner"), "verify", "--print-certs", apk])
+    if not cert or b"android debug" in cert.lower():
+        raise ValueError("Refusing a debug signing certificate")
     expected = os.environ.get("ANDROID_RELEASE_CERT_SHA256", "").replace(":", "").strip().lower()
     digests = re.findall(rb"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\r?$", cert, re.MULTILINE)
     if len(digests) != 1 or digests[0].decode().lower() != expected:
         raise ValueError("Missing or mismatched Android release certificate fingerprint")
-    code = android_version_code(ver)
-    package = f"package: name='local.vega.cockpit' versionCode='{code}' versionName='{ver}'"
-    if not manifest.startswith(package.encode()):
-        raise ValueError("Wrong Android package, version or build number")
+    check_apk_manifest(apk, ver)
 
 
 def add_apk(apk, out):

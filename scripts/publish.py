@@ -1,4 +1,4 @@
-"""CI plans an offline signing handoff. Only a local operator can finalize it."""
+"""CI prepares signing inputs. Only a local operator can publish a verified release."""
 
 import argparse
 import hashlib
@@ -142,6 +142,17 @@ def apk_payload(path):
     return entries
 
 
+def verify_signed(original, signed, version):
+    packager.verify_apk(signed, version)
+    if apk_payload(original) != apk_payload(signed):
+        raise ValueError("Signed APK does not match this build's unsigned payload")
+
+
+def desktop_names(version):
+    return [f"VEGA-{version}-{suffix}" for suffix in
+            ("Windows-x64-Setup.exe", "Windows-x64.zip", "StreamDeck-MK2.zip")]
+
+
 def release(command, run_id, *, apk=None, out=None):
     if os.environ.get("GITHUB_ACTIONS"):
         raise RuntimeError("Offline handoff commands must run locally")
@@ -159,9 +170,7 @@ def release(command, run_id, *, apk=None, out=None):
         original = download(artifacts, unsigned, folder)
         signed = folder / f"VEGA-{version}-Android.apk"
         shutil.copyfile(apk, signed)
-        packager.verify_apk(signed, version)
-        if apk_payload(original) != apk_payload(signed):
-            raise ValueError("Signed APK does not match this build's unsigned payload")
+        verify_signed(original, signed, version)
         if command == "verify":
             print(f"Verified v{version} Android signature and payload from {sha}")
             return
@@ -169,8 +178,7 @@ def release(command, run_id, *, apk=None, out=None):
         prefix = f"## 本次更新（v{version}）\n\n{packager.release_changes(version)}\n\n## 下载与安装\n\n"
         if not notes.startswith(prefix) or not notes[len(prefix):].strip():
             raise ValueError(f"Missing or mismatched release notes for v{version}")
-        files = [download(artifacts, f"VEGA-{version}-{suffix}", folder)
-                 for suffix in ("Windows-x64-Setup.exe", "Windows-x64.zip", "StreamDeck-MK2.zip")]
+        files = [download(artifacts, name, folder) for name in desktop_names(version)]
         sums = download(artifacts, "SHA256SUMS", folder)
         expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
         if sums.read_bytes() != expected.encode("ascii"):
