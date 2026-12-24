@@ -92,6 +92,10 @@ Json packet(int second, [Json overrides = const {}]) => {
 
 // Use the production app shell without OS startup, credentials or sockets.
 class _ReviewSession extends Session {
+  // This fixture represents a paired display, even on a Windows test runner.
+  @override
+  bool get desktop => false;
+
   @override
   Future<void> startup([LocalHost? pipe]) async {}
 }

@@ -1,14 +1,24 @@
-"""Decide in the read-only build job; recheck and publish its exact files in a separate job."""
+"""CI plans an offline signing handoff. Only a local operator can finalize it."""
 
+import argparse
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
+# -I omits the script directory. Never import from the downloaded artifacts.
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release as packager
+
+REPO = "RicardoLSW/vega-cockpit"
+GH = os.environ.get("MULTICA_GH_PATH") or "gh"
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 
 
@@ -19,7 +29,7 @@ def parts(version):
 
 
 def fetch(path, *options):
-    return subprocess.check_output(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}", *options])
+    return subprocess.check_output([GH, "api", f"repos/{REPO}/{path}", *options])
 
 
 def version_at(sha):
@@ -56,7 +66,6 @@ def available(version, sha, mode):
         for item in page:
             tag = item["tag_name"]
             if item["draft"] or item["prerelease"]:
-                # An interrupted gh release create can leave a partially uploaded draft.
                 if tag == f"v{version}":
                     raise RuntimeError(f"Inspect existing draft or prerelease {tag} before retrying")
                 continue
@@ -68,58 +77,107 @@ def available(version, sha, mode):
     return True
 
 
-def download(folder, version):
-    ids = os.environ["ARTIFACT_IDS"].split(",")
-    names = (
-        f"VEGA-{version}-Windows-x64-Setup.exe",
-        f"VEGA-{version}-Windows-x64.zip",
-        f"VEGA-{version}-StreamDeck-MK2.zip",
-        f"VEGA-{version}-Android.apk",
-        "SHA256SUMS",
-    )
-    if len(ids) != len(names) or len(set(ids)) != len(names) or not all(re.fullmatch(r"[0-9]+", i) for i in ids):
-        raise ValueError("Expected all five distinct build artifact IDs")
-    files = []
-    for name, artifact in zip(names, ids, strict=True):
-        dest = folder / artifact / name
-        dest.parent.mkdir()
-        # upload-artifact uses archive: false. Preserve the raw bytes, never extract or run them.
-        dest.write_bytes(fetch(f"actions/artifacts/{artifact}/zip"))
-        files.append(dest)
-    sums = files[-1].read_bytes()
-    expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files[:-1])
-    if hashlib.sha256(sums).hexdigest() != os.environ["SUMS_DIGEST"] or sums != expected.encode("ascii"):
-        raise ValueError("Release assets differ from the verified build")
-    return files
+def handoff(run_id, version):
+    path = f"actions/runs/{int(run_id)}"
+    run = json.loads(fetch(path))
+    modes = {"push": "publish", "workflow_dispatch": "draft"}
+    if (run["path"] != ".github/workflows/windows.yml" or run["head_branch"] != "main"
+            or run["event"] not in modes or run["conclusion"] != "success"
+            or run["head_repository"]["full_name"].lower() != REPO.lower()
+            or version_at(run["head_sha"]) != parts(version)):
+        raise ValueError("Expected a successful matching main build")
+    assets = json.loads(fetch(f"{path}/artifacts?per_page=100"))["artifacts"]
+    artifacts = {a["name"]: a for a in assets if not a["expired"]}
+    if len(artifacts) != len(assets) or len({a["id"] for a in assets}) != len(assets):
+        raise ValueError("Expired or duplicate build artifacts")
+    return run["head_sha"], modes[run["event"]], artifacts
 
 
-def release(mode):
-    version, sha = os.environ["VERSION"], os.environ["GITHUB_SHA"]
-    parts(version)
-    notes = os.environ.get("NOTES", "")
-    # Actions can drop a job output. Never publish a blank or stale release body.
-    heading, _, body = notes.partition("\n\n")
-    changes, _, install = body.partition("\n\n## 下载与安装\n\n")
-    if heading != f"## 本次更新（v{version}）" or not re.match(r"- [^\n]*\w", changes) or not install.strip():
-        raise ValueError(f"Missing or mismatched release notes for v{version}")
-    flag = {"publish": "--latest", "draft": "--draft"}[mode]
+def download(artifacts, name, folder):
+    # Only the main version bump and explicit draft builds produce an UNSIGNED APK.
+    if name not in artifacts:
+        raise ValueError(f"Missing signing handoff file: {name}")
+    item = artifacts[name]
+    data = fetch(f"actions/artifacts/{int(item['id'])}/zip")  # archive: false, raw bytes
+    if not data or item["digest"] != f"sha256:{hashlib.sha256(data).hexdigest()}":
+        raise ValueError(f"Artifact digest mismatch: {name}")
+    # Give each untrusted artifact its own fresh directory; never extract it.
+    dest = folder / str(int(item["id"])) / name
+    dest.parent.mkdir()
+    with dest.open("xb") as target:
+        target.write(data)
+    return dest
+
+
+def apk_payload(path):
+    # Signing changes the APK signing block and can add JAR signatures, not app files.
+    entries = {}
+    with zipfile.ZipFile(path) as apk:
+        for entry in apk.infolist():
+            if re.fullmatch(r"META-INF/(MANIFEST\.MF|[A-Za-z0-9_-]+\.(SF|RSA|DSA|EC))", entry.filename):
+                continue
+            if entry.filename in entries:
+                raise ValueError("Duplicate APK entry")
+            with apk.open(entry) as content:
+                entries[entry.filename] = hashlib.file_digest(content, "sha256").digest()
+    return entries
+
+
+def release(command, run_id, *, apk=None, out=None):
+    if os.environ.get("GITHUB_ACTIONS"):
+        raise RuntimeError("Offline handoff commands must run locally")
+    version = packager.version()
+    sha, mode, artifacts = handoff(run_id, version)
+    unsigned = f"VEGA-{version}-Android-UNSIGNED.apk"
+    if command == "prepare":
+        out.mkdir(parents=True)  # Require a new directory, never overwrite a signed APK.
+        print(download(artifacts, unsigned, out))
+        return
+    if command not in (mode, "verify"):
+        raise ValueError("A manual build cannot publish a public release")
     with tempfile.TemporaryDirectory() as tmp:
-        files = download(Path(tmp), version)
-        if not available(version, sha, mode):
-            print(f"Skipping v{version}: stale commit or existing release/tag. Nothing replaced.")
+        folder = Path(tmp)
+        original = download(artifacts, unsigned, folder)
+        signed = folder / f"VEGA-{version}-Android.apk"
+        shutil.copyfile(apk, signed)
+        packager.verify_apk(signed, version)
+        if apk_payload(original) != apk_payload(signed):
+            raise ValueError("Signed APK does not match this build's unsigned payload")
+        if command == "verify":
+            print(f"Verified v{version} Android signature and payload from {sha}")
             return
+        notes = download(artifacts, "RELEASE.md", folder).read_text(encoding="utf8")
+        prefix = f"## 本次更新（v{version}）\n\n{packager.release_changes(version)}\n\n## 下载与安装\n\n"
+        if not notes.startswith(prefix) or not notes[len(prefix):].strip():
+            raise ValueError(f"Missing or mismatched release notes for v{version}")
+        files = [download(artifacts, f"VEGA-{version}-{suffix}", folder)
+                 for suffix in ("Windows-x64-Setup.exe", "Windows-x64.zip", "StreamDeck-MK2.zip")]
+        sums = download(artifacts, "SHA256SUMS", folder)
+        expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
+        if sums.read_bytes() != expected.encode("ascii"):
+            raise ValueError("Release assets differ from the verified build")
+        with sums.open("ab") as manifest:
+            manifest.write(f"{hashlib.sha256(signed.read_bytes()).hexdigest()}  {signed.name}\n".encode("ascii"))
+        if not available(version, sha, mode):
+            raise RuntimeError(f"Not publishing v{version}: stale commit or existing release")
         tag = f"v{version}"
+        flag = "--latest" if mode == "publish" else "--draft"
         title = f"VEGA {tag} · Windows x64 + Android + Web"
-        command = ["gh", "release", "create", tag, "--repo", os.environ["GITHUB_REPOSITORY"], flag]
-        command.extend(["--target", sha, "--title", title, "--notes", notes])
-        subprocess.run([*command, *files], check=True)
+        subprocess.run([GH, "release", "create", tag, "--repo", REPO, flag, "--target", sha,
+                        "--title", title, "--notes", notes, *files, signed, sums], check=True)
 
 
 if __name__ == "__main__":
-    decision = plan(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()))
-    if sys.argv[1:] == ["plan"]:
-        print(f"mode={decision}")
-    elif sys.argv[1:] == ["release"] and decision == os.environ["MODE"] and decision != "skip":
-        release(decision)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("plan")
+    for name in ("prepare", "verify", "draft", "publish"):
+        sub = commands.add_parser(name)
+        sub.add_argument("--run", required=True, type=int, help="Successful main Actions run ID")
+        sub.add_argument("--out" if name == "prepare" else "--apk", required=True, type=Path)
+    args = parser.parse_args()
+    if args.command == "plan":
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+        print(f"mode={plan(event)}")
     else:
-        raise SystemExit("No matching release decision")
+        release(args.command, args.run, apk=getattr(args, "apk", None), out=getattr(args, "out", None))

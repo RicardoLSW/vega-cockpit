@@ -2,22 +2,6 @@ name: Build VEGA packages
 
 on:
   workflow_call:
-    secrets:
-      ANDROID_RELEASE_P12_BASE64:
-        required: false
-      ANDROID_RELEASE_PASSWORD:
-        required: false
-    outputs:
-      mode:
-        value: ${{ jobs.windows.outputs.mode }}
-      version:
-        value: ${{ jobs.windows.outputs.version }}
-      artifact_ids:
-        value: ${{ jobs.windows.outputs.artifact_ids }}
-      sums_digest:
-        value: ${{ jobs.windows.outputs.sums_digest }}
-      notes:
-        value: ${{ jobs.windows.outputs.notes }}
 
 permissions:
   contents: read
@@ -28,12 +12,6 @@ jobs:
     concurrency:
       group: vega-windows-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    outputs:
-      mode: ${{ steps.plan.outputs.mode }}
-      version: ${{ steps.package.outputs.version }}
-      artifact_ids: ${{ steps.installer.outputs.artifact-id }},${{ steps.client.outputs.artifact-id }},${{ steps.deck.outputs.artifact-id }},${{ steps.android.outputs.artifact-id }},${{ steps.sums.outputs.artifact-id }}
-      sums_digest: ${{ steps.verify.outputs.sums_digest }}
-      notes: ${{ steps.package.outputs.notes }}
     runs-on: windows-2022
     timeout-minutes: 90
     defaults:
@@ -130,8 +108,9 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
-          $compiler = Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" -ErrorAction Stop
-          if ($compiler.VersionInfo.FileVersionRaw -lt [version]'6.3.0') { throw 'Inno Setup 6.3 or newer required' }
+          $compiler = Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$compiler -or $compiler.VersionInfo.FileVersionRaw -lt [version]'6.3.0') { throw 'Inno Setup 6.3 or newer required' }
+          $compiler.DirectoryName >> $env:GITHUB_PATH
           if (!(Test-Path "$env:JAVA_HOME_17_X64\bin\java.exe")) { throw 'JDK 17 required' }
           "JAVA_HOME=$env:JAVA_HOME_17_X64" >> $env:GITHUB_ENV
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
@@ -164,12 +143,8 @@ jobs:
         id: package
         run: |
           python -I -X utf8 scripts/release.py build --inputs "$RUNNER_TEMP/vega-inputs" --out dist
-          {
-            echo "version=$(<dist/VERSION)"
-            echo 'notes<<END_OF_NOTES'
-            cat dist/RELEASE.md
-            echo 'END_OF_NOTES'
-          } >> "$GITHUB_OUTPUT"
+          echo "version=$(<dist/VERSION)" >> "$GITHUB_OUTPUT"
+          (cd dist && sha256sum --check SHA256SUMS)
       - name: Decide whether this main push increased the version or a draft was requested
         id: plan
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -177,7 +152,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.package.outputs.version }}
         run: python -I -X utf8 scripts/publish.py plan >> "$GITHUB_OUTPUT"
-      # Upload only the original files: no outer ZIP, unsigned APK or signing material.
+      # Raw single-file artifacts; the runner never handles the signing key.
       - name: Retain Windows x64 installer
         id: installer
         if: github.event_name != 'pull_request'
@@ -205,43 +180,28 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
-      - name: Sign only a main release or requested draft with the dedicated Android key
+      # Only eligible main runs expose a signing input. It is never a Release asset.
+      - name: Prepare offline signing handoff
         if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
-        shell: pwsh
-        env:
-          STORE: ${{ secrets.ANDROID_RELEASE_P12_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_PASSWORD }}
         run: |
-          if (!$env:STORE -or !$env:STORE_PASSWORD) { throw 'Missing Android release signing configuration; refusing to publish' }
-          $key = Join-Path $env:RUNNER_TEMP 'vega-release.p12'
-          try {
-            [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:STORE))
-            Remove-Item Env:STORE
-            & "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" sign --ks $key --ks-type PKCS12 --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out "$env:RUNNER_TEMP\signed.apk" apps/cockpit/build/app/outputs/flutter-apk/app-release.apk
-            if ($LASTEXITCODE) { throw 'APK signing failed' }
-          } finally {
-            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
-          }
-      - name: Verify Android signature, application ID and release version
-        if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
-        env:
-          ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
-        run: python -I -X utf8 scripts/release.py add-apk --inputs "$RUNNER_TEMP/signed.apk" --out dist
-      - name: Retain verified Android installer
-        id: android
+          cp apps/cockpit/build/app/outputs/flutter-apk/app-release.apk "dist/VEGA-$(<dist/VERSION)-Android-UNSIGNED.apk"
+          echo "Offline signing required. Run ID: $GITHUB_RUN_ID. See docs/build.md." >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain unsigned input for offline signing
         if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: dist/VEGA-${{ steps.package.outputs.version }}-Android.apk
+          path: dist/VEGA-${{ steps.package.outputs.version }}-Android-UNSIGNED.apk
           archive: false
           if-no-files-found: error
           retention-days: 14
-      - name: Check the complete package manifest
-        id: verify
-        if: github.event_name != 'pull_request'
-        run: |
-          (cd dist && sha256sum --check SHA256SUMS)
-          echo "sums_digest=$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Retain matching release notes
+        if: steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'draft'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: dist/RELEASE.md
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain checksums
         id: sums
         if: github.event_name != 'pull_request'
