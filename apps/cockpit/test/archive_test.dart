@@ -168,6 +168,207 @@ void main() {
     },
   );
 
+  testWidgets(
+    'confirmation tracks live samples and invalidates on directory changes',
+    (tester) async {
+      final screen = ScreenModel()
+        ..setMotion(false)
+        ..select('archive')
+        ..setHistory('manage');
+      addTearDown(screen.dispose);
+      var ids = [4, 3, 2];
+      var online = true, samples = 0;
+      final deletes = <Json>[];
+      screen.archive = (q) async {
+        if (q['mode'] == 'trim') deletes.add(q);
+        if (q['mode'] == 'current')
+          return {
+            'connected': online,
+            'recording': true,
+            if (online)
+              'history': [
+                {'time': 1000, 'speed': ++samples},
+              ],
+          };
+        return {
+          'ids': ids,
+          'total': ids.length + 2,
+          'revision': ids.join('-'),
+          'connected': online,
+          'recording': true,
+        };
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: cockpitTheme(),
+          home: Panel(model: screen, remote: true, onSettings: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> press(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tick() async {
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+
+      await press('保留最近 3 条');
+      expect(find.text('确认删除'), findsNothing);
+      ids = [5, 4, 3, 2];
+      await tick();
+      await press('保留最近 3 条');
+      expect(find.textContaining('保留 3 条可见航程，删除 1 条'), findsOneWidget);
+      final start = samples;
+      for (var i = 0; i < 5; i++) {
+        await tick();
+      }
+      expect(samples, greaterThanOrEqualTo(start + 5));
+      expect(find.text('$samples m/s'), findsOneWidget);
+      online = false;
+      await tick();
+      expect(find.text('实时采样'), findsNothing);
+      expect(find.text('$samples m/s'), findsNothing);
+      online = true;
+      await press('取消');
+      expect(find.text('实时采样'), findsOneWidget);
+      await press('清空记录');
+      expect(find.textContaining('删除全部 6 条'), findsOneWidget);
+      ids = [6, 4, 3, 2];
+      await tick();
+      expect(find.text('确认删除'), findsNothing);
+      expect(find.textContaining('重新确认'), findsOneWidget);
+      expect(deletes, isEmpty);
+      await press('清空记录');
+      screen.setHistory('revoked');
+      await tester.pumpAndSettle();
+      expect(find.text('确认删除'), findsNothing);
+      expect(deletes, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'refusal, re-application, view-only empty list, failure and revocation are distinct',
+    (tester) async {
+      final screen = ScreenModel()
+        ..setMotion(false)
+        ..select('archive')
+        ..setHistory('locked');
+      addTearDown(screen.dispose);
+      var asked = 0, failRead = false;
+      screen.archive = (q) async {
+        if (q['mode'] == 'request') asked++;
+        if (q['mode'] == 'index' && failRead) throw const LinkError('读取测试失败');
+        return {'ids': <int>[], 'recording': false};
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: cockpitTheme(),
+          home: Panel(model: screen, remote: true, onSettings: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('申请查看历史'), findsOneWidget);
+      screen.setHistory('requested');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('已申请'), findsOneWidget);
+      screen.setHistory('denied');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('申请未通过'), findsOneWidget);
+      expect(asked, 0);
+      await tester.tap(find.text('重新申请'));
+      await tester.pumpAndSettle();
+      expect(asked, 1);
+      screen.setHistory('view');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看存档'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('电脑或已获管理权限的设备'), findsOneWidget);
+      failRead = true;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.textContaining('读取中断'), findsOneWidget);
+      expect(find.textContaining('暂无存档'), findsNothing);
+      screen.setHistory('revoked');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('历史访问已结束'), findsOneWidget);
+      expect(asked, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final size in const [Size(360, 740), Size(800, 1280)]) {
+    testWidgets(
+      'sticky replay, inline detail and live alarms survive long scroll $size',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final screen = ScreenModel()
+          ..setMotion(false)
+          ..select('archive')
+          ..setHistory('view');
+        addTearDown(screen.dispose);
+        screen.receive({
+          'status': 'connected',
+          'state': {'time': 75000},
+          'alarms': ['近地下降过快'],
+        });
+        final rows = [
+          for (int i = 0; i < 72; i++)
+            {'time': i * 1000, 'speed': i, 'radar': 100 + i},
+        ];
+        screen.archive = (_) async => {
+          'connected': true,
+          'history': rows.take(61).toList(),
+          'incident': rows,
+          'log': [
+            for (int i = 0; i < 100; i++)
+              {
+                'time': i * 1000,
+                'kind': '告警',
+                'text': i == 99 ? '导弹来袭' : '事件 $i',
+              },
+          ],
+        };
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: cockpitTheme(),
+            home: Panel(model: screen, remote: true, onSettings: () {}),
+          ),
+        );
+        await tester.pumpAndSettle();
+        Future<void> press(Finder target) async {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+        }
+
+        await press(find.text('事故片段'));
+        await press(find.text('样本表'));
+        await press(find.textContaining('　35 m/s'));
+        expect(find.textContaining('135.0 m').hitTestable(), findsOneWidget);
+        await press(find.textContaining('全部 100 条事件'));
+        await tester.ensureVisible(find.text('导弹来袭'));
+        await tester.pumpAndSettle();
+        expect(find.text('导弹来袭').hitTestable(), findsOneWidget);
+        expect(find.textContaining('历史回放').hitTestable(), findsOneWidget);
+        expect(find.textContaining('样点 ').hitTestable(), findsOneWidget);
+        expect(find.text('查看 ›').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('返回实时').hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('历史回放'), findsNothing);
+        expect(find.text('实时采样').hitTestable(), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   for (final size in const [Size(1440, 900), Size(800, 1280), Size(360, 740)]) {
     testWidgets('09 replay is isolated, draggable, revocable at $size', (
       tester,

@@ -363,6 +363,44 @@ mod tests {
         assert!(store(&mut db, "save", None).is_err());
     }
     #[test]
+    fn retain_three_counts_visible_flights_not_hidden_rows() {
+        // Chronological, oldest first. S = hidden v1 simulated flight.
+        for (layout, expected) in [
+            ("VVVSSS", vec![3, 2, 1]),
+            ("VVVSV", vec![5, 3, 2]),
+            ("SVVVV", vec![5, 4, 3]),
+            ("VVVVSSS", vec![4, 3, 2]),
+            ("SSS", vec![]),
+            ("VSS", vec![1]),
+            ("VVS", vec![2, 1]),
+        ] {
+            let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            for (i, kind) in layout.chars().enumerate() {
+                let data = Recording {
+                    id: i as i64 + 1,
+                    simulated: kind == 'S',
+                    stats: Value::Null,
+                    history: vec![],
+                    incident: vec![],
+                    log: vec![],
+                    dropped: 0,
+                };
+                access(&dir, "save", Some(data)).unwrap();
+            }
+            let before = index(&dir).unwrap();
+            let result = trim(&dir, 3, || Some(()));
+            let after = index(&dir).unwrap();
+            let stored = access(&dir, "read", None).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            assert_eq!(after, expected, "{layout}");
+            assert_eq!(result.is_ok(), before.len() > 3, "{layout}");
+            assert_eq!(
+                stored.iter().filter(|r| r.simulated).count(),
+                layout.matches('S').count()
+            );
+        }
+    }
+    #[test]
     fn v1_read_is_idempotent_and_only_one_filtered_record_leaves_host() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let db = connect(&dir).unwrap();
