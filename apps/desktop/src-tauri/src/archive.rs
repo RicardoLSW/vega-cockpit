@@ -2,7 +2,7 @@
 use crate::session::Snapshot;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 
@@ -18,17 +18,153 @@ pub struct Recording {
     pub dropped: usize,
     pub log: Vec<Value>,
 }
+/// Only this closed set is accepted by the private pipe and the V3 history route.
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Query {
+    Request,
+    Index,
+    Current,
+    Open { id: i64 },
+    Start,
+    Stop,
+    Trim { keep: u8, confirmed: bool },
+}
+impl Query {
+    pub fn writes(&self) -> bool {
+        matches!(self, Self::Start | Self::Stop | Self::Trim { .. })
+    }
+}
+
+const IO_ERROR: &str = "本地记录读写失败";
+fn transaction(db: &mut Connection) -> Result<rusqlite::Transaction<'_>, &'static str> {
+    let tx = db.transaction().map_err(|_| IO_ERROR)?;
+    match tx.pragma_query_value(None,"user_version",|r|r.get::<_,i32>(0)).map_err(|_|IO_ERROR)? {
+        0 => tx.execute_batch("CREATE TABLE recordings(id INTEGER PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=1;").map_err(|_|IO_ERROR)?,
+        1 => (),
+        _ => return Err("不兼容的黑匣子版本"),
+    }
+    Ok(tx)
+}
+
+fn connect(dir: &Path) -> Result<Connection, &'static str> {
+    std::fs::create_dir_all(dir).map_err(|_| "无法建立本地目录")?;
+    let db = Connection::open(dir.join("vega.sqlite3")).map_err(|_| "无法打开本地记录")?;
+    db.busy_timeout(std::time::Duration::from_millis(400))
+        .map_err(|_| IO_ERROR)?;
+    Ok(db)
+}
+
+pub fn index(dir: &Path) -> Result<Vec<i64>, &'static str> {
+    let mut db = connect(dir)?;
+    let tx = transaction(&mut db)?;
+    let ids = tx.prepare("SELECT id FROM recordings WHERE json_valid(body) AND json_extract(body,'$.simulated')=0 ORDER BY id DESC LIMIT 10")
+        .map_err(|_| IO_ERROR)?.query_map([], |r| r.get(0)).map_err(|_| IO_ERROR)?
+        .collect::<rusqlite::Result<_>>().map_err(|_| IO_ERROR)?;
+    tx.commit().map_err(|_| IO_ERROR)?;
+    Ok(ids)
+}
+
+pub fn open(dir: &Path, id: i64) -> Result<Recording, &'static str> {
+    let mut db = connect(dir)?;
+    let tx = transaction(&mut db)?;
+    let body: String = tx
+        .query_row(
+            "SELECT body FROM recordings WHERE id=?1 AND length(CAST(body AS BLOB))<=131072",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => "该记录已移除或不可用，请刷新存档",
+            _ => IO_ERROR,
+        })?;
+    let data: Recording = serde_json::from_str(&body).map_err(|_| IO_ERROR)?;
+    if data.id != id || data.simulated {
+        return Err("该记录不可用");
+    }
+    Ok(data)
+}
+
+// The legacy v1 JSON columns are extensible. Never copy them wholesale to a
+// peripheral, even for previously trusted files or newly added SDK fields.
+impl Recording {
+    pub fn project(self, remote: bool) -> Value {
+        fn numbers(row: &Value, keys: &str) -> Value {
+            let mut out = json!({});
+            for key in keys.split_ascii_whitespace() {
+                if row[key].is_number() {
+                    out[key] = row[key].clone();
+                }
+            }
+            out
+        }
+        fn point(row: &Value) -> Value {
+            let mut out = numbers(
+                row,
+                "time speed radar vertical gear altitude shield hull g heart",
+            );
+            for key in ["break", "landed"] {
+                out[key] = json!(row[key].as_bool());
+            }
+            out["alarms"] = row["alarms"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .take(24)
+                .map(Value::from)
+                .collect();
+            out["faces"] = row["faces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(4)
+                .map(|f| json!({"name":f["name"].as_str(),"value":f["value"].as_f64()}))
+                .collect();
+            out
+        }
+        let mut stats = numbers(
+            &self.stats,
+            "online flight distance maxSpeed peak hydrogen quantum missiles decoy noise",
+        );
+        if !remote {
+            stats["uec"] = json!(self.stats["uec"].as_str());
+        }
+        stats["legs"] = self.stats["legs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(20)
+            .map(|v| numbers(v, "time seconds"))
+            .collect();
+        let log: Vec<_> = self
+            .log
+            .iter()
+            .take(100)
+            .filter_map(|row| {
+                let kind = row["kind"].as_str()?;
+                if remote && !matches!(kind, "角色" | "连接" | "系统" | "防御" | "着陆" | "告警")
+                {
+                    return None;
+                }
+                Some(
+                    json!({"time":row["time"].as_i64(), "kind":kind, "text":row["text"].as_str()?}),
+                )
+            })
+            .collect();
+        json!({"id": self.id, "history": self.history.iter().take(61).map(point).collect::<Vec<_>>(),
+            "incident": self.incident.iter().take(72).map(point).collect::<Vec<_>>(),
+            "stats":stats, "log":log, "dropped":self.dropped})
+    }
+}
+
 fn store(
     db: &mut Connection,
     mode: &str,
     record: Option<Recording>,
 ) -> Result<Vec<Recording>, &'static str> {
-    let err = "本地记录读写失败";
-    let tx = db.transaction().map_err(|_| err)?;
-    match tx.query_row("PRAGMA user_version",[],|row|row.get::<_,i32>(0)).map_err(|_|err)? {
-        0=> tx.execute_batch("CREATE TABLE recordings(id INTEGER PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=1;").map_err(|_|err)?,
-        1=>(),_=>return Err("不兼容的黑匣子版本"),
-    }
+    let err = IO_ERROR;
+    let tx = transaction(db)?;
     let mut output = Vec::new();
     match mode {
         "save" => {
@@ -55,15 +191,23 @@ fn store(
                 output.push(serde_json::from_str(&row.map_err(|_| err)?).map_err(|_| err)?);
             }
         }
-        "clear" => {
-            tx.execute_batch("PRAGMA secure_delete=ON; DELETE FROM recordings;")
-                .map_err(|_| err)?;
-        }
         _ => return Err("未知记录操作"),
     }
     tx.commit().map_err(|_| err)?;
     Ok(output)
 }
+// Do the potentially slow delete in a private transaction. Revocation during
+// that work rolls it back; hold the permission guard only through commit.
+pub fn trim<G>(dir: &Path, keep: u8, authorize: impl FnOnce() -> Option<G>) -> WriteResult {
+    let mut db = connect(dir)?;
+    let tx = transaction(&mut db)?;
+    tx.pragma_update(None, "secure_delete", true)
+        .map_err(|_| IO_ERROR)?;
+    tx.execute("DELETE FROM recordings WHERE id NOT IN (SELECT id FROM recordings ORDER BY id DESC LIMIT ?1)",[keep]).map_err(|_|IO_ERROR)?;
+    let _permit = authorize().ok_or("历史授权变更，已停止记录，未清理存档")?;
+    tx.commit().map_err(|_| IO_ERROR)
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -76,34 +220,73 @@ pub fn access(
     mode: &str,
     record: Option<Recording>,
 ) -> Result<Vec<Recording>, &'static str> {
-    std::fs::create_dir_all(dir).map_err(|_| "无法建立本地目录")?;
-    let mut db = Connection::open(dir.join("vega.sqlite3")).map_err(|_| "无法打开本地记录")?;
+    let mut db = connect(dir)?;
     store(&mut db, mode, record)
 }
 
 // Every queued item replaces the complete bounded tail, never an incremental event.
-// Only the final checkpoint waits for disk; joining is also the barrier before purge.
+// Opening the DB, allocating an id and the first commit all happen off the pump.
+// Segment boundaries are ordered with ordinary samples, never coalesced away.
+type WriteResult = Result<(), &'static str>;
+pub type Ready = std::sync::mpsc::Receiver<WriteResult>;
 pub struct Writer {
-    id: i64,
+    segment: i64,
     tx: std::sync::mpsc::SyncSender<Recording>,
-    thread: std::thread::JoinHandle<Result<(), &'static str>>,
+    thread: std::thread::JoinHandle<WriteResult>,
 }
 impl Writer {
-    pub fn start(dir: PathBuf, snapshot: &Snapshot) -> Result<Self, &'static str> {
-        let id = now_ms();
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    pub fn start(dir: PathBuf, snapshot: &Snapshot) -> Result<(Self, Ready), &'static str> {
+        let first = snapshot.recording(now_ms());
+        let segment = first.id;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Recording>(2);
+        let (ack, ready) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("vega-archive".into())
             .spawn(move || {
-                for record in rx {
-                    access(&dir, "save", Some(record))?;
+                let mut db = connect(&dir)?;
+                let tx = transaction(&mut db)?;
+                let mut last: i64 = tx
+                    .query_row("SELECT coalesce(max(id),0) FROM recordings", [], |r| {
+                        r.get(0)
+                    })
+                    .map_err(|_| IO_ERROR)?;
+                tx.commit().map_err(|_| IO_ERROR)?;
+                let mut current = None;
+                let mut ack = Some(ack);
+                for mut record in std::iter::once(first).chain(rx) {
+                    if current != Some(record.id) {
+                        current = Some(record.id);
+                        last = record.id.max(last.checked_add(1).ok_or(IO_ERROR)?);
+                    }
+                    record.id = last;
+                    let result = store(&mut db, "save", Some(record)).map(|_| ());
+                    if let Some(sender) = ack.take() {
+                        let _ = sender.send(result);
+                    }
+                    result?;
                 }
                 Ok(())
             })
             .map_err(|_| "记录任务启动失败")?;
-        let writer = Self { id, tx, thread };
-        writer.checkpoint(snapshot, true)?;
-        Ok(writer)
+        Ok((
+            Self {
+                segment,
+                tx,
+                thread,
+            },
+            ready,
+        ))
+    }
+    pub fn rotate(&mut self, snapshot: &Snapshot) -> WriteResult {
+        // Preserve the old tail even if the first reconnect batch subsumes the stale notification.
+        self.tx
+            .send(snapshot.recording(self.segment))
+            .map_err(|_| IO_ERROR)?;
+        self.segment = now_ms().max(self.segment.saturating_add(1));
+        Ok(())
+    }
+    pub fn final_sample(&self, snapshot: &Snapshot) -> Recording {
+        snapshot.recording(self.segment)
     }
     pub fn checkpoint(&self, snapshot: &Snapshot, sample: bool) -> Result<(), &'static str> {
         use std::sync::mpsc::TrySendError;
@@ -112,7 +295,7 @@ impl Writer {
         }
         if sample
             && matches!(
-                self.tx.try_send(snapshot.recording(self.id)),
+                self.tx.try_send(snapshot.recording(self.segment)),
                 Err(TrySendError::Disconnected(_))
             )
         {
@@ -120,8 +303,8 @@ impl Writer {
         }
         Ok(())
     }
-    pub fn finish(self, snapshot: &Snapshot) -> Result<(), &'static str> {
-        let sent = self.tx.send(snapshot.recording(self.id));
+    pub fn finish(self, last: Recording) -> WriteResult {
+        let sent = self.tx.send(last);
         drop(self.tx);
         self.thread.join().map_err(|_| "记录任务失败")??;
         sent.map_err(|_| "本地记录写入失败")
@@ -176,9 +359,59 @@ mod tests {
         assert_eq!(all[9].id, 2);
         assert_eq!(all[0].history[0]["speed"], 0);
         assert!(all[0].history[0]["shield"].is_null());
-        store(&mut db, "clear", None).unwrap();
-        assert!(store(&mut db, "read", None).unwrap().is_empty());
         db.execute_batch("PRAGMA user_version=2").unwrap();
         assert!(store(&mut db, "save", None).is_err());
+    }
+    #[test]
+    fn v1_read_is_idempotent_and_only_one_filtered_record_leaves_host() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let db = connect(&dir).unwrap();
+        db.execute_batch("CREATE TABLE recordings(id INTEGER PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=1;").unwrap();
+        for id in 1..=5 {
+            let body=json!({"id":id,"simulated":id==1,
+                "history":[{"time":1000,"speed":0,"shield":null,"extra":"private", "faces":[{"name":"前","value":0,"id":"private"}],"alarms":["舰体受击"]}],
+                "stats":{"uec":"9007199254740993","legs":[{"time":1000,"seconds":0,"extra":"private"}]},
+                "log":[{"time":1000,"kind":"角色","text":"角色重生","name":"private"},{"kind":"操控","text":"private"}]}).to_string();
+            db.execute("INSERT INTO recordings VALUES(?1,?2)", params![id, body])
+                .unwrap();
+        }
+        let raw = || {
+            db.query_row("SELECT body FROM recordings WHERE id=5", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+        };
+        let original = raw();
+        db.execute(
+            "INSERT INTO recordings VALUES(-1, 'damaged synthetic row')",
+            [],
+        )
+        .unwrap();
+        for _ in 0..2 {
+            assert_eq!(index(&dir).unwrap(), [5, 4, 3, 2]);
+            assert!(open(&dir, 1).is_err());
+            let view = open(&dir, 5).unwrap().project(true);
+            assert_eq!(view["history"][0]["speed"], 0);
+            assert!(view["history"][0]["shield"].is_null());
+            assert_eq!(view["log"][0]["text"], "角色重生");
+            assert_eq!(view["incident"], json!([]));
+            assert!(!view.to_string().contains("private"));
+            assert!(view["stats"].get("uec").is_none());
+            assert_eq!(
+                open(&dir, 5).unwrap().project(false)["stats"]["uec"],
+                "9007199254740993"
+            );
+        }
+        assert_eq!(raw(), original);
+        assert!(trim(&dir, 0, || None::<()>).is_err());
+        assert_eq!(index(&dir).unwrap(), [5, 4, 3, 2]);
+        trim(&dir, 3, || Some(())).unwrap();
+        assert_eq!(index(&dir).unwrap(), [5, 4, 3]);
+        db.execute_batch("PRAGMA user_version=2").unwrap();
+        assert!(trim(&dir, 0, || Some(())).is_err());
+        assert!(index(&dir).is_err());
+        assert_eq!(raw(), original);
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

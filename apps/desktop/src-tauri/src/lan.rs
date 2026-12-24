@@ -17,7 +17,7 @@ use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
-use pairing::{Book, Device};
+use pairing::{Book, Device, History};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -191,7 +191,8 @@ pub async fn lan_start(
         .app_local_data_dir()
         .map_err(|_| "本机证书目录不可用")?
         .join("display-tls");
-    open(&lan, address, confirmed, dir, None).await
+    // Legacy Tauri display-only host: never advertise a history grant.
+    open(&lan, address, confirmed, dir, None, Default::default()).await
 }
 pub(crate) async fn open(
     lan: &Lan,
@@ -199,6 +200,7 @@ pub(crate) async fn open(
     confirmed: bool,
     dir: std::path::PathBuf,
     deck: Option<&Deck>,
+    host: std::sync::Weak<crate::host::Host>,
 ) -> Result<Report, &'static str> {
     if !confirmed {
         return Err("请先确认仅共享给自己的设备");
@@ -226,6 +228,7 @@ pub(crate) async fn open(
     if h.revision != version || h.server.is_some() {
         return Err("会话已切换，未启用共享");
     }
+    server.hub.book.lock().unwrap().host = host;
     if let Some(owner) = deck {
         server.hub.book.lock().unwrap().feed = owner.feed.clone();
     }
@@ -263,7 +266,8 @@ pub(crate) fn manage(
         "invite" => {
             server.hub.book.lock().unwrap().issue(Instant::now())?;
         }
-        "grant" | "approve" | "assign" | "remove" => server.hub.book.lock().unwrap().change(
+        "grant" | "approve" | "assign" | "remove" | "history_view" | "history_manage"
+        | "history_revoke" => server.hub.book.lock().unwrap().change(
             &device.ok_or("缺少设备")?,
             &action,
             panel.as_deref().unwrap_or("resume"),
@@ -519,6 +523,7 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
     let mut frames = hub.frames.subscribe();
     let stream = async_stream::stream! {
         let mut version = None;
+        let mut history_revision = None;
         let mut last: Option<Instant> = None;
         let mut deck: Option<Arc<Deck>> = None;
         loop {
@@ -554,6 +559,11 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
                     }
                     last = Some(Instant::now());
                 }
+            }
+            if cookie == COCKPIT && slot.approved && history_revision != Some(slot.history_revision) {
+                history_revision = Some(slot.history_revision);
+                let data = json!({"access":slot.history,"revision":slot.history_revision});
+                yield Ok(Event::default().event("history").data(data.to_string()));
             }
             // A slow reader gets an explicit gap, not an unbounded replay or silent
             // loss of a short-lived alarm between two ordinary snapshots.
@@ -601,7 +611,71 @@ async fn action(hub: Arc<Hub>, headers: HeaderMap, command: Gesture) -> Response
     axum::Json(Deck::submit(device.stream, command).await).into_response()
 }
 
+// No history on the broadcast bus. Only a versioned, same-origin POST
+// bound to this specific screen and grant can fetch one bounded projection.
+async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query) -> Response {
+    let deny = StatusCode::FORBIDDEN;
+    let screen = header_value(&headers, "x-vega-screen");
+    if !compatible(&headers) || screen.is_empty() {
+        return deny.into_response();
+    }
+    let revision = header_value(&headers, "x-vega-history").parse::<u32>().ok();
+    let (host, id, slot) = {
+        let mut book = hub.book.lock().unwrap();
+        let now = Instant::now();
+        let Some(d) = book.cockpit(key(&headers, COCKPIT), now).filter(|d| {
+            d.approved
+                && d.screen == screen
+                && Some(d.history_revision) == revision
+                && d.history != History::Unavailable
+        }) else {
+            return deny.into_response();
+        };
+        if matches!(query, crate::archive::Query::Request) {
+            return match book.change(&d.id, "history_request", "", now) {
+                Ok(()) => axum::Json(json!({"requested":true})).into_response(),
+                Err(_) => deny.into_response(),
+            };
+        }
+        if !d.history.allows(query.writes()) {
+            return deny.into_response();
+        }
+        let Some(host) = book.host.upgrade() else {
+            return deny.into_response();
+        };
+        let Ok(slot) = d.history_slots.try_acquire_owned() else {
+            return StatusCode::TOO_MANY_REQUESTS.into_response();
+        };
+        (host, d.id, slot)
+    };
+    let writes = query.writes();
+    let result = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let allowed = || {
+            let book = hub.book.lock().unwrap();
+            book.devices
+                .iter()
+                .any(|d| {
+                    d.id == id
+                        && d.approved
+                        && d.deadline > Instant::now()
+                        && Some(d.history_revision) == revision
+                        && d.history.allows(writes)
+                })
+                .then_some(book)
+        };
+        host.archive(query, true, allowed)
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => axum::Json(data).into_response(),
+        Ok(Err(reason)) => axum::Json(json!({"error":reason})).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 fn routes(origin: String, hub: Arc<Hub>) -> Router {
+    let history = hub.clone();
     let control = hub.clone();
     let pair = hub.clone();
     let cockpit_pair = hub.clone();
@@ -609,7 +683,8 @@ fn routes(origin: String, hub: Arc<Hub>) -> Router {
     let cockpit_live = hub.clone();
     let host = origin.trim_start_matches("https://").to_owned();
     let mut app=crate::mirror::assets(true)
-        .route("/api/v3/protocol",get(||async{axum::Json(json!({"version":3,"access":"display","deck":1}))}))
+        .route("/api/v3/protocol",get(||async{axum::Json(json!({"version":3,"access":"display","deck":1,"history":1}))}))
+        .route("/api/v3/archive",post(move|headers:HeaderMap, axum::Json(query):axum::Json<crate::archive::Query>| archive(history,headers,query)).layer(axum::extract::DefaultBodyLimit::max(512)))
         .route("/api/v3/action",post(move|headers:HeaderMap, axum::Json(command):axum::Json<Gesture>| action(control,headers,command)).layer(axum::extract::DefaultBodyLimit::max(2048)))
         .route("/api/v3/pair",post(move|headers:HeaderMap|async move{pair_v3(&cockpit_pair,&headers)}))
         .route("/api/v3/leave",post(move|headers:HeaderMap|async move{leave_v3(&cockpit_leave,&headers)}))
@@ -798,8 +873,13 @@ mod tests {
         let server = start(Network::local(), tls).await.unwrap();
         let authority = server.origin.strip_prefix("https://").unwrap();
         let screen = Uuid::new_v4().simple().to_string();
+        let host = crate::host::Host::new(
+            None,
+            Some(std::env::temp_dir().join(Uuid::new_v4().to_string())),
+        );
         let key = {
             let mut book = server.hub.book.lock().unwrap();
+            book.host = Arc::downgrade(&host);
             let now = Instant::now();
             let code = book.ticket.as_ref().unwrap().code.clone();
             let key = book
@@ -810,6 +890,7 @@ mod tests {
             let d = &mut book.devices[0];
             d.approved = true;
             d.manual = true;
+            d.history = History::View;
             key
         };
         for (origin, version, tab, cookie, expected) in [
@@ -821,22 +902,110 @@ mod tests {
             (&server.origin, "3", screen.as_str(), COOKIE, 403),
             (&server.origin, "3", screen.as_str(), COCKPIT, 200),
         ] {
-            let tcp = tokio::net::TcpStream::connect(authority).await.unwrap();
-            let mut conn = connector
-                .connect(ServerName::try_from("127.0.0.1").unwrap(), tcp)
-                .await
-                .unwrap();
-            let body = r#"{"ticket":"expired","name":"v_lights","hold":0}"#;
-            let request=format!("POST /api/v3/action HTTP/1.1\r\nHost: {authority}\r\nOrigin: {origin}\r\nCookie: {cookie}{key}\r\nX-Vega-Version: {version}\r\nX-Vega-Screen: {tab}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
-            conn.write_all(request.as_bytes()).await.unwrap();
-            let mut response = String::new();
-            conn.read_to_string(&mut response).await.unwrap();
-            assert!(response.starts_with(&format!("HTTP/1.1 {expected} ")));
-            if expected == 200 {
-                assert!(response.contains("过期"));
-                assert!(!response.contains(&screen) && !response.contains(&key));
+            for (route, body) in [
+                (
+                    "action",
+                    r#"{"ticket":"expired","name":"v_lights","hold":0}"#,
+                ),
+                ("archive", r#"{"mode":"current"}"#),
+            ] {
+                let tcp = tokio::net::TcpStream::connect(authority).await.unwrap();
+                let mut conn = connector
+                    .connect(ServerName::try_from("127.0.0.1").unwrap(), tcp)
+                    .await
+                    .unwrap();
+                let request=format!("POST /api/v3/{route} HTTP/1.1\r\nHost: {authority}\r\nOrigin: {origin}\r\nCookie: {cookie}{key}\r\nX-Vega-Version: {version}\r\nX-Vega-Screen: {tab}\r\nX-Vega-History: 0\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+                conn.write_all(request.as_bytes()).await.unwrap();
+                let mut response = String::new();
+                conn.read_to_string(&mut response).await.unwrap();
+                assert!(response.starts_with(&format!("HTTP/1.1 {expected} ")));
+                if expected == 200 {
+                    assert!(response.contains(if route == "action" {
+                        "过期"
+                    } else {
+                        "recording"
+                    }));
+                    assert!(response.contains("no-store"));
+                    assert!(!response.contains(&screen) && !response.contains(&key));
+                }
             }
         }
+    }
+    #[tokio::test]
+    async fn history_is_screen_scoped_and_never_granted_by_pairing_or_old_cookies() {
+        use crate::archive::Query;
+        let host = crate::host::Host::new(
+            None,
+            Some(std::env::temp_dir().join(Uuid::new_v4().to_string())),
+        );
+        let now = Instant::now();
+        let mut book = Book {
+            host: Arc::downgrade(&host),
+            ..Default::default()
+        };
+        let code = book.issue(now).unwrap().code.clone();
+        let old = book.claim(&code, "browser", now).unwrap();
+        let old_id = book.lookup(&old, now).unwrap().id;
+        book.change(&old_id, "approve", "resume", now).unwrap();
+        assert!(book.change(&old_id, "history_manage", "", now).is_err());
+        let code = book.issue(now).unwrap().code.clone();
+        let key = book
+            .claim_for(&code, "tablet", now, Some("screen"))
+            .unwrap();
+        let id = book.cockpit(&key, now).unwrap().id;
+        assert!(book.change(&id, "history_view", "", now).is_err());
+        book.change(&id, "approve", "archive", now).unwrap();
+        let hub = Arc::new(Hub {
+            book: Mutex::new(book),
+            status: Mutex::default(),
+            frames: broadcast::channel(2).0,
+        });
+        let mut h = HeaderMap::new();
+        h.insert("cookie", format!("{COCKPIT}{key}").parse().unwrap());
+        h.insert("x-vega-screen", "screen".parse().unwrap());
+        h.insert("x-vega-version", "3".parse().unwrap());
+        h.insert("x-vega-history", "0".parse().unwrap());
+        let read = |headers: HeaderMap| archive(hub.clone(), headers, Query::Current);
+        assert_eq!(read(h.clone()).await.status(), 403);
+        hub.book
+            .lock()
+            .unwrap()
+            .change(&id, "history_view", "", now)
+            .unwrap();
+        assert_eq!(read(h.clone()).await.status(), 403);
+        h.insert("x-vega-history", "1".parse().unwrap());
+        assert_eq!(read(h.clone()).await.status(), 200);
+        assert!(!hub.book.lock().unwrap().cockpit(&key, now).unwrap().manual);
+        assert_eq!(
+            archive(hub.clone(), h.clone(), Query::Stop).await.status(),
+            403
+        );
+        for (name, wrong) in [
+            ("cookie", format!("{COOKIE}{old}")),
+            ("x-vega-screen", "other".into()),
+            ("x-vega-version", "2".into()),
+        ] {
+            let mut other = h.clone();
+            other.insert(name, wrong.parse().unwrap());
+            assert_eq!(read(other).await.status(), 403);
+        }
+        hub.book
+            .lock()
+            .unwrap()
+            .change(&id, "history_revoke", "", now)
+            .unwrap();
+        hub.book
+            .lock()
+            .unwrap()
+            .change(&id, "history_view", "", now)
+            .unwrap();
+        assert_eq!(read(h.clone()).await.status(), 403);
+        hub.book
+            .lock()
+            .unwrap()
+            .prune(now + Duration::from_secs(8 * 3600 + 1));
+        h.insert("x-vega-history", "3".parse().unwrap());
+        assert_eq!(read(h).await.status(), 403);
     }
     #[test]
     fn cockpit_requires_version_and_separates_legacy_pairing() {

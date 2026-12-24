@@ -48,6 +48,7 @@ class _Host implements LocalHost {
         'approved': true,
         'online': true,
         'proof': 'sample',
+        'history': id == 'a' ? 'requested' : 'locked',
       },
   ];
   Json get report => {
@@ -58,6 +59,15 @@ class _Host implements LocalHost {
   };
   @override
   Future<dynamic> request(String op, [Json args = const {}]) async {
+    if (op == 'devices' && args['action'].toString().startsWith('history_')) {
+      devices.singleWhere(
+        (d) => d['id'] == args['device'],
+      )['history'] = switch (args['action']) {
+        'history_view' => 'view',
+        'history_manage' => 'manage',
+        _ => 'locked',
+      };
+    }
     if (op == 'devices' && args['action'] == 'remove') {
       devices.removeWhere((d) => d['id'] == args['device']);
     }
@@ -116,6 +126,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Windows · 设备管理'), findsOneWidget);
       expect(find.text('断开设备'), findsNWidgets(2));
+      Future<void> choose(String label) async {
+        final button = find.text(label).first;
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.textContaining('申请查看历史'), findsOneWidget);
+      await choose('仅允许查看历史');
+      expect(host.devices.first['history'], 'view');
+      await choose('允许查看与管理');
+      await choose('取消');
+      expect(host.devices.first['history'], 'view');
+      await choose('允许查看与管理');
+      await choose('允许管理');
+      expect(host.devices.first['history'], 'manage');
+      expect(host.devices.last['history'], 'locked');
+      await choose('撤销历史');
+      expect(host.devices.first['history'], 'locked');
       await tester.ensureVisible(find.text('断开设备').first);
       await tester.tap(find.text('断开设备').first);
       await tester.pumpAndSettle();

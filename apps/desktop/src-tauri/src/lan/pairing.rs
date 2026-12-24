@@ -19,6 +19,21 @@ pub(super) struct Ticket {
     deadline: Instant,
     attempts: u8,
 }
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum History {
+    Unavailable,
+    Locked,
+    Requested,
+    View,
+    Manage,
+}
+impl History {
+    pub fn allows(self, write: bool) -> bool {
+        self == Self::Manage || (!write && self == Self::View)
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub(super) struct Device {
     pub id: String,
@@ -27,6 +42,10 @@ pub(super) struct Device {
     pub approved: bool,
     pub capable: bool,
     pub manual: bool,
+    pub history: History,
+    pub history_revision: u32,
+    #[serde(skip)]
+    pub history_slots: std::sync::Arc<tokio::sync::Semaphore>,
     #[serde(skip)]
     pub screen: String,
     #[serde(skip)]
@@ -52,6 +71,7 @@ impl Device {
 }
 #[derive(Default)]
 pub(super) struct Book {
+    pub host: std::sync::Weak<crate::host::Host>,
     pub feed: std::sync::Weak<crate::telemetry::Feed>,
     pub devices: Vec<Device>,
     pub ticket: Option<Ticket>,
@@ -62,7 +82,7 @@ impl Book {
             self.ticket = None;
         }
         self.devices.retain(|d| {
-            if d.deadline > now || (d.approved && !d.manual) {
+            if d.deadline > now || (d.approved && !d.v3) {
                 return true;
             }
             d.revoke();
@@ -122,6 +142,13 @@ impl Book {
             v3: screen.is_some(),
             capable: screen.is_some_and(|s| !s.is_empty()) && self.feed.upgrade().is_some(),
             manual: false,
+            history: if screen.is_some_and(|v| !v.is_empty()) && self.host.upgrade().is_some() {
+                History::Locked
+            } else {
+                History::Unavailable
+            },
+            history_revision: 0,
+            history_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
             screen: screen.unwrap_or_default().to_owned(),
             stream: Default::default(),
             label,
@@ -169,9 +196,24 @@ impl Book {
             return Ok(());
         }
         let d = &mut self.devices[idx];
+        if action.starts_with("history_") {
+            if !d.approved || d.history == History::Unavailable {
+                return Err("请先用新版客户端完成配对");
+            }
+            d.history = match action {
+                "history_request" if d.history == History::Locked => History::Requested,
+                "history_view" => History::View,
+                "history_manage" => History::Manage,
+                "history_revoke" => History::Locked,
+                _ => return Err("不可用的历史授权"),
+            };
+            // Do not reset the current panel or its independent 07 lease.
+            d.history_revision += 1;
+            return Ok(());
+        }
         let grant = action == "grant" && d.capable && !d.approved;
         if !(grant || matches!((action, d.approved), ("approve", false) | ("assign", true)))
-            || !(d.v3 && panel == "deck"
+            || !(d.v3 && matches!(panel, "deck" | "archive")
                 || matches!(
                     panel,
                     "resume"
@@ -190,6 +232,8 @@ impl Book {
         // Pairing or an old display approval alone can never grant a control session.
         if grant {
             d.manual = true;
+        }
+        if !d.approved {
             d.deadline = now + Duration::from_secs(8 * 3600);
         }
         d.approved = true;

@@ -88,6 +88,7 @@ void main() {
             'VEGA_DISABLE_SAVED_LINK': '1',
             'HOME': home.path,
             'XDG_CONFIG_HOME': home.path,
+            'XDG_DATA_HOME': home.path,
           },
         );
         addTearDown(pipe.quit);
@@ -121,6 +122,9 @@ void main() {
         id = device['id'];
         await local.manage('grant', id, 'flight');
         await waitFor(() => tablet.screen.frame.number('speed') != null);
+        await local.manage('history_manage', id);
+        await waitFor(() => tablet.screen.history == 'manage');
+        await local.screen.archive!({'mode': 'start'});
         local.visibility(false);
       });
       expect(tester.takeException(), isNull);
@@ -314,6 +318,53 @@ void main() {
       await tester.pumpAndSettle();
       expect(tablet.screen.frame.state['switches']['lights'], isFalse);
       await capture('deck-receipt');
+      await tester.runAsync(() async {
+        final saved = await tablet.screen.archive!({'mode': 'stop'});
+        expect(saved['recording'], false);
+        expect(
+          (await tablet.screen.archive!({'mode': 'index'}))['ids'],
+          hasLength(1),
+        );
+        // Route requests started during a fake-time widget build onto the
+        // same real IO zone as the SSE stream, without mocking responses.
+        final transport = tablet.screen.archive!;
+        final io = Zone.current;
+        tablet.screen.archive = (query) => io.run(() => transport(query));
+      });
+      // Pump the shipping station against the real TLS client. Fake frame time
+      // and the socket event loop run separately under the widget binding.
+      Future<void> see(String label) async {
+        final started = Stopwatch()..start();
+        while (find.text(label).evaluate().isEmpty &&
+            started.elapsed.inSeconds < 4) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        expect(find.text(label), findsWidgets);
+      }
+
+      await tester.tap(find.text('黑匣子').last);
+      await tester.pump();
+      await see('冻结回放');
+      await tester.tap(find.text('查看存档'));
+      await see('回放 1');
+      await tester.tap(find.text('回放 1'));
+      await see('历史回放');
+      await tester.pumpAndSettle();
+      await capture('archive-replay');
+      tester.view.physicalSize = const Size(800, 1280);
+      await tester.pumpAndSettle();
+      await capture('archive-portrait');
+      await tester.runAsync(() async {
+        await local.manage('history_revoke', id);
+        await waitFor(() => tablet.screen.history == 'locked');
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('申请查看历史'), findsOneWidget);
+      expect(find.text('历史回放'), findsNothing);
+      expect(tablet.screen.actions, isNotEmpty);
       await tester.runAsync(() async {
         await local.manage('remove', id);
         await waitFor(() => tablet.remote!.ended);

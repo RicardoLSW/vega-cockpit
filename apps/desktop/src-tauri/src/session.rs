@@ -440,6 +440,14 @@ pub fn connection(status: &str) -> &'static str {
 }
 
 impl Session {
+    pub fn has_samples(&self) -> bool {
+        !self.snapshot.history.is_empty()
+    }
+    pub fn new_segment(&mut self) {
+        let scene = self.snapshot.state.scene.wrapping_add(1);
+        *self = Self::default();
+        self.snapshot.state.scene = scene;
+    }
     pub fn disconnect(&mut self) {
         self.track = Continuity::default();
         let scene = self.snapshot.state.scene.wrapping_add(1);

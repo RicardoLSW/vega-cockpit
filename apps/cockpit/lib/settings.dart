@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'archive.dart';
 import 'model.dart';
 import 'panel.dart';
 import 'remote.dart';
@@ -124,6 +125,31 @@ class _SettingsState extends State<Settings> {
         });
       }, primary: true),
       if (link.saved) action('使用已保存的口令', () => link.connect()),
+      if (link.host != null)
+        _button(
+          '09 · 本机存档',
+          () => showDialog<void>(
+            context: context,
+            builder: (ctx) => Dialog.fullscreen(
+              child: Scaffold(
+                appBar: AppBar(title: const Text('09 · 本机存档')),
+                body: SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(18),
+                    child: ListenableBuilder(
+                      listenable: link.screen,
+                      builder: (_, _) => ArchiveStation(
+                        link.screen,
+                        remote: false,
+                        key: ValueKey(link.screen.historyGeneration),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
     ] else ...[
       ListenableBuilder(
         listenable: link.screen,
@@ -257,6 +283,62 @@ class _SettingsState extends State<Settings> {
               if (d['manual'] == true) glyph('deck', 17, good),
             ],
           ),
+          if (d['history'] != null && d['history'] != 'unavailable') ...[
+            Text(switch (d['history']) {
+              'requested' => '09 · 申请查看历史，等待你确认',
+              'view' => '09 · 已允许查看及回放',
+              'manage' => '09 · 可查看、启停和删除本机记录',
+              _ => '09 · 历史未授权',
+            }, style: type(14, d['history'] == 'requested' ? warn : dim)),
+            Wrap(
+              spacing: 6,
+              children: [
+                if (d['history'] != 'view')
+                  action('仅允许查看历史', () => link.manage('history_view', d['id'])),
+                if (d['history'] != 'manage')
+                  _button(
+                    '允许查看与管理',
+                    link.busy
+                        ? null
+                        : () async {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: Text(
+                                  '允许 ${d['label']} ${d['proof']} 管理黑匣子？',
+                                ),
+                                content: const Text(
+                                  '仅本次配对。该设备可以查看历史、启停记录，并在设备端确认后永久删除电脑存档。不改变游戏操控权限。',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('取消'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('允许管理'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (ok == true && mounted) {
+                              await link.run(
+                                () => link.manage('history_manage', d['id']),
+                              );
+                            }
+                          },
+                  ),
+                if (d['history'] != 'locked')
+                  action(
+                    d['history'] == 'requested' ? '拒绝申请' : '撤销历史',
+                    () => link.manage('history_revoke', d['id']),
+                    destructive: true,
+                  ),
+              ],
+            ),
+          ] else
+            Text('09 · 请用新版主机和显示端重新配对', style: type(14, dim)),
           Wrap(
             children: [
               action(

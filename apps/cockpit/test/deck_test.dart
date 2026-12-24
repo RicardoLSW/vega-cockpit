@@ -1,5 +1,6 @@
 // KKPA-588 · 07 操控台. Synthetic telemetry and the real shipped Panel only.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -7,6 +8,7 @@ import 'package:cockpit/deck.dart';
 import 'package:cockpit/model.dart';
 import 'package:cockpit/panel.dart';
 import 'package:cockpit/skyline.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -172,6 +174,35 @@ Color? _indicator(WidgetTester tester, String name) {
 }
 
 void main() {
+  if (kIsWeb) {
+    // flutter test -p chrome serves test/, not the packaged assets. Supply
+    // the actual generated asset (see README), not a test action catalog.
+    TestWidgetsFlutterBinding.ensureInitialized();
+    setUpAll(() async {
+      const catalog = String.fromEnvironment('VEGA_TEST_CATALOG');
+      if (catalog.isEmpty) {
+        fail('Pass assets/catalog.json as VEGA_TEST_CATALOG (README)');
+      }
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMessageHandler('flutter/assets', (message) async {
+        final key = utf8.decode(
+          message!.buffer.asUint8List(
+            message.offsetInBytes,
+            message.lengthInBytes,
+          ),
+        );
+        return key == 'assets/catalog.json'
+            ? ByteData.sublistView(base64Decode(catalog))
+            : null;
+      });
+      try {
+        await DeckCatalog.load();
+      } finally {
+        messenger.setMockMessageHandler('flutter/assets', null);
+      }
+    });
+  }
   testWidgets(
     'R5 07 renders the 12-action pad, live telemetry, hold target and locked danger',
     (tester) async {
@@ -1144,6 +1175,8 @@ void main() {
     });
   }
 
+  // This last proof writes PNGs with dart:io; the gesture tests above run on both.
+  if (kIsWeb) return;
   testWidgets('captures R5 07 screenshots with loaded fonts', (tester) async {
     await tester.runAsync(() async {
       for (final (family, asset) in [
