@@ -797,47 +797,60 @@ void main() {
     },
   );
 
-  for (final height in [680.0, 720.0]) {
-    testWidgets('split view: third row stays above the receipt at $height', (
-      tester,
-    ) async {
-      if (height == 720) {
-        const safe = FakeViewPadding(top: 24, bottom: 20);
-        tester.view
-          ..padding = safe
-          ..viewPadding = safe;
-      }
-      var calls = 0;
-      final model = _model(
-        send: (_) async {
-          calls++;
-          return {'status': 4};
-        },
-      );
-      await _pump(tester, model, size: Size(800, height));
-      final keys = {
-        'v_ifcs_toggle_gforce_safety': '开启',
-        'v_toggle_all_doors': '关闭',
-        'v_power_toggle_thrusters': '已供电',
-      };
-      final before = {
-        for (final id in keys.keys) id: tester.getRect(_card(id)),
-      };
-      await tester.tap(_card(_lights));
-      await tester.pumpAndSettle();
-      final bar = find.byKey(const Key('deck-sticky-receipt'));
-      expect(tester.getSemantics(bar).label, contains('已限频'));
-      for (final MapEntry(key: id, value: status) in keys.entries) {
-        expect(tester.getRect(_card(id)), before[id]);
-        expect(
-          tester.getBottomLeft(_cardText(id, status)).dy,
-          lessThanOrEqualTo(tester.getTopLeft(bar).dy),
-          reason: id,
+  for (final (height, extra) in [
+    (680.0, ''),
+    (720.0, ''),
+    (680.0, 'pager'),
+    (720.0, 'alarm'),
+  ]) {
+    testWidgets(
+      'split view: third row stays above the receipt at $height $extra',
+      (tester) async {
+        if (height == 720) {
+          const safe = FakeViewPadding(top: 24, bottom: 20);
+          tester.view
+            ..padding = safe
+            ..viewPadding = safe;
+        }
+        var calls = 0;
+        final model = _model(
+          send: (_) async {
+            calls++;
+            return {'status': 4};
+          },
         );
-      }
-      expect(tester.getSize(_hold(_ping)).height, greaterThanOrEqualTo(48));
-      expect(calls, 1);
-    });
+        if (extra == 'pager') {
+          model.receive(
+            _packet(actions: [..._sampleActions, _action('custom')], epoch: 2),
+          );
+        } else if (extra == 'alarm') {
+          model.receive(_packet()..['alarms'] = ['舰体受击']);
+        }
+        await _pump(tester, model, size: Size(800, height));
+        final keys = {
+          'v_ifcs_toggle_gforce_safety': '开启',
+          'v_toggle_all_doors': '关闭',
+          'v_power_toggle_thrusters': '已供电',
+        };
+        final before = {
+          for (final id in keys.keys) id: tester.getRect(_card(id)),
+        };
+        await tester.tap(_card(_lights));
+        await tester.pumpAndSettle();
+        final bar = find.byKey(const Key('deck-sticky-receipt'));
+        expect(tester.getSemantics(bar).label, contains('已限频'));
+        for (final MapEntry(key: id, value: status) in keys.entries) {
+          expect(tester.getRect(_card(id)), before[id]);
+          expect(
+            tester.getBottomLeft(_cardText(id, status)).dy,
+            lessThanOrEqualTo(tester.getTopLeft(bar).dy),
+            reason: id,
+          );
+        }
+        expect(tester.getSize(_hold(_ping)).height, greaterThanOrEqualTo(48));
+        expect(calls, 1);
+      },
+    );
   }
 
   for (final scale in [1.0, 1.6]) {
@@ -1409,6 +1422,15 @@ void main() {
     await shot('ready-1280x800', model, const Size(1280, 800));
     await shot('edit-1280x760', model, const Size(1280, 760), edit: true);
     await shot('tablet-800x1280', model, const Size(800, 1280));
+    await shot(
+      'split-680',
+      _model(send: (_) async => {'status': 4}),
+      const Size(800, 680),
+      interact: () async {
+        await tester.tap(_card(_lights));
+        await tester.pumpAndSettle();
+      },
+    );
     const safe = FakeViewPadding(top: 24, bottom: 20);
     tester.view
       ..padding = safe

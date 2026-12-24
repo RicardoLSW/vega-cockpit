@@ -108,7 +108,7 @@ class Frame {
   String get alarmStation => switch (alarms.firstOrNull) {
     '导弹来袭，请采取对抗措施' || '舰体受击' || '接近警告' || '诱饵弹余量低' => 'combat',
     final String alert when alert.endsWith('盾过低') => 'combat',
-    '武器系统未供电' => 'engineering',
+    '武器系统未供电' => unavailable?.station == 'combat' ? 'combat' : 'engineering',
     '角色失去行动能力' || '血氧过低' || '生命值过低' || '大气不可呼吸' => 'life',
     '量子航行即将抵达' => 'quantum',
     '近地下降过快' => 'flight',
@@ -332,14 +332,22 @@ class ScreenModel extends ChangeNotifier {
 
   // Reopen at the top even when the user has scrolled down on this station.
   int alarmVisit = 0;
+  String? _inspectedAlarm;
+  String? takeInspectedAlarm() {
+    final alarm = _inspectedAlarm;
+    _inspectedAlarm = null;
+    return alarm;
+  }
+
   void inspectAlarm() {
     if (frame.alarms.isEmpty) return;
     alarmVisit++;
-    select(frame.alarmStation);
+    select(frame.alarmStation, alarm: frame.alarms.first);
   }
 
-  void select(String? id) {
+  void select(String? id, {String? alarm}) {
     if (id != null && !stations.containsKey(id)) return;
+    _inspectedAlarm = alarm;
     pinned = id;
     notifyListeners();
   }
@@ -358,6 +366,10 @@ class ScreenModel extends ChangeNotifier {
     _updateDeck(next.state.isEmpty ? null : packet['deck'] as Json?);
     final prior = live.generation;
     final edges = live.accept(next.state, packet);
+    if (prior != live.generation ||
+        next.alarms.firstOrNull != _inspectedAlarm) {
+      _inspectedAlarm = null;
+    }
     if (frame.state.isNotEmpty &&
         next.state.isNotEmpty &&
         prior != live.generation) {
@@ -369,6 +381,7 @@ class ScreenModel extends ChangeNotifier {
   }
 
   void clear(String message) {
+    _inspectedAlarm = null;
     _updateDeck(null);
     live.clear();
     reminders?.stop();

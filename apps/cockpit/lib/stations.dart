@@ -50,6 +50,20 @@ class _LiveStationState extends State<LiveStation> {
       ? circuits.keys.toList().indexOf('weapons')
       : 0;
   bool showIndicators = false;
+  final loadoutAnchor = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // Panel keys an explicit alarm visit separately, even from the same page.
+    // Scroll once after layout; incoming telemetry must not move the viewport.
+    if (model.takeInspectedAlarm() == '武器系统未供电' && model.station == 'combat') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final anchor = loadoutAnchor.currentContext;
+        if (anchor != null) Scrollable.ensureVisible(anchor);
+      });
+    }
+  }
 
   Widget jump(String label, String station) => FilledButton.tonal(
     onPressed: () => model.select(station),
@@ -284,14 +298,14 @@ class _LiveStationState extends State<LiveStation> {
       return group([
         defense,
         shield,
-        loadout,
+        KeyedSubtree(key: loadoutAnchor, child: loadout),
         timeline,
       ], gap: w.phone ? 10 : 16);
     }
     return columns([
       group([defense, timeline], gap: 12),
       shield,
-      loadout,
+      KeyedSubtree(key: loadoutAnchor, child: loadout),
     ], hero: 1);
   }
 

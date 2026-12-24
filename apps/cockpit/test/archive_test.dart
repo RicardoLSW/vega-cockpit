@@ -310,7 +310,7 @@ void main() {
       }
 
       await press('保留最近 3 条');
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       ids = [5, 4, 3, 2];
       await tick();
       await press('保留最近 3 条');
@@ -332,24 +332,24 @@ void main() {
       expect(find.textContaining('删除全部 6 条'), findsOneWidget);
       ids = [6, 4, 3, 2];
       await tick();
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       expect(find.textContaining('重新确认'), findsOneWidget);
       expect(deletes, isEmpty);
       await press('冻结回放');
       await press('清空记录');
       await press('返回实时');
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       await press('清空记录');
       failed = true;
       await tick();
       expect(find.textContaining('目录或记录状态已变化'), findsNothing);
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       failed = false;
       await tick();
       await press('清空记录');
       screen.setHistory('revoked');
       await tester.pumpAndSettle();
-      expect(find.text('确认删除'), findsNothing);
+      expect(find.text('取消'), findsNothing);
       expect(deletes, isEmpty);
       await tester.pumpWidget(const SizedBox());
     },

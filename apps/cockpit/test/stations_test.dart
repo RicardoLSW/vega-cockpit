@@ -242,6 +242,30 @@ void main() {
       }
     });
   }
+  testWidgets('turret recovery does not repeat an earlier alarm jump', (
+    tester,
+  ) async {
+    final m = await cockpit(tester, size: const Size(390, 844));
+    void turret(int second, {bool down = false}) => m.receive(
+      packet(second, {
+        'turret': true,
+        'down': down,
+        'power': {'weapons': false},
+      })..['alarms'] = ['武器系统未供电'],
+    );
+    turret(1);
+    await tester.pumpAndSettle();
+    expect(find.text('诱饵弹').hitTestable(), findsOneWidget);
+    await open(tester, '查看 ›');
+    expect(find.text('武器编组').hitTestable(), findsOneWidget);
+    turret(2, down: true);
+    await tester.pumpAndSettle();
+    turret(3);
+    await tester.pumpAndSettle();
+    expect(find.text('诱饵弹').hitTestable(), findsOneWidget);
+    await open(tester, '查看 ›');
+    expect(find.text('武器编组').hitTestable(), findsOneWidget);
+  });
   testWidgets(
     'R5 C: stock shares the first row, zero is not missing, 07 is navigation only',
     (tester) async {
