@@ -68,6 +68,7 @@ class Remote {
   String proof = '', _cookie = '';
   String? _trust;
   bool _restoring = false;
+  bool _liveManual = false;
   bool get restoring => _restoring;
   bool get canRemember => _trust != null;
   String get profile => kIsWeb
@@ -162,7 +163,7 @@ class Remote {
   }
 
   Future<Json> sendAction(Json command) async {
-    if (ended || !approved || _open == null || _action != null) {
+    if (ended || !_liveManual || _open == null || _action != null) {
       throw const LinkError('设备已锁定或仍在处理上一操作');
     }
     final client = _action = platform.client(root);
@@ -295,6 +296,7 @@ class Remote {
   }
 
   void pause() {
+    _liveManual = false;
     _epoch++;
     _history();
     _retry?.cancel();
@@ -312,9 +314,10 @@ class Remote {
   }
 
   Future<void> _read(int epoch) async {
-    final client = _open = platform.client(root);
+    http.Client? client;
     var access = false, manual = false;
     try {
+      client = _open = platform.client(root);
       if (_restoring) {
         final restored = await _send(client, 'resume');
         if (epoch != _epoch) return;
@@ -341,13 +344,21 @@ class Remote {
         final data = line.substring(5).trim();
         switch (event) {
           case 'denied':
+            // A restarted host or an expired screen can renew once. A second
+            // browser tab must not fight the current tab for its session.
+            if (!kIsWeb && approved && canRemember) {
+              approved = false;
+              _restoring = true;
+              changed();
+              throw TimeoutException('renew');
+            }
             throw const LinkError('设备已断开或授权过期 · 请重新配对');
           case 'stale':
             throw TimeoutException('gap');
           case 'access':
             final slot = jsonDecode(data) as Json;
             approved = access = slot['approved'] == true;
-            manual = access && slot['manual'] == true;
+            _liveManual = manual = access && slot['manual'] == true;
             deck = null;
             proof = slot['proof'] as String;
             final assignment = '${slot['id']}:${slot['revision']}';
@@ -394,8 +405,11 @@ class Remote {
     } catch (_) {
       // Transport loss is retryable. Never retry an invitation or replay data.
     } finally {
-      client.close();
-      if (epoch == _epoch) _open = null;
+      client?.close();
+      if (epoch == _epoch) {
+        _open = null;
+        _liveManual = false;
+      }
     }
     if (epoch != _epoch) return;
     _history();
@@ -639,7 +653,10 @@ class Session extends ChangeNotifier {
         notifyListeners();
       });
     }
-    if (link != null && link.ended && link.canRemember) {
+    if (link != null &&
+        link.ended &&
+        link.canRemember &&
+        (!kIsWeb || link.restoring)) {
       unawaited(_forgetConnection());
     }
     notifyListeners();
@@ -665,10 +682,11 @@ class Session extends ChangeNotifier {
     String device, {
     bool remember = false,
   }) async {
+    final origin = displayOrigin(address);
+    if (remote != null) await disconnect();
+    if (_disposed) return;
     final generation = ++_connectionAttempt;
-    remote?.cancel();
-    final link = Remote(displayOrigin(address), root, screen, _remoteChanged);
-    remote = null;
+    final link = Remote(origin, root, screen, _remoteChanged);
     await link.pair(code, device, remember: remember);
     if (_disposed || generation != _connectionAttempt) return;
     remote = link;

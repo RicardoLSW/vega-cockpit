@@ -86,12 +86,16 @@ impl Book {
         if self.ticket.as_ref().is_some_and(|t| t.deadline <= now) {
             self.ticket = None;
         }
-        self.devices.retain(|d| {
-            if d.deadline > now || (d.approved && d.remember) {
+        self.devices.retain_mut(|d| {
+            if d.deadline > now {
                 return true;
             }
             d.revoke();
-            false
+            d.stream = Default::default();
+            d.key.clear();
+            d.screen.clear();
+            d.manual = false;
+            d.approved && d.remember
         });
         for slot in &mut self.devices {
             slot.online = slot.deadline > now
