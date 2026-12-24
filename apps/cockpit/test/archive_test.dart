@@ -120,6 +120,54 @@ void main() {
     },
   );
 
+  testWidgets(
+    'an open index sees changes on another screen and recovers read-only polling',
+    (tester) async {
+      final screen = ScreenModel()
+        ..select('archive')
+        ..setHistory('view')
+        ..setMotion(false);
+      addTearDown(screen.dispose);
+      var failOnce = false;
+      var ids = <int>[];
+      screen.archive = (q) async {
+        if (failOnce) {
+          failOnce = false;
+          throw TimeoutException('synthetic');
+        }
+        if (q['mode'] == 'current') return {...data, 'connected': true};
+        expect(q['mode'], 'index');
+        return {'ids': ids};
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: cockpitTheme(),
+          home: Panel(model: screen, remote: true, onSettings: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看存档'));
+      await tester.pumpAndSettle();
+      expect(find.text('回放 1'), findsNothing);
+      Future<void> tick() async {
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+
+      ids = [1000];
+      await tick();
+      expect(find.text('回放 1'), findsOneWidget);
+      failOnce = true;
+      await tick();
+      expect(find.textContaining('读取中断'), findsOneWidget);
+      ids = [2000, 1000];
+      await tick();
+      expect(find.text('回放 2'), findsOneWidget);
+      expect(find.textContaining('读取中断'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   for (final size in const [Size(1440, 900), Size(800, 1280), Size(360, 740)]) {
     testWidgets('09 replay is isolated, draggable, revocable at $size', (
       tester,
