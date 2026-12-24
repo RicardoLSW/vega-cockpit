@@ -520,15 +520,15 @@ mod tests {
         host.stop_sharing();
         host.stop_sharing();
         assert!(host.summary().contains("记录中"));
-        // Mock send completion only enqueues a frame. Require the *host* to
-        // consume eight more frames than were sent before sharing stopped.
-        let target = server.counters().frames_sent as u64 + 8;
+        // Mock send completion only enqueues a frame. Observe both ends of
+        // the progress interval on the host, using its bounded frame wait.
         timeout(Duration::from_secs(3), async {
+            let baseline = host.frames().await.unwrap()["received"].as_u64().unwrap();
             loop {
                 let view = host.frames().await.unwrap();
                 assert_eq!(view["sharing"], false);
                 assert_eq!(view["recording"], true);
-                if view["received"].as_u64().unwrap() >= target {
+                if view["received"].as_u64().unwrap() >= baseline + 8 {
                     break;
                 }
             }

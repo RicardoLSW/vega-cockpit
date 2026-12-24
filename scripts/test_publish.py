@@ -44,6 +44,25 @@ class PullRequestChecks(unittest.TestCase):
                 self.assertEqual(deck.called, mk2)
                 build.assert_not_called()
 
+    def test_full_build_and_mk2_check_reject_each_tampered_input(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        digests = {}
+        for name in release.DIGESTS:
+            path = root / Path(name).stem / name
+            path.parent.mkdir()
+            path.write_bytes(name.encode())
+            digests[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        with patch.dict(release.DIGESTS, digests):
+            self.assertEqual([p.name for p in release.checked_inputs(root)],
+                             [release.STAR_ZIP, release.PROTOC, release.FONT])
+            for name in digests:
+                with self.subTest(name=name), patch.dict(release.DIGESTS, {name: "0" * 64}):
+                    with self.assertRaisesRegex(ValueError, "Unexpected SHA-256"):
+                        release.checked_inputs(root)
+                    if name != release.PROTOC:
+                        with self.assertRaisesRegex(ValueError, "Unexpected SHA-256"):
+                            release.check(root, "mk2")
+
     def test_pr_rust_still_enforces_checksums_and_locked_checks(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -30,32 +30,38 @@ DIGESTS = {
     PROTOC: "69569cbc178cd5785ecb7d93569913110677eafeb4b8f82970c361fad4c7cd66",
     FONT: "b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a",
 }
+SCOPES = {"rust": (PROTOC,), "mk2": (STAR_ZIP, FONT), "both": tuple(DIGESTS)}
 
 
-def checked_inputs(folder):
-    for name, digest in DIGESTS.items():
+def checked_inputs(folder, scope="both"):
+    paths = {}
+    for name in SCOPES[scope]:
         path = folder / Path(name).stem / name
-        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        if hashlib.sha256(path.read_bytes()).hexdigest() != DIGESTS[name]:
             raise ValueError(f"Unexpected SHA-256: {name}")
-    return tuple(folder / Path(name).stem / name for name in (STAR_ZIP, PROTOC, FONT))
+        paths[name] = path
+    return paths.get(STAR_ZIP), paths.get(PROTOC), paths.get(FONT)
 
 
-def fetch(folder):
+def fetch(folder, scope="both"):
     folder.mkdir(parents=True)
     for repo, tag, name in [(STAR, "v1.0.1", STAR_ZIP), ("protocolbuffers/protobuf", "v32.1", PROTOC)]:
+        if name not in SCOPES[scope]:
+            continue
         dest = folder / Path(name).stem
         dest.mkdir()
         subprocess.run(
             ["gh", "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", dest], check=True
         )
-    # Binary gh output can be transformed by terminal filters. Use the base64 blob API.
-    data = subprocess.check_output(
-        ["gh", "api", f"repos/notofonts/noto-cjk/git/blobs/{FONT_BLOB}", "--jq", ".content"]
-    )
-    font_dir = folder / Path(FONT).stem
-    font_dir.mkdir()
-    (font_dir / FONT).write_bytes(base64.b64decode(data))
-    checked_inputs(folder)
+    if FONT in SCOPES[scope]:
+        # Binary gh output can be transformed by terminal filters. Use the base64 blob API.
+        data = subprocess.check_output(
+            ["gh", "api", f"repos/notofonts/noto-cjk/git/blobs/{FONT_BLOB}", "--jq", ".content"]
+        )
+        font_dir = folder / Path(FONT).stem
+        font_dir.mkdir()
+        (font_dir / FONT).write_bytes(base64.b64decode(data))
+    checked_inputs(folder, scope)
 
 
 def version():
@@ -118,7 +124,7 @@ def build_mk2(archive, font, work):
     return profile, notice
 
 
-def build_windows(protoc, work):
+def check_windows(protoc, work):
     compiler = work / "tools" / "protoc.exe"
     compiler.parent.mkdir()
     with zipfile.ZipFile(protoc) as z:
@@ -130,6 +136,22 @@ def build_windows(protoc, work):
         ("clippy", "--locked", "--all-targets", "--", "-D", "warnings"),
     ]:
         subprocess.run(["cargo", *args], cwd=APP, check=True, env=env)
+    return env
+
+
+def check(inputs, scope="both"):
+    """PR validation uses the same checks as packaging, without a second optimized Rust build."""
+    archive, protoc, font = checked_inputs(inputs, scope)
+    with tempfile.TemporaryDirectory(prefix="vega-check-") as temp:
+        work = Path(temp)
+        if STAR_ZIP in SCOPES[scope]:
+            build_mk2(archive, font, work)
+        if PROTOC in SCOPES[scope]:
+            check_windows(protoc, work)
+
+
+def build_windows(protoc, work):
+    env = check_windows(protoc, work)
     # Cargo may have a custom target directory. Never pick up an old EXE by guessing its path.
     output = subprocess.check_output(
         [
@@ -210,13 +232,18 @@ VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato�
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["fetch", "build"])
+    parser.add_argument("command", choices=["fetch", "check", "build"])
+    parser.add_argument("--scope", choices=SCOPES, default="both", help="Only for fetch/check; build requires all inputs")
     parser.add_argument(
         "--inputs", type=Path, required=True, help="Pinned downloads; use an absent directory for fetch"
     )
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="New package directory")
     args = parser.parse_args()
     if args.command == "fetch":
-        fetch(args.inputs.resolve())
+        fetch(args.inputs.resolve(), args.scope)
+    elif args.command == "check":
+        check(args.inputs.resolve(), args.scope)
+    elif args.scope != "both":
+        parser.error("build requires both Rust and MK2 inputs")
     else:
         build(args.inputs.resolve(), args.out.resolve())
