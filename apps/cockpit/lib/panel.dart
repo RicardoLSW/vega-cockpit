@@ -96,7 +96,7 @@ class Panel extends StatelessWidget {
                 ),
                 SafeArea(
                   child: LayoutBuilder(
-                    builder: (_, box) {
+                    builder: (safe, box) {
                       final w = box.maxWidth;
                       final pad = w <= 370
                           ? 10.0
@@ -107,12 +107,15 @@ class Panel extends StatelessWidget {
                           : w < 1200
                           ? 18.0
                           : (w * .03).clamp(20.0, 64.0);
-                      return Column(
+                      final content = Column(
                         children: [
                           ?banner,
                           Padding(
                             padding: EdgeInsets.symmetric(horizontal: pad),
-                            child: _Header(model, onSettings, window),
+                            child: MediaQuery.withClampedTextScaling(
+                              maxScaleFactor: 1.5,
+                              child: _Header(model, onSettings, window),
+                            ),
                           ),
                           if (alarm)
                             Padding(
@@ -148,7 +151,8 @@ class Panel extends StatelessWidget {
                                   );
                                   // Station-owned scrolling keeps 07 receipts and the
                                   // 09 replay bar outside the scrollable content.
-                                  if (id == 'deck' || id == 'archive') {
+                                  if (id == 'archive' ||
+                                      id == 'deck' && frame.state.isNotEmpty) {
                                     return content;
                                   }
                                   return SingleChildScrollView(
@@ -161,6 +165,12 @@ class Panel extends StatelessWidget {
                           ),
                           _Navigation(model, onSettings, pad),
                         ],
+                      );
+                      // Derive breakpoints from the usable window, not the full
+                      // display behind sensor cutouts or the keyboard.
+                      return MediaQuery(
+                        data: MediaQuery.of(safe).copyWith(size: box.biggest),
+                        child: content,
                       );
                     },
                   ),
@@ -207,6 +217,7 @@ class _Header extends StatelessWidget {
         ? w * .0145
         : 8.0;
     final caption = Row(
+      mainAxisSize: MainAxisSize.min,
       spacing: gap,
       children: [
         if (!phone)
@@ -271,7 +282,9 @@ class _Header extends StatelessWidget {
               // A resize can constrain this row before MediaQuery updates.
               child: LayoutBuilder(
                 builder: (_, box) {
-                  if (!phone && box.maxWidth >= (w >= 816 ? 470 : 300)) {
+                  final titleWidth = MediaQuery.textScalerOf(context)
+                      .scale(w >= 816 ? 470 : 300);
+                  if (!phone && box.maxWidth >= titleWidth) {
                     return caption;
                   }
                   return Align(
@@ -540,8 +553,8 @@ class _Station extends StatelessWidget {
       );
     }
     if (f.state.isEmpty) {
-      return SizedBox(
-        height: height,
+      return ConstrainedBox(
+        constraints: BoxConstraints(minHeight: height),
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,

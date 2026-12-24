@@ -101,6 +101,8 @@ void main() {
 
   for (final size in const [
     Size(393, 852),
+    Size(507, 694),
+    Size(852, 393),
     Size(820, 1180),
     Size(1180, 820),
     Size(320, 720),
@@ -108,7 +110,9 @@ void main() {
     testWidgets(
       'nine stations and settings respect insets and large type: $size',
       (tester) async {
-        final insets = size.width == 393
+        final insets = size.height == 393
+            ? const FakeViewPadding(left: 59, right: 59, bottom: 21)
+            : size.width == 393
             ? const FakeViewPadding(top: 59, bottom: 34)
             : const FakeViewPadding(top: 24, bottom: 20);
         tester.view
@@ -117,7 +121,8 @@ void main() {
           ..viewPadding = insets
           ..padding = insets;
         addTearDown(tester.view.reset);
-        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        final scale = size.width == 507 || size.width == 320 ? 3.1 : 2.0;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final link = _Mobile();
         link.remote = _Screen(link)..approved = true;
@@ -133,9 +138,19 @@ void main() {
           final nav = find.text(entry.value).last;
           final center = tester.getCenter(nav);
           expect(center.dy, lessThan(size.height - insets.bottom));
+          expect(
+            center.dx,
+            inInclusiveRange(insets.left, size.width - insets.right),
+          );
           await tester.tap(nav);
           await tester.pumpAndSettle();
           expect(m.station, entry.key);
+          if (entry.key == 'flight') {
+            m.receive(packet(2, {'phase': null, 'pilot': true, 'speed': 286}));
+            await tester.pumpAndSettle();
+            m.receive(_frame());
+            await tester.pumpAndSettle();
+          }
           expect(tester.takeException(), isNull, reason: entry.key);
         }
         await tester.ensureVisible(find.text('冻结回放'));
@@ -148,7 +163,7 @@ void main() {
         expect(
           MediaQuery.textScalerOf(tester.element(find.text('本屏 · 连接设置')))
               .scale(14),
-          28,
+          closeTo(14 * scale, 0.01),
         );
         await tester.pumpWidget(const SizedBox());
       },

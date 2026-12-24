@@ -616,32 +616,35 @@ class _DeckStationState extends State<DeckStation> with WidgetsBindingObserver {
                 ),
               )
             : const SizedBox.shrink();
-        final toolbar = _DeckToolbar(
-          actionsCount: showList && filtered.isNotEmpty
-              ? filtered.length
-              : (showList && actions.isNotEmpty ? filtered.length : null),
-          label: effectiveCategory == null
-              ? '全部分类'
-              : _categoryLabel(effectiveCategory),
-          counts: counts,
-          selected: effectiveCategory,
-          query: _query,
-          controller: _search,
-          phone: phone,
-          showCount: !phone,
-          editing: editing,
-          canEdit:
-              state == 'ready' &&
-              !model.pending &&
-              actions.isNotEmpty &&
-              interactive,
-          onCategory: _onCategoryChanged,
-          onQuery: _onQueryChanged,
-          onClearQuery: () {
-            _search.clear();
-            _onQueryChanged('');
-          },
-          onEdit: () => unawaited(_toggleEdit()),
+        final toolbar = MediaQuery.withClampedTextScaling(
+          maxScaleFactor: phone ? 1.3 : 2,
+          child: _DeckToolbar(
+            actionsCount: showList && filtered.isNotEmpty
+                ? filtered.length
+                : (showList && actions.isNotEmpty ? filtered.length : null),
+            label: effectiveCategory == null
+                ? '全部分类'
+                : _categoryLabel(effectiveCategory),
+            counts: counts,
+            selected: effectiveCategory,
+            query: _query,
+            controller: _search,
+            phone: phone,
+            showCount: !phone,
+            editing: editing,
+            canEdit:
+                state == 'ready' &&
+                !model.pending &&
+                actions.isNotEmpty &&
+                interactive,
+            onCategory: _onCategoryChanged,
+            onQuery: _onQueryChanged,
+            onClearQuery: () {
+              _search.clear();
+              _onQueryChanged('');
+            },
+            onEdit: () => unawaited(_toggleEdit()),
+          ),
         );
 
         final pager = pages > 1

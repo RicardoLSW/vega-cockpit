@@ -36,15 +36,18 @@ class Wings {
         Expanded(
           child: Text(label, style: type(16).copyWith(letterSpacing: 1.28)),
         ),
-        if (note != null) Text(note, style: type(12, dim)),
+        if (note != null)
+          Expanded(
+            child: Text(note, style: type(12, dim), textAlign: TextAlign.end),
+          ),
         if (to != null) ...[
           const SizedBox(width: 7),
           Text('›', style: type(22, dim)),
         ],
       ],
     );
-    return SizedBox(
-      height: phone ? 48 : 44,
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: phone ? 48 : 44),
       child: to == null
           ? child
           : TextButton(

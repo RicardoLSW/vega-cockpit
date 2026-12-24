@@ -11,7 +11,10 @@ struct RunnerTests {
   }
 
   @Test func tabletCanResizeAndRotate() throws {
-    let info = Bundle.main.infoDictionary
+    // Bundle.infoDictionary resolves device-specific keys for the running idiom.
+    let plist = Bundle.main.bundleURL.appendingPathComponent("Info.plist")
+    let info = try PropertyListSerialization.propertyList(
+      from: Data(contentsOf: plist), format: nil) as? [String: Any]
     let orientations = try #require(info?["UISupportedInterfaceOrientations~ipad"] as? [String])
     #expect(Set(orientations).count == 4)
     #expect(info?["UIRequiresFullScreen"] as? Bool != true)

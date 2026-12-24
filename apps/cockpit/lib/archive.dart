@@ -519,7 +519,11 @@ class _ArchiveState extends State<_ArchiveBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (frozen) replayBar(points.isEmpty ? null : points[cursor]),
+        if (frozen)
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.5,
+            child: replayBar(points.isEmpty ? null : points[cursor]),
+          ),
         Expanded(
           child: SingleChildScrollView(
             controller: scroll,
