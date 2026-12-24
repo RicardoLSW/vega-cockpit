@@ -26,6 +26,11 @@
   const yes = (v, on = "开启", off = "关闭") => (v == null ? "—" : v ? on : off);
   const local = (ms) =>
     Number.isFinite(ms) ? new Date(ms).toLocaleTimeString("zh-CN", { hour12: false }) : "—";
+  const travelDistance = (m) => {
+    if (!Number.isFinite(m) || m < 0) return "—";
+    const [scale, unit] = m >= 1e9 ? [1e9, "Gm"] : m >= 1e6 ? [1e6, "Mm"] : [1e3, "Km"];
+    return `${Number((m / scale).toFixed(3))} ${unit}`;
+  };
   const deadline = (ms, compact = false) => {
     if (!Number.isFinite(ms) || Math.abs(ms) > 8640000000000000) return "—";
     return compact ? local(ms) : new Date(ms).toLocaleString("zh-CN", { hour12: false });
@@ -973,7 +978,7 @@
     const destination = s.destination || "目的地 —";
     const detail =
       s.phase === 4
-        ? `<span>剩余 <b>${s.remaining == null ? "—" : fmt(s.remaining / 1000, " km")}</b></span>
+        ? `<span>剩余 <b>${travelDistance(s.remaining)}</b></span>
          <span>抵达倒计时 <b>${clock(s.eta)}</b></span>`
         : meter("引擎启动", s.spool) + meter("目标校准", s.calibration);
     put(
@@ -1197,7 +1202,7 @@
       "arrival",
       value("抵达倒计时", clock(s.eta), "", "clock") +
         rows([
-          ["剩余距离", s.remaining == null ? null : fmt(s.remaining / 1000, " km"), "navigate"],
+          ["剩余距离", travelDistance(s.remaining), "navigate"],
         ]),
     );
     put(

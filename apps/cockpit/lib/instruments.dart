@@ -744,7 +744,8 @@ class _Planet extends StatelessWidget {
     final preparing = f.mode != 'travel';
     final phone = MediaQuery.sizeOf(context).width <= 680;
     final path = f.state['path'] as List?;
-    final eta = f.number('eta'), distance = f.number('remaining');
+    final eta = f.number('eta');
+    final (distance, unit) = travelDistance(f.number('remaining'));
     final target = f.progress('calibration'), drive = f.progress('spool');
     final title = Row(
       mainAxisSize: MainAxisSize.min,
@@ -882,14 +883,7 @@ class _Planet extends StatelessWidget {
           ),
         ),
         if (!preparing)
-          _Minor([
-            (
-              'distance',
-              '剩余距离',
-              distance == null ? '—' : grouped(reading(distance / 1000)),
-              'km',
-            ),
-          ])
+          _Minor([('distance', '剩余距离', distance, unit)])
         else
           SizedBox(
             height: 40,

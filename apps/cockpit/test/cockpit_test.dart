@@ -44,13 +44,13 @@ void main() {
           screen.receive(sample({'phase': 4, 'remaining': metres}));
           await tester.pump();
           expect(find.text(value), findsWidgets, reason: '$metres m');
-          expect(find.text(unit), findsOneWidget);
+          expect(find.text(' $unit'), findsOneWidget);
         }
         for (final absent in [null, -1, double.nan]) {
           screen.receive(sample({'phase': 4, 'remaining': absent}));
           await tester.pump();
           for (final unit in ['Km', 'Mm', 'Gm']) {
-            expect(find.text(unit), findsNothing);
+            expect(find.text(' $unit'), findsNothing);
           }
         }
       }

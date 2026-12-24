@@ -43,6 +43,19 @@ String reading(Object? value, {int digits = 0, String unit = ''}) =>
     value is num && value.isFinite
     ? '${value.toStringAsFixed(digits)}$unit'
     : '—';
+(String, String) travelDistance(num? metres) {
+  if (metres == null || !metres.isFinite || metres < 0) return ('—', '');
+  final (scale, unit) = switch (metres) {
+    >= 1e9 => (1e9, 'Gm'),
+    >= 1e6 => (1e6, 'Mm'),
+    _ => (1e3, 'Km'),
+  };
+  final value = (metres / scale)
+      .toStringAsFixed(3)
+      .replaceFirst(RegExp(r'\.?0+$'), '');
+  return (value, unit);
+}
+
 String clock(num? seconds) {
   if (seconds == null || !seconds.isFinite || seconds < 0) return '—';
   final s = seconds.ceil();
