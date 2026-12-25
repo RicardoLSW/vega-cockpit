@@ -23,7 +23,6 @@ pub struct Recording {
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Query {
-    Request,
     Index,
     Current,
     Open {
@@ -152,7 +151,7 @@ pub fn open(dir: &Path, id: i64) -> Result<Recording, &'static str> {
 // The legacy v1 JSON columns are extensible. Never copy them wholesale to a
 // peripheral, even for previously trusted files or newly added SDK fields.
 impl Recording {
-    pub fn project(self, remote: bool) -> Value {
+    pub fn project(self) -> Value {
         fn numbers(row: &Value, keys: &str) -> Value {
             let mut out = json!({});
             for key in keys.split_ascii_whitespace() {
@@ -187,32 +186,22 @@ impl Recording {
                 .collect();
             out
         }
-        let mut stats = numbers(
-            &self.stats,
-            "online flight distance maxSpeed peak hydrogen quantum missiles decoy noise",
-        );
-        if !remote {
-            stats["uec"] = json!(self.stats["uec"].as_str());
-        }
-        stats["legs"] = self.stats["legs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(20)
-            .map(|v| numbers(v, "time seconds"))
-            .collect();
+        // Old v1 recordings may still contain integrated travel and usage
+        // estimates. Both 09 clients read the same observed fields only.
+        let mut stats = numbers(&self.stats, "maxSpeed peak missiles");
+        stats["uec"] = json!(self.stats["uec"].as_str());
         let log: Vec<_> = self
             .log
             .iter()
             .take(100)
             .filter_map(|row| {
                 let kind = row["kind"].as_str()?;
-                if remote && !matches!(kind, "角色" | "连接" | "系统" | "防御" | "着陆" | "告警")
+                if !matches!(kind, "角色" | "连接" | "系统" | "防御" | "着陆" | "告警" | "操控")
                 {
                     return None;
                 }
                 Some(
-                    json!({"time":row["time"].as_i64(), "kind":kind, "text":row["text"].as_str()?}),
+                    json!({"time":row["time"].as_i64()?, "kind":kind, "text":row["text"].as_str()?}),
                 )
             })
             .collect();
@@ -510,8 +499,10 @@ mod tests {
         for id in 1..=5 {
             let body=json!({"id":id,"simulated":id==1,
                 "history":[{"time":1000,"speed":0,"shield":null,"extra":"private", "faces":[{"name":"前","value":0,"id":"private"}],"alarms":["舰体受击"]}],
-                "stats":{"uec":"9007199254740993","legs":[{"time":1000,"seconds":0,"extra":"private"}]},
-                "log":[{"time":1000,"kind":"角色","text":"角色重生","name":"private"},{"kind":"操控","text":"private"}]}).to_string();
+                "stats":{"uec":"9007199254740993","distance":500,"legs":[{"time":1000,"seconds":0,"extra":"private"}]},
+                "log":[{"time":1000,"kind":"角色","text":"角色重生","name":"private"},
+                    {"time":1001,"kind":"操控","text":"v_lights · 已限频，请稍后重试","extra":"private"},
+                    {"kind":"操控","text":"private"}]}).to_string();
             db.execute("INSERT INTO recordings VALUES(?1,?2)", params![id, body])
                 .unwrap();
         }
@@ -530,17 +521,14 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(index(&dir, false).unwrap().ids, [5, 4, 3, 2]);
             assert!(open(&dir, 1).is_err());
-            let view = open(&dir, 5).unwrap().project(true);
+            let view = open(&dir, 5).unwrap().project();
             assert_eq!(view["history"][0]["speed"], 0);
             assert!(view["history"][0]["shield"].is_null());
             assert_eq!(view["log"][0]["text"], "角色重生");
+            assert_eq!(view["log"][1]["text"], "v_lights · 已限频，请稍后重试");
             assert_eq!(view["incident"], json!([]));
             assert!(!view.to_string().contains("private"));
-            assert!(view["stats"].get("uec").is_none());
-            assert_eq!(
-                open(&dir, 5).unwrap().project(false)["stats"]["uec"],
-                "9007199254740993"
-            );
+            assert_eq!(view["stats"], json!({"uec":"9007199254740993"}));
         }
         assert_eq!(raw(), original);
         let catalog = index(&dir, false).unwrap();

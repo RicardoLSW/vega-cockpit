@@ -20,6 +20,44 @@ Map<String, dynamic> sample([Map<String, dynamic> values = const {}]) => {
 };
 
 void main() {
+  testWidgets(
+    '01 and 04 scale SDK metres to Km, Mm and Gm including rounded unit boundaries',
+    (tester) async {
+      final screen = ScreenModel()..setMotion(false);
+      addTearDown(screen.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: screen, remote: true, onSettings: () {}),
+        ),
+      );
+      for (final station in ['flight', 'quantum']) {
+        screen.select(station);
+        for (final (metres, value, unit) in [
+          (0, '0', 'Km'),
+          (1250, '1.25', 'Km'),
+          (999999, '999.999', 'Km'),
+          (999999.9, '1', 'Mm'),
+          (1000000, '1', 'Mm'),
+          (7142000, '7.142', 'Mm'),
+          (999999999, '1', 'Gm'),
+          (1000000000, '1', 'Gm'),
+          (12345000000, '12.345', 'Gm'),
+        ]) {
+          screen.receive(sample({'phase': 4, 'remaining': metres}));
+          await tester.pump();
+          expect(find.text(value), findsWidgets, reason: '$metres m');
+          expect(find.text(' $unit'), findsOneWidget);
+        }
+        for (final absent in [null, -1, double.nan]) {
+          screen.receive(sample({'phase': 4, 'remaining': absent}));
+          await tester.pump();
+          for (final unit in ['Km', 'Mm', 'Gm']) {
+            expect(find.text(' $unit'), findsNothing);
+          }
+        }
+      }
+    },
+  );
   test(
     'snapshots replace rather than patch; stale and denied drop readings',
     () {
@@ -56,6 +94,42 @@ void main() {
     left.select(null);
     expect(left.station, 'combat');
   });
+  testWidgets(
+    'drive start uses the same 01 and 04 dial before any target or ETA',
+    (tester) async {
+      final m = ScreenModel()..setMotion(false);
+      addTearDown(m.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: m, remote: true, onSettings: () {}),
+        ),
+      );
+      for (final pin in [null, 'flight', 'quantum']) {
+        m.select(pin);
+        m.receive(
+          sample({
+            'phase': 2,
+            'mode': 'NAV',
+            'quantumActive': true,
+            'spool': 0,
+            'eta': 20,
+          })..['view'] = 'quantum',
+        );
+        await tester.pump();
+        expect(m.station, pin ?? 'flight');
+        expect(find.text('量子启动'), findsOneWidget);
+        expect(find.text('引擎启动'), findsOneWidget);
+        expect(find.text('距抵达'), findsNothing);
+        expect(find.text('00:00:20'), findsNothing);
+        m.receive(sample({'quantumActive': true, 'spool': 100}));
+        await tester.pump();
+        expect(find.text('量子启动'), findsOneWidget);
+        m.receive(sample({'phase': 2, 'mode': 'SCM', 'quantumActive': false}));
+        await tester.pump();
+        expect(find.text('量子启动'), findsNothing);
+      }
+    },
+  );
   testWidgets('R5 quantum: only genuine completion shows 100%, no early ETA', (
     tester,
   ) async {
@@ -276,6 +350,8 @@ void main() {
         ..receive(
           sample({
             'radar': 1234,
+            'crime': 0,
+            'uec': '9007199254740993',
             'heading': 360,
             'contract': {'title': '运输任务' * 50},
           }),
@@ -287,7 +363,8 @@ void main() {
       );
       expect(find.text('000°'), findsOneWidget);
       expect(find.text('1234'), findsOneWidget);
-      expect(find.text('未共享'), findsNWidgets(2));
+      expect(find.text('未共享'), findsNothing);
+      expect(find.text('9,007,199,254,740,993 UEC'), findsOneWidget);
       expect(tester.takeException(), isNull);
       model.receive(sample({'phase': 3, 'spool': 0}));
       await tester.pump();

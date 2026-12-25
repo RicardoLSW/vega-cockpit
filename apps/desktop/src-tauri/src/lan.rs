@@ -13,11 +13,12 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
-use pairing::{Book, Device, History};
+use pairing::{Book, Device};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -124,7 +125,7 @@ struct Hub {
     book: Mutex<Book>,
     // Only connection state is retained across subscriptions, never an old frame.
     status: Mutex<Option<&'static str>>,
-    frames: broadcast::Sender<(Instant, u64, Arc<str>)>,
+    frames: broadcast::Sender<(Instant, u64, DisplayFrames)>,
 }
 
 #[derive(Serialize)]
@@ -132,6 +133,7 @@ pub struct Report {
     id: String,
     origin: String,
     fingerprint: String,
+    connection: String,
     remaining: u64,
     devices: Vec<Device>,
     invite: Option<Invite>,
@@ -172,6 +174,12 @@ impl Server {
             id: self.id.clone(),
             origin: self.origin.clone(),
             fingerprint: self.fingerprint.clone(),
+            // Public trust anchor only. Never put an invitation or cookie in a link.
+            connection: format!(
+                "{}/v3/#ca={}",
+                self.origin,
+                URL_SAFE_NO_PAD.encode(&self.root)
+            ),
             remaining: book.remaining(now),
             devices: book.devices.clone(),
             invite,
@@ -220,17 +228,32 @@ pub(crate) async fn open(
         }
         h.revision
     };
-    let creds = tokio::task::spawn_blocking(move || tls::prepare(address, &dir))
-        .await
-        .map_err(|_| "无法初始化证书")??;
+    let (creds, mut devices) = tokio::task::spawn_blocking(move || {
+        let creds = tls::prepare(address, &dir)?;
+        let mut devices = Book::default();
+        if host.upgrade().is_some() {
+            devices.load_trusted(
+                dir.join(format!("devices-{}", creds.fingerprint)),
+                Instant::now(),
+            )?;
+            devices.host = host;
+        }
+        Ok::<_, &'static str>((creds, devices))
+    })
+    .await
+    .map_err(|_| "无法初始化证书")??;
     let server = start(network, creds).await?;
     let mut h = lan.0.lock().unwrap();
     if h.revision != version || h.server.is_some() {
         return Err("会话已切换，未启用共享");
     }
-    server.hub.book.lock().unwrap().host = host;
     if let Some(owner) = deck {
-        server.hub.book.lock().unwrap().feed = owner.feed.clone();
+        devices.feed = owner.feed.clone();
+    }
+    {
+        let mut book = server.hub.book.lock().unwrap();
+        devices.ticket = book.ticket.take();
+        *book = devices;
     }
     let report = server.report(true)?;
     *server.hub.status.lock().unwrap() = h.status;
@@ -266,8 +289,7 @@ pub(crate) fn manage(
         "invite" => {
             server.hub.book.lock().unwrap().issue(Instant::now())?;
         }
-        "grant" | "approve" | "assign" | "remove" | "history_view" | "history_manage"
-        | "history_revoke" => server.hub.book.lock().unwrap().change(
+        "grant" | "approve" | "assign" | "remove" => server.hub.book.lock().unwrap().change(
             &device.ok_or("缺少设备")?,
             &action,
             panel.as_deref().unwrap_or("resume"),
@@ -296,7 +318,11 @@ pub(crate) fn export(
     let h = lan.0.lock().unwrap();
     let server = h.server.as_ref().filter(|s| s.id == id).ok_or(NO_SERVER)?;
     let filename = format!(
-        "VEGA-{}-{}.cer",
+        "VEGA-{}-{}-{}.cer",
+        server
+            .origin
+            .trim_start_matches("https://")
+            .replace(':', "-"),
         &server.fingerprint[..12],
         &Uuid::new_v4().simple().to_string()[..6]
     );
@@ -306,8 +332,14 @@ pub(crate) fn export(
     Ok(filename)
 }
 
-// Do not send the desktop session object, credentials, commands, balances, identity or historical logs.
-fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
+// Closed projections only: neither includes credentials, action tickets, logs or recordings.
+#[derive(Clone)]
+struct DisplayFrames {
+    cockpit: Arc<str>,
+    legacy: Arc<str>,
+}
+
+fn public_frame(data: &Value) -> Result<DisplayFrames, &'static str> {
     let err = "副屏快照格式错误";
     fn fields(input: &Value, keys: &str) -> Value {
         let mut result = serde_json::Map::new();
@@ -347,7 +379,7 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
         "approach sinkWarning landed gear speed heading altitude radar vertical density g hydrogen quantum boost ",
         "hull shield missile hit prox decoy noise preset phase spool calibration destination eta remaining ",
         "jurisdiction safe heart health oxygen food water temperature intoxication pressure gravity external ",
-        "radiation breathable recovery down aid scene shieldPaused tracking"));
+        "radiation breathable quantumActive down aid scene shieldPaused tracking"));
     state["power"]=fields(&s["power"],"powerplants engines weapons coolers life_support gravity_generators sensors shield_generators shield_emitters");
     state["indicators"] = fields(
         &s["indicators"],
@@ -394,15 +426,32 @@ fn public_frame(data: &Value) -> Result<Arc<str>, &'static str> {
             }
         }
     }
-    let mut result = fields(data, "view trip status");
+    let mut result = fields(data, "view status");
     result["alarms"] = strings(&data["alarms"]);
     result["notices"] = list(&data["notices"], "time text alarm");
     result["state"] = state;
-    let payload = result.to_string();
-    if payload.len() > 131072 {
+    // The old /live page has no V3 screen binding. These extra readings
+    // belong only to the cockpit session confirmed on the desktop.
+    let legacy = result.to_string();
+    let state = &mut result["state"];
+    for key in ["player", "crime", "uec"] {
+        if let Some(v) = s.get(key).filter(|v| !v.is_object() && !v.is_array()) {
+            state[key] = v.clone();
+        }
+    }
+    for key in ["shard_name", "shard_id"] {
+        if let Some(value) = s["debug"][key].as_str() {
+            state["debug"][key] = json!(value);
+        }
+    }
+    let cockpit = result.to_string();
+    if cockpit.len() > 131072 {
         return Err("副屏快照过大");
     }
-    Ok(payload.into())
+    Ok(DisplayFrames {
+        cockpit: cockpit.into(),
+        legacy: legacy.into(),
+    })
 }
 impl Lan {
     pub fn summary(&self) -> Option<(usize, usize, usize)> {
@@ -441,6 +490,7 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
         .unwrap_or("")
 }
 const COCKPIT: &str = "__Host-vega3=";
+const TRUST: &str = "__Host-vega3trust=";
 fn key<'a>(headers: &'a HeaderMap, cookie: &str) -> &'a str {
     header_value(headers, "cookie")
         .split(';')
@@ -459,17 +509,79 @@ fn leave_v3(hub: &Hub, headers: &HeaderMap) -> Response {
         if device.screen != header_value(headers, "x-vega-screen") {
             return StatusCode::FORBIDDEN.into_response();
         }
-        device.revoke();
-        book.devices.retain(|d| d.id != device.id);
+        if book
+            .change(&device.id, "remove", "", Instant::now())
+            .is_err()
+        {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
     }
-    (
-        StatusCode::NO_CONTENT,
-        [(
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    for cookie in [COCKPIT, TRUST] {
+        response.headers_mut().append(
             header::SET_COOKIE,
-            format!("{COCKPIT}; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict"),
-        )],
-    )
-        .into_response()
+            format!("{cookie}; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict")
+                .parse()
+                .unwrap(),
+        );
+    }
+    response
+}
+
+fn valid_screen(screen: &str) -> bool {
+    screen.len() == 32
+        && screen
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+// No display or action is authorized by the initial connect request. The
+// desktop grants it once after comparing the proof. A remembered device can
+// then exchange its separate HttpOnly token for a fresh tab-bound session.
+fn connect_v3(hub: &Hub, headers: &HeaderMap, resume: bool) -> Response {
+    let screen = header_value(headers, "x-vega-screen");
+    if !compatible(headers) || !valid_screen(screen) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let mut book = hub.book.lock().unwrap();
+    if !book.cockpit_ready() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let now = Instant::now();
+    let (session, trust) = if resume {
+        let Ok(session) = book.resume(key(headers, TRUST), screen, now) else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        (session, None)
+    } else {
+        let remember = header_value(headers, "x-vega-remember") == "1";
+        let Ok(result) = book.request(
+            header_value(headers, "x-vega-device"),
+            screen,
+            remember,
+            now,
+        ) else {
+            return StatusCode::CONFLICT.into_response();
+        };
+        result
+    };
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let cookies = response.headers_mut();
+    cookies.append(
+        header::SET_COOKIE,
+        format!("{COCKPIT}{session}; Path=/; HttpOnly; Secure; SameSite=Strict")
+            .parse()
+            .unwrap(),
+    );
+    if let Some(token) = trust {
+        cookies.append(
+            header::SET_COOKIE,
+            format!("{TRUST}{token}; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Strict")
+                .parse()
+                .unwrap(),
+        );
+    }
+    response
 }
 fn pair_v3(hub: &Hub, headers: &HeaderMap) -> Response {
     if !compatible(headers) {
@@ -486,12 +598,7 @@ fn claim(hub: &Hub, headers: &HeaderMap, cookie: &str) -> Response {
     let mut book = hub.book.lock().unwrap();
     let result = if cookie == COCKPIT {
         let screen = header_value(headers, "x-vega-screen");
-        if !screen.is_empty()
-            && (screen.len() != 32
-                || !screen
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-        {
+        if !screen.is_empty() && !valid_screen(screen) {
             return StatusCode::BAD_REQUEST.into_response();
         }
         book.claim_for(token, class, Instant::now(), Some(screen))
@@ -523,7 +630,6 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
     let mut frames = hub.frames.subscribe();
     let stream = async_stream::stream! {
         let mut version = None;
-        let mut history_revision = None;
         let mut last: Option<Instant> = None;
         let mut deck: Option<Arc<Deck>> = None;
         loop {
@@ -559,11 +665,10 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
                     }
                     last = Some(Instant::now());
                 }
-            }
-            if cookie == COCKPIT && slot.approved && history_revision != Some(slot.history_revision) {
-                history_revision = Some(slot.history_revision);
-                let data = json!({"access":slot.history,"revision":slot.history_revision});
-                yield Ok(Event::default().event("history").data(data.to_string()));
+                if cookie == COCKPIT && slot.approved && slot.manual {
+                    let data = json!({"access":"manage","revision":slot.revision});
+                    yield Ok(Event::default().event("history").data(data.to_string()));
+                }
             }
             // A slow reader gets an explicit gap, not an unbounded replay or silent
             // loss of a short-lived alarm between two ordinary snapshots.
@@ -576,7 +681,8 @@ fn live(hub: Arc<Hub>, headers: HeaderMap, cookie: &'static str) -> Response {
                         if !owner.active() { continue; }
                     }
                     last = Some(at);
-                    yield Ok(Event::default().event("frame").data(payload.as_ref()));
+                    let frame = if cookie == COCKPIT && slot.manual { &payload.cockpit } else { &payload.legacy };
+                    yield Ok(Event::default().event("frame").data(frame.as_ref()));
                 }
                 Ok(Ok(_)) if !slot.approved => continue,
                 Err(_) if last.is_none_or(|at| at.elapsed() < Duration::from_secs(2)) => continue,
@@ -620,35 +726,22 @@ async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query
         return deny.into_response();
     }
     let revision = header_value(&headers, "x-vega-history").parse::<u32>().ok();
-    let (host, id, slot, can_manage) = {
+    let (host, id, slot) = {
         let mut book = hub.book.lock().unwrap();
         let now = Instant::now();
         let Some(d) = book.cockpit(key(&headers, COCKPIT), now).filter(|d| {
-            d.approved
-                && d.screen == screen
-                && Some(d.history_revision) == revision
-                && d.history != History::Unavailable
+            d.approved && d.screen == screen && Some(d.revision) == revision && d.manual
         }) else {
             return deny.into_response();
         };
-        if matches!(query, crate::archive::Query::Request) {
-            return match book.change(&d.id, "history_request", "", now) {
-                Ok(()) => axum::Json(json!({"requested":true})).into_response(),
-                Err(_) => deny.into_response(),
-            };
-        }
-        if !d.history.allows(query.writes()) {
-            return deny.into_response();
-        }
         let Some(host) = book.host.upgrade() else {
             return deny.into_response();
         };
         let Ok(slot) = d.history_slots.try_acquire_owned() else {
             return StatusCode::TOO_MANY_REQUESTS.into_response();
         };
-        (host, d.id, slot, d.history == History::Manage)
+        (host, d.id, slot)
     };
-    let writes = query.writes();
     let result = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let allowed = || {
@@ -659,12 +752,12 @@ async fn archive(hub: Arc<Hub>, headers: HeaderMap, query: crate::archive::Query
                     d.id == id
                         && d.approved
                         && d.deadline > Instant::now()
-                        && Some(d.history_revision) == revision
-                        && d.history.allows(writes)
+                        && Some(d.revision) == revision
+                        && d.manual
                 })
                 .then_some(book)
         };
-        host.archive(query, true, can_manage, allowed)
+        host.archive(query, allowed)
     })
     .await;
     match result {
@@ -678,14 +771,23 @@ fn routes(origin: String, hub: Arc<Hub>) -> Router {
     let history = hub.clone();
     let control = hub.clone();
     let pair = hub.clone();
+    let protocol = hub.clone();
+    let connect = hub.clone();
+    let resume = hub.clone();
     let cockpit_pair = hub.clone();
     let cockpit_leave = hub.clone();
     let cockpit_live = hub.clone();
     let host = origin.trim_start_matches("https://").to_owned();
     let mut app=crate::mirror::assets(true)
-        .route("/api/v3/protocol",get(||async{axum::Json(json!({"version":3,"access":"display","deck":1,"history":1}))}))
+        .route("/api/v3/protocol",get(move || async move {
+            let ready = protocol.book.lock().unwrap().cockpit_ready();
+            axum::Json(json!({"version":3,"access":"display","deck":u8::from(ready),
+                "history":u8::from(ready),"unified":ready,"quick":1}))
+        }))
         .route("/api/v3/archive",post(move|headers:HeaderMap, axum::Json(query):axum::Json<crate::archive::Query>| archive(history,headers,query)).layer(axum::extract::DefaultBodyLimit::max(512)))
         .route("/api/v3/action",post(move|headers:HeaderMap, axum::Json(command):axum::Json<Gesture>| action(control,headers,command)).layer(axum::extract::DefaultBodyLimit::max(2048)))
+        .route("/api/v3/connect",post(move|headers:HeaderMap|async move{connect_v3(&connect,&headers,false)}))
+        .route("/api/v3/resume",post(move|headers:HeaderMap|async move{connect_v3(&resume,&headers,true)}))
         .route("/api/v3/pair",post(move|headers:HeaderMap|async move{pair_v3(&cockpit_pair,&headers)}))
         .route("/api/v3/leave",post(move|headers:HeaderMap|async move{leave_v3(&cockpit_leave,&headers)}))
         .route("/api/v3/live",get(move|headers:HeaderMap|async move{live(cockpit_live,headers,COCKPIT)}))
@@ -890,7 +992,6 @@ mod tests {
             let d = &mut book.devices[0];
             d.approved = true;
             d.manual = true;
-            d.history = History::View;
             key
         };
         for (origin, version, tab, cookie, expected) in [
@@ -932,7 +1033,8 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn history_is_screen_scoped_and_never_granted_by_pairing_or_old_cookies() {
+    async fn confirmed_pair_includes_archive_but_wrong_screen_stale_revision_and_old_cookies_fail()
+    {
         use crate::archive::Query;
         let host = crate::host::Host::new(
             None,
@@ -954,7 +1056,10 @@ mod tests {
             .unwrap();
         let id = book.cockpit(&key, now).unwrap().id;
         assert!(book.change(&id, "history_view", "", now).is_err());
-        book.change(&id, "approve", "archive", now).unwrap();
+        // Model a V3-capable screen, without a live game or action channel.
+        book.devices.last_mut().unwrap().capable = true;
+        assert!(book.change(&id, "approve", "archive", now).is_err());
+        book.change(&id, "grant", "archive", now).unwrap();
         let hub = Arc::new(Hub {
             book: Mutex::new(book),
             status: Mutex::default(),
@@ -967,18 +1072,11 @@ mod tests {
         h.insert("x-vega-history", "0".parse().unwrap());
         let read = |headers: HeaderMap| archive(hub.clone(), headers, Query::Current);
         assert_eq!(read(h.clone()).await.status(), 403);
-        hub.book
-            .lock()
-            .unwrap()
-            .change(&id, "history_view", "", now)
-            .unwrap();
-        assert_eq!(read(h.clone()).await.status(), 403);
         h.insert("x-vega-history", "1".parse().unwrap());
         assert_eq!(read(h.clone()).await.status(), 200);
-        assert!(!hub.book.lock().unwrap().cockpit(&key, now).unwrap().manual);
         assert_eq!(
             archive(hub.clone(), h.clone(), Query::Stop).await.status(),
-            403
+            200
         );
         for (name, wrong) in [
             ("cookie", format!("{COOKIE}{old}")),
@@ -992,19 +1090,7 @@ mod tests {
         hub.book
             .lock()
             .unwrap()
-            .change(&id, "history_revoke", "", now)
-            .unwrap();
-        hub.book
-            .lock()
-            .unwrap()
-            .change(&id, "history_view", "", now)
-            .unwrap();
-        assert_eq!(read(h.clone()).await.status(), 403);
-        hub.book
-            .lock()
-            .unwrap()
             .prune(now + Duration::from_secs(8 * 3600 + 1));
-        h.insert("x-vega-history", "3".parse().unwrap());
         assert_eq!(read(h).await.status(), 403);
     }
     #[test]
@@ -1053,7 +1139,7 @@ mod tests {
     #[test]
     fn displays_receive_confirmed_shield_flags_not_private_fields() {
         let packet = public_frame(&json!({"state":{"faces":[{"name":"front","value":0,"low":false,"private":42},{"name":"back","value":21,"low":true}]}})).unwrap();
-        let frame: serde_json::Value = serde_json::from_str(&packet).unwrap();
+        let frame: serde_json::Value = serde_json::from_str(&packet.legacy).unwrap();
         assert_eq!(
             frame["state"]["faces"],
             serde_json::json!([
@@ -1062,6 +1148,28 @@ mod tests {
         );
     }
     #[test]
+    fn cockpit_receives_live_readings_but_not_unlisted_fields() {
+        let payload = public_frame(&json!({
+            "state":{"player":"mock","uec":"9007199254740993","crime":0,"quantumActive":true,
+                "debug":{"shard_name":"sample","shard_id":"sample-id","extra":"hidden"},
+                "recovery":2,"secret":"hidden"},
+            "history":["hidden"],"log":["hidden"],"trip":42
+        }))
+        .unwrap();
+        let payload = payload.cockpit;
+        assert!(!payload.contains("hidden"));
+        let frame: Value = serde_json::from_str(&payload).unwrap();
+        let s = &frame["state"];
+        assert_eq!(s["player"], "mock");
+        assert_eq!(s["uec"], "9007199254740993");
+        assert_eq!(s["crime"], 0);
+        assert_eq!(s["debug"]["shard_name"], "sample");
+        assert_eq!(s["debug"]["shard_id"], "sample-id");
+        assert_eq!(s["quantumActive"], true);
+        assert!(s.get("recovery").is_none() && frame.get("trip").is_none());
+    }
+
+    #[test]
     fn live_station_projection_excludes_private_context() {
         let payload = public_frame(&json!({
             "state":{"shieldPaused":true,"tracking":true,"aid":"recovered","crime":"hidden",
@@ -1069,6 +1177,7 @@ mod tests {
             "notices":[{"time":42,"alarm":false,"text":"舰体下降","extra":"hidden"}],
             "log":["hidden"],"history":["hidden"]
         })).unwrap();
+        let payload = payload.legacy;
         assert!(!payload.contains("hidden"));
         let frame: Value = serde_json::from_str(&payload).unwrap();
         assert_eq!(frame["state"]["shieldPaused"], true);
@@ -1098,6 +1207,7 @@ mod tests {
         }
         assert!(!Network::local().accepts(net.ip));
         let projected=public_frame(&json!({"state":{"speed":0,"player":"hidden","uec":"hidden","debug":{"shard_id":"hidden","network":{"token":"hidden"}},"weapons":[{"name":"synthetic","key":"hidden"}],"contract":{"current_objective":{"text":"text","id":"hidden"}},"secret":"hidden"},"history":["hidden"],"log":["hidden"],"status":{"secret":"hidden"},"alarms":[{"key":"hidden"}]})).unwrap();
+        let projected = projected.legacy;
         assert!(projected.contains("synthetic"));
         assert!(!projected.contains("hidden"));
         assert!(projected.contains("\"speed\":0"));

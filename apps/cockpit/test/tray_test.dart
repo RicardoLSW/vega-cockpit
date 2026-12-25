@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cockpit/main.dart';
 import 'package:cockpit/model.dart';
 import 'package:cockpit/native.dart';
@@ -20,6 +22,26 @@ class _Window implements WindowManager {
 
 class _Icon implements tray.TrayManager {
   bool available = true;
+  final listeners = <tray.TrayListener>[];
+  @override
+  void addListener(tray.TrayListener listener) => listeners.add(listener);
+  @override
+  void removeListener(tray.TrayListener listener) => listeners.remove(listener);
+  void dispatch(tray.MenuItem item) {
+    // tray_manager 0.5.2 walks the actual observer list, not a copy.
+    for (final listener in listeners) {
+      listener.onTrayMenuItemClick(item);
+    }
+  }
+
+  Completer<void>? pendingDestroy;
+  int destroys = 0;
+  @override
+  Future<void> destroy() async {
+    destroys++;
+    await pendingDestroy?.future;
+  }
+
   late tray.Menu menu;
   @override
   Future<void> setContextMenu(tray.Menu value) async {
@@ -39,7 +61,13 @@ class _Host implements LocalHost {
   @override
   void summary(String text) {}
   @override
-  Future<void> quit() async {}
+  Future<void> quit() async {
+    quits++;
+    await pendingQuit?.future;
+  }
+
+  int quits = 0;
+  Completer<void>? pendingQuit;
   final devices = [
     for (final id in ['a', 'b'])
       {
@@ -48,7 +76,7 @@ class _Host implements LocalHost {
         'approved': true,
         'online': true,
         'proof': 'sample',
-        'history': id == 'a' ? 'requested' : 'locked',
+        'manual': true,
       },
   ];
   Json get report => {
@@ -59,15 +87,6 @@ class _Host implements LocalHost {
   };
   @override
   Future<dynamic> request(String op, [Json args = const {}]) async {
-    if (op == 'devices' && args['action'].toString().startsWith('history_')) {
-      devices.singleWhere(
-        (d) => d['id'] == args['device'],
-      )['history'] = switch (args['action']) {
-        'history_view' => 'view',
-        'history_manage' => 'manage',
-        _ => 'locked',
-      };
-    }
     if (op == 'devices' && args['action'] == 'remove') {
       devices.removeWhere((d) => d['id'] == args['device']);
     }
@@ -81,6 +100,41 @@ class _Session extends Session {
 }
 
 void main() {
+  testWidgets(
+    'exit freezes tray input before the pipe drains and posts one real close',
+    (tester) async {
+      final host = _Host()..pendingQuit = Completer<void>();
+      final win = _Window();
+      final icon = _Icon()..pendingDestroy = Completer<void>();
+      final screen = ScreenModel();
+      addTearDown(screen.dispose);
+      final ctrl = DesktopTray(host, screen, window: win, tray: icon);
+      await ctrl.install();
+      final exit = icon.menu.items!.firstWhere((i) => i.key == 'exit');
+      icon.dispatch(exit);
+      icon.dispatch(exit);
+      ctrl.onWindowClose();
+      ctrl.onTrayIconMouseDown();
+      await tester.pump();
+      expect(ctrl.closing, isTrue);
+      expect(host.quits, 1);
+      expect(win.count(#show), 0);
+      expect(win.count(#close), 0);
+      host.pendingQuit!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(icon.destroys, 1);
+      expect(
+        win.calls,
+        containsAllInOrder([#removeListener, #setPreventClose, #close]),
+      );
+      expect(win.count(#close), 1);
+      expect(win.count(#destroy), 0);
+      icon.pendingDestroy!.complete();
+      await ctrl.dispose();
+      expect(win.count(#close), 1);
+    },
+  );
   testWidgets(
     'first collapse, cancel, minimize, close, restore and per-device removal',
     (tester) async {
@@ -126,25 +180,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Windows · 设备管理'), findsOneWidget);
       expect(find.text('断开设备'), findsNWidgets(2));
-      Future<void> choose(String label) async {
-        final button = find.text(label).first;
-        await tester.ensureVisible(button);
-        await tester.tap(button);
-        await tester.pumpAndSettle();
-      }
-
-      expect(find.textContaining('申请查看历史'), findsOneWidget);
-      await choose('仅允许查看历史');
-      expect(host.devices.first['history'], 'view');
-      await choose('允许查看与管理');
-      await choose('取消');
-      expect(host.devices.first['history'], 'view');
-      await choose('允许查看与管理');
-      await choose('允许管理');
-      expect(host.devices.first['history'], 'manage');
-      expect(host.devices.last['history'], 'locked');
-      await choose('撤销历史');
-      expect(host.devices.first['history'], 'locked');
+      expect(find.textContaining('申请查看历史'), findsNothing);
+      expect(find.text('仅允许查看历史'), findsNothing);
+      expect(find.text('允许查看与管理'), findsNothing);
       await tester.ensureVisible(find.text('断开设备').first);
       await tester.tap(find.text('断开设备').first);
       await tester.pumpAndSettle();

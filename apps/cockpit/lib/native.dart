@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:tray_manager/tray_manager.dart';
@@ -11,6 +12,18 @@ import 'package:window_manager/window_manager.dart';
 import 'model.dart';
 
 bool get desktop => Platform.isWindows;
+
+const _vault = FlutterSecureStorage(
+  iOptions: IOSOptions(
+    accessibility: KeychainAccessibility.unlocked_this_device,
+  ),
+);
+const _connectionKey = 'vega.display.v1';
+Future<String?> readConnection() => _vault.read(key: _connectionKey);
+Future<void> writeConnection(String? value) => value == null
+    ? _vault.delete(key: _connectionKey)
+    : _vault.write(key: _connectionKey, value: value);
+
 const _alerts = MethodChannel('vega/local-alerts');
 Future<bool> output(String method, Object? value) async =>
     await _alerts.invokeMethod<bool>(method, value) ?? false;
@@ -100,7 +113,9 @@ class PipeHost implements LocalHost {
   @override
   Future<dynamic> request(String op, [Json args = const {}]) {
     final result = _pending.then((_) async {
-      if (_closed) throw const LinkError('本机核心已关闭');
+      if (_closed || (_quitting != null && op != 'quit')) {
+        throw const LinkError('本机核心已关闭');
+      }
       try {
         _process.stdin.add(utf8.encode('${jsonEncode({'op': op, ...args})}\n'));
         if (!await _lines.moveNext().timeout(const Duration(seconds: 8))) {
@@ -114,7 +129,7 @@ class PipeHost implements LocalHost {
         rethrow;
       } catch (_) {
         _closed = true;
-        await _process.stdin.close().catchError((_) {});
+        unawaited(_process.stdin.close().catchError((_) {}));
         throw const LinkError('本机核心中断 · 请重启 VEGA');
       }
     });
@@ -126,16 +141,20 @@ class PipeHost implements LocalHost {
   @override
   Future<void> quit() => _quitting ??= _quit();
   Future<void> _quit() async {
+    _tray?.beginExit();
     try {
-      if (!_closed) await request('quit');
-    } on LinkError {
-      // A missing reply still goes through the host's EOF shutdown.
-      summary('核心失联 · 正在退出');
+      if (!_closed) await request('quit').timeout(const Duration(seconds: 5));
+    } on Object {
+      // EOF also requests graceful shutdown, including the final recording.
     } finally {
       _closed = true;
+      // Do not wait for the child to exit with a paused stdout subscription.
+      unawaited(_lines.cancel().catchError((_) {}));
+      unawaited(_process.stdin.close().catchError((_) {}));
       try {
-        await _process.stdin.close();
-        await _process.exitCode.timeout(const Duration(seconds: 5));
+        await _process.exitCode.timeout(const Duration(seconds: 4));
+      } on TimeoutException {
+        // The host also owns EOF teardown. A stuck pipe must not pin the UI.
       } finally {
         await _tray?.dispose();
       }
@@ -160,6 +179,7 @@ class DesktopTray with WindowListener, TrayListener {
   void onWindowMinimize() => unawaited(collapse(minimized: true));
 
   void _trackBackground() {
+    if (closing) return;
     _status ??= Timer.periodic(const Duration(seconds: 1), (_) async {
       if (_reading || closing) return;
       _reading = true;
@@ -202,7 +222,7 @@ class DesktopTray with WindowListener, TrayListener {
   }
 
   void update(String text) async {
-    if (!available || last == text) return;
+    if (closing || !available || last == text) return;
     last = text;
     try {
       await tray.setToolTip('VEGA · $text');
@@ -213,6 +233,7 @@ class DesktopTray with WindowListener, TrayListener {
   }
 
   Future<void> restore() async {
+    if (closing) return;
     onWindowRestore();
     await window.show();
     await window.restore();
@@ -266,12 +287,16 @@ class DesktopTray with WindowListener, TrayListener {
   @override
   void onTrayIconMouseDown() => unawaited(restore());
   @override
-  void onTrayIconRightMouseDown() =>
-      // Windows-only: this pinned plugin uses SetForegroundWindow before TrackPopupMenu.
-      // ignore: deprecated_member_use
-      unawaited(tray.popUpContextMenu(bringAppToFront: true));
+  void onTrayIconRightMouseDown() {
+    if (closing) return;
+    // Windows-only: this pinned plugin uses SetForegroundWindow before TrackPopupMenu.
+    // ignore: deprecated_member_use
+    unawaited(tray.popUpContextMenu(bringAppToFront: true));
+  }
+
   @override
   void onTrayMenuItemClick(MenuItem menuItem) async {
+    if (closing) return;
     switch (menuItem.key) {
       case 'show':
         await restore();
@@ -286,19 +311,46 @@ class DesktopTray with WindowListener, TrayListener {
           await restore();
         }
       case 'exit':
-        await host.quit();
+        beginExit();
+        try {
+          await host.quit().timeout(const Duration(seconds: 10));
+        } on Object {
+          // Closed or unreachable host: still remove the notification icon.
+        } finally {
+          await dispose();
+        }
     }
   }
 
-  Future<void> dispose() async {
+  void beginExit() {
+    if (closing) return;
     closing = true;
-    _status?.cancel();
+    onWindowRestore();
+  }
+
+  Future<void>? _disposing;
+  Future<void> dispose() => _disposing ??= _closeWindow();
+
+  Future<void> _closeWindow() async {
+    beginExit();
+    // tray_manager iterates the live listener list during WM_COMMAND.
+    // Unregister only after the menu callback has returned to the plugin.
+    await Future<void>.value();
     window.removeListener(this);
     tray.removeListener(this);
+    const limit = Duration(seconds: 1);
     try {
-      await tray.destroy();
-    } finally {
-      await window.destroy();
+      await tray.destroy().timeout(limit);
+    } on Object {
+      // Explorer can disappear during shutdown. Never block on the tray.
+    }
+    try {
+      // On Windows destroy() just posts WM_QUIT. Post a real close instead,
+      // so WM_DESTROY tears the Flutter engine down before COM exits.
+      await window.setPreventClose(false).timeout(limit);
+      await window.close().timeout(limit);
+    } on Object {
+      await window.destroy().timeout(limit);
     }
   }
 }

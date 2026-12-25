@@ -67,7 +67,6 @@ class _DemoState extends State<Demo> {
           : scene == 5
           ? ['导弹来袭，请采取对抗措施', '后盾过低']
           : [],
-      if (scene == 3) 'trip': 2.4,
       'state': {
         'ship': '游隼 07',
         'game': 3,
@@ -308,7 +307,7 @@ class _DemoState extends State<Demo> {
                         proof: '482105',
                         reject: () => Navigator.pop(ctx),
                         approve: () => Navigator.pop(ctx),
-                        close: () => Navigator.pop(ctx),
+                        remember: true,
                       ),
                     ),
                   ),

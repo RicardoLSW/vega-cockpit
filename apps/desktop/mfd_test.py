@@ -553,6 +553,8 @@ def exercise_overview(page):
     for key in ['combat', 'engineering', 'quantum', 'mission', 'life', 'deck', 'perf']:
         cockpit.locator(f'[data-open={key}]').click()
         expect(page.locator(f'main.{key} {PANELS[key]}')).to_be_visible()
+        expect(page.locator('main')).not_to_contain_text('估算')
+        expect(page.locator('main')).not_to_contain_text('预计抵达')
         page.click('nav [data-view=flight]')
     assert 'trigger' not in page.evaluate('calls')
     select_frame(page, 'outage')
@@ -568,7 +570,7 @@ def exercise_overview(page):
     expect(page.locator('#brief-quantum')).to_contain_text('校准')
     select_frame(page, 'travel')
     expect(page.locator('#brief-quantum')).to_contain_text('奥丽森')
-    expect(page.locator('#brief-quantum')).to_contain_text('km')
+    expect(page.locator('#brief-quantum')).to_contain_text('Gm')
     page.set_viewport_size({'width': 1280, 'height': 720})
     page.evaluate('window.stress = true')
     expect(page.locator('#speedUnit')).to_have_text('Mm/s')
@@ -618,7 +620,13 @@ def tracked_mission(page):
     expect(brief).to_contain_text('航标检修')
     expect(brief).to_contain_text('前往第二座航标')
     expect(progress).to_have_text('目标 0 / 2')
-    expect(brief).to_contain_text('距截止 —')
+    expect(brief).to_contain_text('本地截止 —')
+    page.evaluate('''() => {
+      window.tracked.details.ends_at_unix_ms = 9000000000000000;
+      window.tracked.details.title = '航标检修 · 截止异常';
+    }''')
+    expect(brief).to_contain_text('截止异常')
+    expect(brief).to_contain_text('本地截止 —')
     # Two subsequent frame reads guarantee the first revision-only frame was consumed
     # before navigation can render the previously cached details.
     frame = page.evaluate('() => { window.tracked = {revision: 2}; return fixture.t; }')

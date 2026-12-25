@@ -95,7 +95,7 @@ fn deck_actions() -> sc_telemetry_mock::ListActions {
     )
 }
 
-// Each two-second segment repeats in a 20 s loop. Keep the vehicle present
+// Each two-second segment repeats in a 22 s loop. Keep the vehicle present
 // on the gunner frame so the display must check the seat, not just data presence.
 fn r5(sequence: u64) -> TelemetryStreamResponse {
     let mut frame = observation(sequence);
@@ -129,9 +129,12 @@ fn r5(sequence: u64) -> TelemetryStreamResponse {
         shield_generators: true,
         shield_emitters: true,
     });
-    let phase = (sequence - 1) / 40 % 10;
-    // Same authenticated projection for all six live stations. Synthetic
-    // debug fields include a private shard label which must not reach SSE.
+    // Insert a targetless NAV startup between normal flight and alignment.
+    let phase = match (sequence - 1) / 40 % 11 {
+        0 => 0,
+        1 => 10,
+        n => n - 1,
+    };
     frame.game.as_mut().unwrap().debug = Some(GameDebugInfo {
         fps: 60. + (sequence / 20 % 6) as f32,
         frame_time_ms: 16.,
@@ -253,6 +256,17 @@ fn r5(sequence: u64) -> TelemetryStreamResponse {
     });
     let actor = person.state.as_mut().unwrap();
     match phase {
+        10 => {
+            ship.master_mode = Some(VehicleMasterModeState {
+                mode: 1,
+                spooled: false,
+            });
+            ship.quantum_travel = Some(VehicleQuantumTravel {
+                state: 2,
+                spool_ratio: 0.36,
+                ..Default::default()
+            });
+        }
         1..=5 => {
             ship.quantum_travel = Some(VehicleQuantumTravel {
                 state: match phase {

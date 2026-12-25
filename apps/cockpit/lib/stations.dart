@@ -17,12 +17,6 @@ String _flag(Object? value, String yes, String no) => switch (value) {
   _ => '—',
 };
 String _power(Object? value) => _flag(value, '已供电', '未供电');
-String _stamp(Object? value, {bool date = false}) {
-  if (value is! int || value.abs() > 8640000000000000) return '—';
-  final at = DateTime.fromMillisecondsSinceEpoch(value);
-  String pad(int n) => n.toString().padLeft(2, '0');
-  return '${date ? '${at.year}-${pad(at.month)}-${pad(at.day)} ' : ''}${pad(at.hour)}:${pad(at.minute)}:${pad(at.second)}';
-}
 
 /// The outer panel owns scrolling, alarms, safe areas and station navigation.
 /// Columns collapse in reading order. No secondary subscriptions per station.
@@ -220,10 +214,7 @@ class _LiveStationState extends State<LiveStation> {
       w.percent('ship', '舰体', 'hull'),
       const SizedBox(height: 6),
       w.percent('combat', '总盾', 'shield'),
-      if (s['shieldPaused'] == true)
-        note('量子状态 · 低盾判断已暂停', warn)
-      else
-        line('总盾变化 · 估算', reading(s['recovery'], digits: 1, unit: ' 百分点/s')),
+      if (s['shieldPaused'] == true) note('量子状态 · 低盾判断已暂停', warn),
     ]);
     final defense = group([
       title('missile', '威胁与对抗措施'),
@@ -255,7 +246,7 @@ class _LiveStationState extends State<LiveStation> {
           child: Wrap(
             spacing: 12,
             children: [
-              note(_stamp(event.time)),
+              note(localStamp(event.time)),
               note(event.text, event.alarm ? danger : ink),
             ],
           ),
@@ -475,13 +466,10 @@ class _LiveStationState extends State<LiveStation> {
   }
 
   Widget quantum() {
-    final active = ['align', 'travel'].contains(model.frame.mode);
+    final active = model.frame.inQuantum;
     final fuel = group([
-      title('drive', '燃料与消耗'),
+      title('drive', '燃料与航线'),
       w.percent('drive', '量子燃料', 'quantum'),
-      if (s['phase'] != 4)
-        line('航段消耗 · 估算', reading(s['trip'], digits: 1, unit: ' 个百分点')),
-      if (s['phase'] == 4) note('抵达时刻由本帧时间与游戏 ETA 推算。'),
       if (s['shieldPaused'] == true) note('低盾判断已暂停 · 仍接收威胁告警', warn),
       jurisdiction,
       w.contract(),
@@ -521,7 +509,7 @@ class _LiveStationState extends State<LiveStation> {
     title('person', '角色与辖区'),
     jurisdiction,
     safeZone,
-    line('身份', w.remote ? '未共享' : _name(s['player'])),
+    line('身份', _name(s['player'])),
     line('活动', movement),
     line('座位', model.frame.seated ? _name(s['seat']) : '—'),
     line(
@@ -535,16 +523,8 @@ class _LiveStationState extends State<LiveStation> {
             }
           : '—',
     ),
-    line('犯罪等级', w.remote ? '未共享' : reading(s['crime']), icon: 'crime'),
-    line(
-      '余额',
-      w.remote
-          ? '未共享'
-          : s['uec'] is String
-          ? '${grouped(s['uec'])} UEC'
-          : '—',
-      icon: 'credit',
-    ),
+    line('犯罪等级', reading(s['crime']), icon: 'crime'),
+    line('余额', w.balance, icon: 'credit'),
   ]);
   Widget mission() {
     final task = s['contract'];
@@ -554,10 +534,7 @@ class _LiveStationState extends State<LiveStation> {
         w.contract(detail: true),
         if (task != null) ...[
           line('委托方', _name(task['giver_name'])),
-          if (task['ends_at_unix_ms'] != null)
-            line('本地截止', _stamp(task['ends_at_unix_ms'], date: true)),
           if (task['objectives_total'] == 0) note('可见目标 0 项'),
-          note('倒计时按最新帧推算，归零不代表任务完成。'),
         ],
         note('只显示游戏内当前追踪的任务。在游戏任务列表切换追踪。'),
       ], gap: 14),
@@ -696,10 +673,7 @@ class _LiveStationState extends State<LiveStation> {
           line('最短帧', ms(server?['min_frame_time_ms'])),
           line('最长帧', ms(server?['max_frame_time_ms'])),
           line('卡顿次数', reading(server?['hitch_count'])),
-          line(
-            '分片',
-            w.remote ? '未共享' : _name(d?['shard_name'] ?? d?['shard_id']),
-          ),
+          line('分片', _name(d?['shard_name'] ?? d?['shard_id'])),
           line('场景', switch (s['game']) {
             1 => '主菜单',
             2 => '载入中',

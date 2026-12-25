@@ -544,7 +544,7 @@ class _Station extends StatelessWidget {
     final phone = w <= 680, tablet = w > 680 && w < 1020;
     final alarm = f.alarms.isNotEmpty && !phone;
     final compact = !phone && (tablet || size.height <= 850 || alarm);
-    final wings = Wings(model, remote: remote, compact: compact, phone: phone);
+    final wings = Wings(model, compact: compact, phone: phone);
     final core = FlightInstrument(
       f,
       motion: motion,
@@ -554,11 +554,7 @@ class _Station extends StatelessWidget {
           : () => model.select('quantum'),
     );
     if (model.station == 'archive') {
-      return ArchiveStation(
-        model,
-        remote: remote,
-        key: ValueKey(model.historyGeneration),
-      );
+      return ArchiveStation(model, key: ValueKey(model.historyGeneration));
     }
     if (f.state.isEmpty) {
       return ConstrainedBox(

@@ -8,7 +8,7 @@ import 'model.dart';
 import 'skyline.dart';
 
 /// Only the middle column is exchanged. Flight/landing share three strips;
-/// alignment and travel instead occupy the entire central instrument.
+/// startup, alignment and travel instead occupy the entire central instrument.
 class FlightInstrument extends StatefulWidget {
   const FlightInstrument(
     this.f, {
@@ -60,7 +60,6 @@ class _FlightState extends State<FlightInstrument> {
       );
     }
 
-    final quantum = f.mode == 'align' || f.mode == 'travel';
     return TweenAnimationBuilder<double>(
       key: ValueKey((f.mode, shields)),
       duration: Duration(milliseconds: liveMotion ? 285 : 0),
@@ -70,7 +69,7 @@ class _FlightState extends State<FlightInstrument> {
         offset: Offset(0, 8 * (1 - v)),
         child: Transform.scale(scale: .98 + v * .02, child: child),
       ),
-      child: quantum
+      child: f.inQuantum
           ? _Planet(f, widget.openQuantum)
           : Column(
               children: [
@@ -742,22 +741,22 @@ class _Planet extends StatelessWidget {
   final VoidCallback? open;
   @override
   Widget build(BuildContext context) {
-    final align = f.mode == 'align';
+    final preparing = f.mode != 'travel';
     final phone = MediaQuery.sizeOf(context).width <= 680;
     final path = f.state['path'] as List?;
-    final eta = f.number('eta'),
-        distance = f.number('remaining'),
-        time = f.number('time');
+    final eta = f.number('eta');
+    final (distance, unit) = travelDistance(f.number('remaining'));
     final target = f.progress('calibration'), drive = f.progress('spool');
     final title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         glyph('quantum', 27),
         const SizedBox(width: 8),
-        Text(
-          align ? '量子对准' : '量子航行',
-          style: type(phone ? 17 : 21).copyWith(letterSpacing: 1.5),
-        ),
+        Text(switch (f.mode) {
+          'startup' => '量子启动',
+          'align' => '量子对准',
+          _ => '量子航行',
+        }, style: type(phone ? 17 : 21).copyWith(letterSpacing: 1.5)),
         if (open != null) Text('   ›', style: type(23)),
       ],
     );
@@ -788,13 +787,13 @@ class _Planet extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   Transform.scale(
-                    scale: align ? .955 : .93,
+                    scale: preparing ? .955 : .93,
                     child: const Image(
                       image: AssetImage('art/planet.webp'),
                       excludeFromSemantics: true,
                     ),
                   ),
-                  if (align)
+                  if (preparing)
                     FittedBox(
                       child: SizedBox.square(
                         dimension: 360,
@@ -883,44 +882,25 @@ class _Planet extends StatelessWidget {
             ),
           ),
         ),
-        if (!align)
-          _Minor([
-            (
-              'distance',
-              '剩余距离',
-              distance == null ? '—' : grouped(reading(distance / 1000)),
-              'km',
-            ),
-            ('clock', '本地抵达', _arrival(time, eta), ''),
-          ]),
-        SizedBox(
-          height: 40,
-          child: Center(
-            child: fitted(
-              align
-                  ? f.alignmentNote
-                  : f.state['trip'] == null
-                  ? '航段消耗估算　—'
-                  : '航段消耗估算　${reading(f.state['trip'], digits: 1)} 个百分点',
-              14,
-              align ? ink : dim,
+        if (!preparing)
+          _Minor([('distance', '剩余距离', distance, unit)])
+        else
+          SizedBox(
+            height: 40,
+            child: Center(
+              child: fitted(
+                f.mode == 'startup' && (target == null || target == 0)
+                    ? drive == 100
+                          ? '引擎已就绪 · 等待选择目标'
+                          : '等待选择目标'
+                    : f.alignmentNote,
+                14,
+                ink,
+              ),
             ),
           ),
-        ),
       ],
     );
-  }
-
-  String _arrival(double? time, double? eta) {
-    if (time == null || eta == null || eta < 0) return '—';
-    final ms = time + eta * 1000;
-    if (ms.abs() > 8640000000000000) return '—';
-    final at = DateTime.fromMillisecondsSinceEpoch(ms.round());
-    return [
-      at.hour,
-      at.minute,
-      at.second,
-    ].map((v) => v.toString().padLeft(2, '0')).join(':');
   }
 }
 

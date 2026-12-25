@@ -4,6 +4,8 @@ import 'package:cockpit/main.dart';
 import 'package:cockpit/model.dart';
 import 'package:cockpit/remote.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'archive_test.dart' show data;
@@ -38,6 +40,10 @@ Json _frame() => packet(1, {'pilot': true, 'speed': 286})
   };
 
 void main() {
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+  });
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
   testWidgets(
     'pair locally: explain iOS permission without asking for game credentials',
@@ -130,8 +136,14 @@ void main() {
           ..setMotion(false)
           ..receive(_frame())
           ..select('flight')
-          ..setHistory('view')
-          ..archive = (_) async => {...data, 'connected': true, 'ids': <int>[]};
+          ..setHistory('manage')
+          ..archive = (_) async => {
+            ...data,
+            'connected': true,
+            'ids': <int>[],
+            'total': 0,
+            'recording': false,
+          };
         m.sendAction = (_) => fail('navigation must never send a command');
         await tester.pumpWidget(MainApp(session: link));
         for (final entry in stations.entries) {

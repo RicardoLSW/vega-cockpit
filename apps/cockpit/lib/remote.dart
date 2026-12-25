@@ -41,6 +41,23 @@ Uri displayOrigin(String value) {
   return Uri.parse(uri.origin);
 }
 
+// The desktop exports the public TLS root, not a code granting access.
+({String origin, List<int> root}) parseConnection(String text) {
+  const invalid = LinkError('请粘贴电脑复制的连接信息，或导入连接文件');
+  final parts = text.trim().split('#ca=');
+  if (parts.length != 2 || parts.last.isEmpty || parts.last.length > 22000) {
+    throw invalid;
+  }
+  final origin = displayOrigin(parts.first).origin;
+  try {
+    final bytes = base64Url.decode(base64Url.normalize(parts.last));
+    if (bytes.isEmpty || bytes.length > 16384) throw invalid;
+    return (origin: origin, root: bytes);
+  } on FormatException {
+    throw invalid;
+  }
+}
+
 class Remote {
   Remote(this.origin, this.root, this.screen, this.changed);
   final Uri origin;
@@ -48,8 +65,44 @@ class Remote {
   final ScreenModel screen;
   final VoidCallback changed;
   bool approved = false, ended = false;
-  bool _deckProtocol = false;
   String proof = '', _cookie = '';
+  String? _trust;
+  bool _restoring = false;
+  bool _liveManual = false;
+  bool get restoring => _restoring;
+  bool get canRemember => _trust != null;
+  String get profile => kIsWeb
+      ? 'auto'
+      : jsonEncode({
+          'origin': origin.origin,
+          'root': base64Encode(root),
+          'trust': _trust,
+        });
+
+  factory Remote.saved(String value, ScreenModel screen, VoidCallback changed) {
+    if (kIsWeb) {
+      return Remote(displayOrigin(Uri.base.origin), const [], screen, changed)
+        .._trust = 'auto'
+        .._restoring = true;
+    }
+    final data = jsonDecode(value) as Json;
+    final token = data['trust'] as String;
+    final root = base64Decode(data['root'] as String);
+    if (!RegExp(r'^__Host-vega3trust=[a-f0-9]{32}$').hasMatch(token) ||
+        root.isEmpty ||
+        root.length > 16384) {
+      throw const LinkError('连接记录无效，请重新配对');
+    }
+    return Remote(
+        displayOrigin(data['origin'] as String),
+        root,
+        screen,
+        changed,
+      )
+      .._trust = token
+      .._restoring = true;
+  }
+
   // The secure HttpOnly cookie is shared by tabs; this random screen binding is not.
   static final _random = Random.secure();
   final _screenKey = base64Url.encode(
@@ -73,24 +126,18 @@ class Remote {
     final generation = screen.historyGeneration;
     final mode = query['mode'];
     final write = const {'start', 'stop', 'trim'}.contains(mode);
-    final permitted = switch (mode) {
-      'request' => const {
-        'locked',
-        'denied',
-        'revoked',
-      }.contains(screen.history),
-      'current' ||
-      'index' ||
-      'open' => screen.history == 'view' || screen.history == 'manage',
-      _ => write && screen.history == 'manage' && _archiveWrite == null,
-    };
-    if (!permitted) throw const LinkError('请核对历史权限或等待上次操作完成');
+    if (screen.history != 'manage' ||
+        (write
+            ? _archiveWrite != null
+            : !const {'current', 'index', 'open'}.contains(mode))) {
+      throw const LinkError('请核对黑匣子连接或等待上次操作完成');
+    }
     if (ended ||
         !approved ||
         _open == null ||
         _grant == null ||
         _archive.length >= 2) {
-      throw const LinkError('历史通道不可用 · 请检查本屏授权');
+      throw const LinkError('黑匣子不可用 · 请检查本屏连接');
     }
     // At most one passive read and one explicit request; never queue writes.
     final client = platform.client(root);
@@ -104,7 +151,7 @@ class Remote {
         ),
       ) as Json;
       if (generation != screen.historyGeneration) {
-        throw const LinkError('历史授权已变更');
+        throw const LinkError('设备连接已变更');
       }
       if (result['error'] case final String reason) throw LinkError(reason);
       return result;
@@ -116,7 +163,7 @@ class Remote {
   }
 
   Future<Json> sendAction(Json command) async {
-    if (ended || !approved || _open == null || _action != null) {
+    if (ended || !_liveManual || _open == null || _action != null) {
       throw const LinkError('设备已锁定或仍在处理上一操作');
     }
     final client = _action = platform.client(root);
@@ -146,9 +193,10 @@ class Remote {
     String name, {
     String? code,
     String device = 'browser',
+    bool remember = false,
     Json? command,
   }) async {
-    final post = name == 'pair' || name == 'leave' || command != null;
+    final post = name != 'protocol' && name != 'live';
     final req = http.Request(
       post ? 'POST' : 'GET',
       origin.resolve('/api/v3/$name'),
@@ -160,11 +208,13 @@ class Remote {
     req.headers.addAll({
       'X-Vega-Version': '3',
       if (name == 'archive') 'X-Vega-History': '$_grant',
-      if (_deckProtocol) 'X-Vega-Screen': _screenKey,
+      if (name != 'protocol') 'X-Vega-Screen': _screenKey,
       if (!kIsWeb) 'Origin': origin.origin,
-      if (!kIsWeb && _cookie.isNotEmpty) 'Cookie': _cookie,
+      if (!kIsWeb && name == 'resume') 'Cookie': _trust!,
+      if (!kIsWeb && name != 'resume' && _cookie.isNotEmpty) 'Cookie': _cookie,
+      if (remember) 'X-Vega-Remember': '1',
       'X-Vega-Pair': ?code,
-      if (code != null) 'X-Vega-Device': device,
+      if (code != null || name == 'connect') 'X-Vega-Device': device,
     });
     final http.StreamedResponse response;
     try {
@@ -178,8 +228,12 @@ class Remote {
     if (response.statusCode == 426 || response.statusCode == 404) {
       throw const LinkError('版本不兼容 · 请更新电脑和设备端');
     }
+    if (response.statusCode == 409) {
+      throw const LinkError('已有待确认设备或设备已满，请在电脑检查设备列表');
+    }
     if (response.statusCode == 403) {
-      if (name == 'archive') throw const LinkError('历史操作未获授权 · 请在电脑核对权限');
+      if (name == 'resume') throw const LinkError('电脑已忘记本屏或连接已过期，请重新连接');
+      if (name == 'archive') throw const LinkError('黑匣子操作被拒绝 · 请检查配对状态');
       throw const LinkError('邀请已失效或被拒绝 · 请在电脑重新邀请');
     }
     if (response.statusCode != (post && command == null ? 204 : 200)) {
@@ -188,8 +242,23 @@ class Remote {
     return response;
   }
 
-  Future<void> pair(String code, String device) async {
-    if (!RegExp(r'^\d{8}$').hasMatch(code)) throw const LinkError('请输入 8 位邀请码');
+  String _responseCookie(http.StreamedResponse response, String name) {
+    final values = response.headers['set-cookie']?.split(',') ?? const [];
+    for (final value in values) {
+      final field = value.split(';').first.trim();
+      if (field.startsWith('$name=') &&
+          RegExp(r'^[a-f0-9]{32}$')
+              .hasMatch(field.substring(name.length + 1))) {
+        return field;
+      }
+    }
+    throw const LinkError('未收到设备会话');
+  }
+
+  Future<void> pair(String code, String device, {bool remember = false}) async {
+    if (code.isNotEmpty && !RegExp(r'^\d{8}$').hasMatch(code)) {
+      throw const LinkError('邀请码无效');
+    }
     final client = _open = platform.client(root);
     try {
       final response = await _send(client, 'protocol');
@@ -201,15 +270,24 @@ class Remote {
       if (meta['version'] != 3 || meta['access'] != 'display') {
         throw const LinkError('设备协议不兼容');
       }
+      if (meta['unified'] != true ||
+          meta['deck'] != 1 ||
+          meta['history'] != 1) {
+        throw const LinkError('请更新电脑端并主动连接游戏，再配对全部工作站');
+      }
       if (ended) return;
-      _deckProtocol = meta['deck'] == 1;
-      final result = await _send(client, 'pair', code: code, device: device);
-      if (!kIsWeb) {
-        final cookie = result.headers['set-cookie']?.split(';').first ?? '';
-        if (!RegExp(r'^__Host-vega3=[a-f0-9]{32}$').hasMatch(cookie)) {
-          throw const LinkError('未收到设备会话');
-        }
-        _cookie = cookie;
+      final quick = code.isEmpty;
+      if (quick && meta['quick'] != 1) throw const LinkError('请先更新电脑端再连接');
+      final result = await _send(
+        client,
+        quick ? 'connect' : 'pair',
+        code: quick ? null : code,
+        device: device,
+        remember: quick && remember,
+      );
+      if (!kIsWeb) _cookie = _responseCookie(result, '__Host-vega3');
+      if (quick && remember) {
+        _trust = kIsWeb ? 'auto' : _responseCookie(result, '__Host-vega3trust');
       }
     } finally {
       client.close();
@@ -218,6 +296,7 @@ class Remote {
   }
 
   void pause() {
+    _liveManual = false;
     _epoch++;
     _history();
     _retry?.cancel();
@@ -235,9 +314,18 @@ class Remote {
   }
 
   Future<void> _read(int epoch) async {
-    final client = _open = platform.client(root);
+    http.Client? client;
     var access = false, manual = false;
     try {
+      client = _open = platform.client(root);
+      if (_restoring) {
+        final restored = await _send(client, 'resume');
+        if (epoch != _epoch) return;
+        if (!kIsWeb) _cookie = _responseCookie(restored, '__Host-vega3');
+        await restored.stream.drain<void>();
+        if (epoch != _epoch) return;
+        _restoring = false;
+      }
       final response = await _send(client, 'live');
       if (response.headers['content-type']?.startsWith('text/event-stream') !=
           true) {
@@ -256,13 +344,21 @@ class Remote {
         final data = line.substring(5).trim();
         switch (event) {
           case 'denied':
+            // A restarted host or an expired screen can renew once. A second
+            // browser tab must not fight the current tab for its session.
+            if (!kIsWeb && approved && canRemember) {
+              approved = false;
+              _restoring = true;
+              changed();
+              throw TimeoutException('renew');
+            }
             throw const LinkError('设备已断开或授权过期 · 请重新配对');
           case 'stale':
             throw TimeoutException('gap');
           case 'access':
             final slot = jsonDecode(data) as Json;
             approved = access = slot['approved'] == true;
-            manual = _deckProtocol && access && slot['manual'] == true;
+            _liveManual = manual = access && slot['manual'] == true;
             deck = null;
             proof = slot['proof'] as String;
             final assignment = '${slot['id']}:${slot['revision']}';
@@ -309,8 +405,11 @@ class Remote {
     } catch (_) {
       // Transport loss is retryable. Never retry an invitation or replay data.
     } finally {
-      client.close();
-      if (epoch == _epoch) _open = null;
+      client?.close();
+      if (epoch == _epoch) {
+        _open = null;
+        _liveManual = false;
+      }
     }
     if (epoch != _epoch) return;
     _history();
@@ -366,7 +465,7 @@ class Session extends ChangeNotifier {
       busy = false;
   String message = '';
   Json? sharing;
-  int _generation = 0;
+  int _generation = 0, _connectionAttempt = 0;
   bool _disposed = false;
   @override
   void notifyListeners() {
@@ -395,7 +494,23 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> startup([LocalHost? pipe]) async {
-    if (!desktop && pipe == null) return;
+    if (!desktop && pipe == null) {
+      if (remote != null) return;
+      final generation = _connectionAttempt;
+      try {
+        final saved = await platform.readConnection();
+        if (_disposed || generation != _connectionAttempt || saved == null) {
+          return;
+        }
+        final link = Remote.saved(saved, screen, _remoteChanged);
+        remembered = true;
+        remote = link;
+        if (visible) link.resume();
+      } on Object {
+        message = '无法读取上次连接，可重新配对';
+      }
+      return;
+    }
     host = pipe ?? await platform.startHost(screen);
     host!.stopped = () {
       sharing = null;
@@ -441,7 +556,7 @@ class Session extends ChangeNotifier {
         final counts = reply['devices'];
         final recording = reply['recording'] == true ? ' · 记录中' : '';
         local.summary(
-          '${screen.frame.message} · ${counts == null ? '未共享' : '已连接 ${counts[0]} · 待确认 ${counts[1]}'}$recording',
+          '${screen.frame.message} · ${counts == null ? '共享已关闭' : '已连接 ${counts[0]} · 待确认 ${counts[1]}'}$recording',
         );
         if (reply['credential'] != null || reply['warning'] != null) {
           final result = reply['credential'];
@@ -513,22 +628,73 @@ class Session extends ChangeNotifier {
     }
   }
 
+  bool remembered = false;
+  Future<void> _saving = Future.value();
+  Remote? _savingFor;
+
+  // Save only after the desktop has confirmed the screen, never while pending.
+  // Serialize storage with forget so a late platform callback cannot undo it.
+  void _remoteChanged() {
+    final link = remote;
+    if (link != null &&
+        link.approved &&
+        link.canRemember &&
+        !remembered &&
+        _savingFor != link) {
+      _savingFor = link;
+      _saving = _saving.then((_) async {
+        if (remote != link || link.ended) return;
+        try {
+          await platform.writeConnection(link.profile);
+          if (remote == link) remembered = true;
+        } on Object {
+          message = '已连接，但未能安全保存；下次请重新连接';
+        }
+        notifyListeners();
+      });
+    }
+    if (link != null &&
+        link.ended &&
+        link.canRemember &&
+        (!kIsWeb || link.restoring)) {
+      unawaited(_forgetConnection());
+    }
+    notifyListeners();
+  }
+
+  Future<void> _forgetConnection() {
+    remembered = false;
+    _savingFor = null;
+    return _saving = _saving.then((_) async {
+      try {
+        await platform.writeConnection(null);
+      } on Object {
+        message = '清除本屏连接失败，请在电脑移除本屏';
+      }
+      notifyListeners();
+    });
+  }
+
   Future<void> pair(
     String address,
     List<int> root,
     String code,
-    String device,
-  ) async {
-    remote?.cancel();
-    final link = Remote(displayOrigin(address), root, screen, notifyListeners);
-    remote = null;
-    await link.pair(code, device);
+    String device, {
+    bool remember = false,
+  }) async {
+    final origin = displayOrigin(address);
+    if (remote != null) await disconnect();
     if (_disposed) return;
+    final generation = ++_connectionAttempt;
+    final link = Remote(origin, root, screen, _remoteChanged);
+    await link.pair(code, device, remember: remember);
+    if (_disposed || generation != _connectionAttempt) return;
     remote = link;
     if (visible) link.resume();
   }
 
   Future<void> disconnect() async {
+    _connectionAttempt++;
     _generation++;
     active = false;
     sharing = null;
@@ -541,6 +707,7 @@ class Session extends ChangeNotifier {
       host!.summary('未连接');
     }
     if (prior != null) {
+      if (prior.canRemember) await _forgetConnection();
       try {
         await prior.leave();
       } catch (_) {
