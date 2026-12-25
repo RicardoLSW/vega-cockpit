@@ -34,6 +34,8 @@ class Game {
         return {
           'frame': {
             'status': status,
+            if (status == 'connecting') 'linkDetail': 'waiting_frame',
+            if (status == 'disconnected') 'linkDetail': 'refused',
             'state': {
               'time': ++sequence,
               'seated': true,
@@ -106,6 +108,31 @@ void main() {
     await expectLater(client.request('share'), throwsA(isA<LinkError>()));
     await client.quit();
   });
+
+  test(
+    'retry and first-frame wait stay locked until telemetry arrives',
+    () async {
+      final game = Game()..status = 'disconnected';
+      final session = Session();
+      addTearDown(session.dispose);
+      await session.startup(game.client());
+      await session.connect(gameProfile);
+      await until(() => game.sequence >= 2);
+      expect(session.screen.frame.message, contains('拒绝连接'));
+      expect(session.active, isTrue);
+      expect(session.saved, isFalse);
+      game.status = 'connecting';
+      await until(() => session.screen.frame.message.contains('等待首帧'));
+      expect(session.screen.frame.state, isEmpty);
+      expect(session.screen.actions, isEmpty);
+      expect(session.saved, isFalse);
+      game.status = 'connected';
+      await until(() => session.saved);
+      expect(session.screen.frame.number('speed'), 42);
+      expect(game.calls, isNot(contains('action')));
+      expect(game.calls.where((op) => op == 'connect'), hasLength(1));
+    },
+  );
 
   test(
     'first verified frame, restore with controls, pause and expired credential',
