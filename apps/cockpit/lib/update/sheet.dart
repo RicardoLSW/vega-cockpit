@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../remote.dart';
 import '../skyline.dart';
@@ -38,6 +39,7 @@ class UpdateSheet extends StatefulWidget {
     required this.cancel,
     this.initial,
     this.close,
+    this.openPage,
   });
   final Target target;
   final String current;
@@ -45,6 +47,7 @@ class UpdateSheet extends StatefulWidget {
   final VoidCallback cancel;
   final Phase? initial;
   final VoidCallback? close;
+  final Future<bool> Function(Uri)? openPage;
   @override
   State<UpdateSheet> createState() => _UpdateSheetState();
 }
@@ -88,10 +91,27 @@ class _UpdateSheetState extends State<UpdateSheet> {
     });
   }
 
+  bool showAddress = false;
+  Future<void> openReleases() async {
+    final id = generation;
+    final url = Uri.parse(releasesPage);
+    try {
+      final opened =
+          await (widget.openPage?.call(url) ??
+              launchUrl(url, mode: LaunchMode.externalApplication));
+      if (opened) return;
+    } on Exception {
+      // A system URL handler isn't always available. Allow copying instead.
+    }
+    if (mounted && generation == id) setState(() => showAddress = true);
+  }
+
   Future<void> start(bool update) async {
     if (phase != null || remaining > 0) return;
     final id = ++generation;
     setState(() {
+      release = null;
+      showAddress = false;
       failure = null;
       phase = Phase.checking;
       automatic = update;
@@ -323,10 +343,16 @@ class _UpdateSheetState extends State<UpdateSheet> {
         Text('◆  $note', style: type(15)),
     ],
     if (description.isNotEmpty) Text(description, style: type(15, dim)),
-    if (phase == Phase.repair || target == Target.ios && found)
+    if (failure != null)
+      TextButton.icon(
+        onPressed: openReleases,
+        icon: const Icon(Icons.open_in_new),
+        label: const Text('前往官方发布页'),
+      ),
+    if (showAddress || phase == Phase.repair || target == Target.ios && found)
       SelectableText(
-        phase == Phase.repair
-            ? '$project/releases'
+        showAddress || phase == Phase.repair
+            ? releasesPage
             : '$project/tree/v${release!.version}',
         style: type(14, ice),
       ),

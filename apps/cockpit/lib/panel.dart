@@ -192,20 +192,18 @@ class _Header extends StatelessWidget {
         : w >= 1200
         ? w * .0145
         : 8.0;
-    final rawServer = s['debug']?['shard_name'];
-    final server = rawServer is String && rawServer.trim().isNotEmpty
-        ? rawServer.trim()
-        : '—';
-    final showServer = model.station == 'flight' && active;
+    final rawName = s['debug']?['shard_name'];
+    final shardName = rawName is String ? rawName.trim() : '';
+    final showShard = model.station == 'flight' && active;
     final shard = Tooltip(
-      message: server == '—' ? '未收到服务器名称，请检查游戏 Debug Info' : server,
+      message: shardName.isEmpty ? '未收到片区名称，请检查游戏 Debug Info' : shardName,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('服务器  ', style: type(phone ? 11 : 13, dim)),
+          Text('片区  ', style: type(phone ? 11 : 13, dim)),
           Flexible(
             child: Text(
-              server,
+              shardName.isEmpty ? '—' : shardName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: type(phone ? 12 : 14),
@@ -289,7 +287,7 @@ class _Header extends StatelessWidget {
                         ? caption
                         : FittedBox(fit: BoxFit.scaleDown, child: caption),
                   );
-                  if (!showServer) return title;
+                  if (!showShard) return title;
                   if (stacked) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
 
 const project = 'https://github.com/RicardoLSW/vega-cockpit';
+const releasesPage = '$project/releases';
+const _redirects = {301, 302, 303, 307, 308};
 // Pin the reviewed, raw Ed25519 public key in the bootstrap build. Never
 // accept a key from Latest, the archive, user preferences or the network.
 const releaseKey = String.fromEnvironment('VEGA_UPDATE_PUBLIC_KEY');
@@ -162,14 +165,38 @@ class GitHub {
     if (cancelled) throw interrupted;
   }
 
+  // GitHub selects the latest non-draft, non-prerelease. Read only the
+  // redirect; never follow it or infer a version from HTML or an asset URL.
   Future<Release> latest() async {
+    final response = await _request(
+      Uri.parse('$releasesPage/latest'),
+      release: true,
+    );
+    await response.stream.listen(null).cancel();
+    check();
+    if (!_redirects.contains(response.statusCode)) throw invalid;
+    final location = response.headers['location'] ?? '';
+    final prefix = location.startsWith('/')
+        ? '${Uri.parse(releasesPage).path}/tag/v'
+        : '$releasesPage/tag/v';
+    if (!location.startsWith(prefix)) throw untrusted;
+    final version = location.substring(prefix.length);
+    _parts(version);
+    return Release._(version, const [], '', const {});
+  }
+
+  // Only a newer release needs notes or an asset inventory. The tag alone
+  // cannot authorize any download; asset() requires a verified listing.
+  Future<Release> details(Release tag) async {
     final url = Uri.https(
       'api.github.com',
-      '/repos/RicardoLSW/vega-cockpit/releases/latest',
+      '/repos/RicardoLSW/vega-cockpit/releases/tags/v${tag.version}',
     );
     try {
       final bytes = await _bytes(url, 1024 * 1024);
-      return Release.parse(jsonDecode(utf8.decode(bytes)));
+      final release = Release.parse(jsonDecode(utf8.decode(bytes)));
+      if (release.version != tag.version) throw invalid;
+      return release;
     } on FormatException {
       throw invalid;
     }
@@ -204,6 +231,56 @@ class GitHub {
     return (sums: sums, signature: signature, digest: digest);
   }
 
+  Future<http.StreamedResponse> _request(
+    Uri url, {
+    required bool release,
+  }) async {
+    check();
+    final request = http.Request('GET', url)..followRedirects = false;
+    request.headers['User-Agent'] = 'VEGA-Update';
+    final response = await client
+        .send(request)
+        .timeout(const Duration(seconds: 12));
+    final code = response.statusCode;
+    if (code == 200 || _redirects.contains(code)) return response;
+    await response.stream.listen(null).cancel();
+    check();
+    if (code == 403 || code == 429) {
+      final headers = response.headers;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final retry = _retrySeconds(headers['retry-after'], now);
+      if (code == 403 &&
+          retry == null &&
+          headers['x-ratelimit-remaining'] != '0') {
+        throw const UpdateFailure('GitHub 拒绝访问', '请检查网络或代理设置，或手动查看官方发布页。');
+      }
+      final reset = int.tryParse(headers['x-ratelimit-reset'] ?? '');
+      final wait = retry ?? (reset != null && reset > now ? reset - now : 60);
+      throw UpdateFailure(
+        '检查过于频繁',
+        'GitHub 已限制请求次数，请稍后重试。',
+        wait: wait.clamp(1, 86400),
+      );
+    }
+    if (code == 404) {
+      throw release
+          ? const UpdateFailure('未找到正式版', '尚未取得正式发布记录，请稍后检查。')
+          : missing;
+    }
+    throw release ? offline : interrupted;
+  }
+
+  int? _retrySeconds(String? value, int now) {
+    if (value == null) return null;
+    final seconds = int.tryParse(value);
+    if (seconds != null) return seconds >= 0 ? seconds : null;
+    try {
+      return HttpDate.parse(value).millisecondsSinceEpoch ~/ 1000 - now;
+    } on Exception {
+      return null;
+    }
+  }
+
   Stream<List<int>> read(
     Uri url,
     int limit, {
@@ -211,33 +288,9 @@ class GitHub {
   }) async* {
     final api = url.host == 'api.github.com';
     for (var hops = 0; hops < 3; hops++) {
-      check();
-      final request = http.Request('GET', url)..followRedirects = false;
-      request.headers['User-Agent'] = 'VEGA-Update';
-      final response = await client
-          .send(request)
-          .timeout(const Duration(seconds: 12));
-      final code = response.statusCode;
-      if (code == 403 || code == 429) {
-        final retry = int.tryParse(response.headers['retry-after'] ?? '');
-        final reset = int.tryParse(response.headers['x-ratelimit-reset'] ?? '');
-        final wait =
-            retry ??
-            (reset == null
-                ? 60
-                : reset - DateTime.now().millisecondsSinceEpoch ~/ 1000);
-        throw UpdateFailure(
-          '检查过于频繁',
-          'GitHub 已限制请求次数，请稍后重试。',
-          wait: wait.clamp(1, 86400),
-        );
-      }
-      if (code == 404) {
-        throw api
-            ? const UpdateFailure('未找到正式版', '尚未取得正式发布记录，请稍后检查。')
-            : missing;
-      }
-      if ([301, 302, 303, 307, 308].contains(code)) {
+      final response = await _request(url, release: api);
+      if (_redirects.contains(response.statusCode)) {
+        await response.stream.listen(null).cancel();
         final next = Uri.tryParse(response.headers['location'] ?? '');
         if (api ||
             next == null ||
@@ -247,11 +300,9 @@ class GitHub {
             next.host != 'release-assets.githubusercontent.com') {
           throw untrusted;
         }
-        await response.stream.listen(null).cancel();
         url = next;
         continue;
       }
-      if (code != 200) throw api ? offline : interrupted;
       final total = response.contentLength;
       if (total != null && (total <= 0 || total > limit)) throw untrusted;
       var received = 0;

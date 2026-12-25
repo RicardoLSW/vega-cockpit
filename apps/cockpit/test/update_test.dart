@@ -185,11 +185,18 @@ void main() {
       }
     },
   );
-  test('repeated checks for current version need only one request', () async {
+  test('repeated checks use one request; expiry and network failures force refresh', () async {
     final session = Session();
     addTearDown(session.dispose);
     var calls = 0;
-    final job = UpdateJob.forTest(session, version, Target.android, '');
+    var now = DateTime.utc(2026);
+    final job = UpdateJob.forTest(
+      session,
+      version,
+      Target.android,
+      '',
+      now: () => now,
+    );
     await http.runWithClient(
       () async {
         Future<Release> check(bool update) =>
@@ -197,9 +204,16 @@ void main() {
         expect((await check(false)).version, version);
         expect((await check(true)).version, version);
         expect(calls, 1);
+        now = now.add(const Duration(minutes: 1));
+        await expectLater(check(false), throwsA(same(offline)));
+        await expectLater(check(false), throwsA(same(offline)));
+        expect((await check(false)).version, version);
+        expect(calls, 4);
       },
       () => MockClient((request) async {
         calls++;
+        if (calls == 2) throw http.ClientException('mock offline');
+        if (calls == 3) throw TimeoutException('mock timeout');
         expect(request.url.toString(), '$project/releases/latest');
         return http.Response(
           '',
@@ -213,6 +227,7 @@ void main() {
     'failed refresh clears old success and offers the official release page',
     (tester) async {
       var calls = 0;
+      final opened = <Uri>[];
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -220,6 +235,10 @@ void main() {
               current: version,
               target: Target.android,
               cancel: () {},
+              openPage: (url) async {
+                opened.add(url);
+                return false;
+              },
               run: (_, _) async {
                 if (++calls == 1) return Release.parse(metadata);
                 if (calls == 2) throw offline;
@@ -236,7 +255,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(offline.title), findsOneWidget);
       expect(find.text('已是最新正式版'), findsNothing);
-      expect(find.text('前往官方发布页'), findsOneWidget);
+      expect(opened, isEmpty);
+      await tester.tap(find.text('前往官方发布页'));
+      await tester.pumpAndSettle();
+      expect(opened, [Uri.parse('$project/releases')]);
+      expect(find.text('$project/releases'), findsOneWidget);
       await tester.tap(find.text('重新检查'));
       await tester.pump();
       await tester.tap(find.text('取消检查'));
@@ -266,6 +289,44 @@ void main() {
       expect(original.readAsStringSync(), 'old');
     },
   );
+  test(
+    'mismatched details and redirects outside the asset CDN fail closed',
+    () async {
+      final tag = Release.parse(metadata);
+      final mismatch = GitHub(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(jsonEncode({...metadata, 'tag_name': 'v3.9.9'})),
+            200,
+          ),
+        ),
+      );
+      await expectLater(mismatch.details(tag), throwsA(same(invalid)));
+      mismatch.close();
+      var calls = 0;
+      final source = GitHub(
+        MockClient((request) async {
+          calls++;
+          return http.Response(
+            '',
+            302,
+            headers: {
+              'location': request.url.host == 'api.github.com'
+                  ? 'https://release-assets.githubusercontent.com/notes'
+                  : 'https://other.invalid/$zipName',
+            },
+          );
+        }),
+      );
+      await expectLater(source.details(tag), throwsA(same(untrusted)));
+      await expectLater(
+        source.read(source.asset(tag, zipName), sizeLimit).drain<void>(),
+        throwsA(same(untrusted)),
+      );
+      expect(calls, 2);
+      source.close();
+    },
+  );
   test('signed Latest → GitHub CDN → staged helper and runtime; damaged download is refused', () async {
     final archive = Archive();
     for (final path in [
@@ -293,7 +354,18 @@ void main() {
       MockClient((request) async {
         expect(request.url.scheme, 'https');
         expect(request.headers.containsKey('authorization'), isFalse);
+        if (request.url.toString() == '$project/releases/latest') {
+          return http.Response(
+            '',
+            302,
+            headers: {'location': '$project/releases/tag/v$version'},
+          );
+        }
         if (request.url.host == 'api.github.com') {
+          expect(
+            request.url.path,
+            '/repos/RicardoLSW/vega-cockpit/releases/tags/v$version',
+          );
           return http.Response.bytes(utf8.encode(jsonEncode(metadata)), 200);
         }
         if (request.url.host == 'github.com') {
@@ -319,7 +391,12 @@ void main() {
         return http.Response.bytes(data, 200);
       }),
     );
-    final latest = await source.latest();
+    final tag = await source.latest();
+    await expectLater(
+      source.manifest(tag, tag.zip, pin),
+      throwsA(same(missing)),
+    );
+    final latest = await source.details(tag);
     final manifest = await source.manifest(latest, latest.zip, pin);
     final root = await Directory.systemTemp.createTemp();
     addTearDown(() => root.delete(recursive: true));
@@ -456,8 +533,9 @@ void main() {
             public,
           );
           expect(calls, isEmpty);
+          expect((await job.run(false, progress)).notes, hasLength(3));
           await job.run(false, progress);
-          expect(calls, ['latest']);
+          expect(calls, ['latest', 'v$version']);
           expect(phases, isEmpty);
           await expectLater(
             job.run(true, progress),
@@ -465,7 +543,9 @@ void main() {
           );
           expect(calls, [
             'latest',
+            'v$version',
             'latest',
+            'v$version',
             'SHA256SUMS',
             'SHA256SUMS.sig',
             'directory',
@@ -508,8 +588,15 @@ void main() {
         () => MockClient((request) async {
           final name = request.url.pathSegments.last;
           calls.add(name);
+          if (name == 'latest') {
+            return http.Response(
+              '',
+              302,
+              headers: {'location': '$project/releases/tag/v$version'},
+            );
+          }
           return http.Response.bytes(switch (name) {
-            'latest' => utf8.encode(
+            'v$version' => utf8.encode(
               jsonEncode({
                 ...metadata,
                 'assets': [
