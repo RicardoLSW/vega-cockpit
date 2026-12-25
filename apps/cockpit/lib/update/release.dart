@@ -243,19 +243,25 @@ class GitHub {
         .timeout(const Duration(seconds: 12));
     final code = response.statusCode;
     if (code == 200 || _redirects.contains(code)) return response;
-    await response.stream.listen(null).cancel();
-    check();
-    if (code == 403 || code == 429) {
-      final headers = response.headers;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final retry = _retrySeconds(headers['retry-after'], now);
-      if (code == 403 &&
-          retry == null &&
-          headers['x-ratelimit-remaining'] != '0') {
+    final headers = response.headers;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final retry = _retrySeconds(headers['retry-after'], now);
+    final exhausted = headers['x-ratelimit-remaining'] == '0';
+    if (code == 403 && retry == null && !exhausted) {
+      if (!await _rateLimitMessage(url, response)) {
         throw const UpdateFailure('GitHub 拒绝访问', '请检查网络或代理设置，或手动查看官方发布页。');
       }
+    } else {
+      await response.stream.listen(null).cancel();
+    }
+    check();
+    if (code == 403 || code == 429) {
       final reset = int.tryParse(headers['x-ratelimit-reset'] ?? '');
-      final wait = retry ?? (reset != null && reset > now ? reset - now : 60);
+      final wait =
+          retry ??
+          ((exhausted || code == 429) && reset != null && reset > now
+              ? reset - now
+              : 60);
       throw UpdateFailure(
         '检查过于频繁',
         'GitHub 已限制请求次数，请稍后重试。',
@@ -268,6 +274,37 @@ class GitHub {
           : missing;
     }
     throw release ? offline : interrupted;
+  }
+
+  // Secondary limits can arrive with primary quota left and no Retry-After.
+  // Inspect only a small API error, never display or log the response body.
+  Future<bool> _rateLimitMessage(
+    Uri url,
+    http.StreamedResponse response,
+  ) async {
+    const limit = 4096;
+    if (url.host != 'api.github.com' || (response.contentLength ?? 0) > limit) {
+      await response.stream.listen(null).cancel();
+      return false;
+    }
+    final data = <int>[];
+    try {
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 2),
+      )) {
+        if (data.length + chunk.length > limit) return false;
+        data.addAll(chunk);
+      }
+      if (jsonDecode(utf8.decode(data)) case {
+        'message': final String message,
+      }) {
+        return message.startsWith('You have exceeded a secondary rate limit') ||
+            message.startsWith('API rate limit exceeded');
+      }
+    } on FormatException {
+      return false;
+    }
+    return false;
   }
 
   int? _retrySeconds(String? value, int now) {
