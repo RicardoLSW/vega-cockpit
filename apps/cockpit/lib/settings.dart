@@ -11,6 +11,7 @@ import 'panel.dart';
 import 'remote.dart';
 import 'skyline.dart';
 import 'status_strip.dart';
+import 'update/sheet.dart';
 
 class Settings extends StatefulWidget {
   const Settings({super.key, required this.session, required this.close});
@@ -485,95 +486,106 @@ class _SettingsState extends State<Settings> {
             child: Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(12),
-                child: _Sheet(title, link.connected ? widget.close : null, [
-                  if (!link.active)
-                    ListenableBuilder(
-                      listenable: screen,
-                      builder: (_, child) =>
-                          Text(screen.frame.message, style: type(14, ice)),
-                    ),
-                  if (link.message.isNotEmpty)
-                    SelectableText(link.message, style: type(15, warn)),
-                  if (link.busy) const LinearProgressIndicator(),
-                  if (link.desktop) ...computer() else ...mobile(),
-                  Row(
-                    children: [
-                      Expanded(child: Text('仪表动效', style: type(14, dim))),
-                      Switch(
-                        key: const ValueKey('instrument-motion'),
-                        value: screen.motion,
-                        onChanged: (v) => setState(() => screen.setMotion(v)),
+                child: _Sheet(
+                  title,
+                  link.connected ? widget.close : null,
+                  link,
+                  [
+                    if (!link.active)
+                      ListenableBuilder(
+                        listenable: screen,
+                        builder: (_, child) =>
+                            Text(screen.frame.message, style: type(14, ice)),
                       ),
-                      if (screen.motion)
-                        TextButton(
-                          onPressed: () => setState(
-                            () => screen.setAmbient(!screen.ambient),
-                          ),
-                          child: Text(
-                            screen.ambient ? '完整动效' : '仅仪表',
-                            style: type(14, ice),
-                          ),
+                    if (link.message.isNotEmpty)
+                      SelectableText(link.message, style: type(15, warn)),
+                    if (link.busy) const LinearProgressIndicator(),
+                    if (link.desktop) ...computer() else ...mobile(),
+                    Row(
+                      children: [
+                        Expanded(child: Text('仪表动效', style: type(14, dim))),
+                        Switch(
+                          key: const ValueKey('instrument-motion'),
+                          value: screen.motion,
+                          onChanged: (v) => setState(() => screen.setMotion(v)),
                         ),
-                    ],
-                  ),
-                  if (screen.reminders case final alerts?)
-                    ListenableBuilder(
-                      listenable: alerts,
-                      builder: (_, _) => Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '本屏中文告警 · 仅离线语音',
-                                  style: type(14, dim),
-                                ),
-                              ),
-                              Switch(
-                                value: alerts.voice,
-                                onChanged: alerts.setVoice,
-                              ),
-                            ],
+                        if (screen.motion)
+                          TextButton(
+                            onPressed: () => setState(
+                              () => screen.setAmbient(!screen.ambient),
+                            ),
+                            child: Text(
+                              screen.ambient ? '完整动效' : '仅仪表',
+                              style: type(14, ice),
+                            ),
                           ),
-                          if (alerts.voiceHint.isNotEmpty)
-                            Text(alerts.voiceHint, style: type(13, warn)),
-                          if (kIsWeb ||
-                              link.appleMobile ||
-                              defaultTargetPlatform ==
-                                  TargetPlatform.android) ...[
+                      ],
+                    ),
+                    if (screen.reminders case final alerts?)
+                      ListenableBuilder(
+                        listenable: alerts,
+                        builder: (_, _) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Row(
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '开火与失速振动 · 支持的设备',
+                                    '本屏中文告警 · 仅离线语音',
                                     style: type(14, dim),
                                   ),
                                 ),
                                 Switch(
-                                  value: alerts.vibration,
-                                  onChanged: alerts.setVibration,
+                                  value: alerts.voice,
+                                  onChanged: alerts.setVoice,
                                 ),
                               ],
                             ),
-                            if (alerts.vibrationHint.isNotEmpty)
-                              Text(alerts.vibrationHint, style: type(13, warn)),
+                            if (alerts.voiceHint.isNotEmpty)
+                              Text(alerts.voiceHint, style: type(13, warn)),
+                            if (kIsWeb ||
+                                link.appleMobile ||
+                                defaultTargetPlatform ==
+                                    TargetPlatform.android) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '开火与失速振动 · 支持的设备',
+                                      style: type(14, dim),
+                                    ),
+                                  ),
+                                  Switch(
+                                    value: alerts.vibration,
+                                    onChanged: alerts.setVibration,
+                                  ),
+                                ],
+                              ),
+                              if (alerts.vibrationHint.isNotEmpty)
+                                Text(
+                                  alerts.vibrationHint,
+                                  style: type(13, warn),
+                                ),
+                            ],
                           ],
-                        ],
+                        ),
+                      ),
+                    Text(
+                      '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。新版配对后可手动操控并管理黑匣子。',
+                      style: type(13, dim),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: license,
+                        child: Text(
+                          '▶  星际公民图标与字体 · 来源与许可',
+                          style: type(14, ice),
+                        ),
                       ),
                     ),
-                  Text(
-                    '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。新版配对后可手动操控并管理黑匣子。',
-                    style: type(13, dim),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: license,
-                      child: Text('▶  星际公民图标与字体 · 来源与许可', style: type(14, ice)),
-                    ),
-                  ),
-                ]),
+                  ],
+                ),
               ),
             ),
           ),
@@ -625,7 +637,8 @@ Widget _proof(String code, int split) => Center(
 );
 
 class _Sheet extends StatelessWidget {
-  const _Sheet(this.title, this.close, this.contents);
+  const _Sheet(this.title, this.close, this.session, this.contents);
+  final Session session;
   final String title;
   final VoidCallback? close;
   final List<Widget> contents;
@@ -646,7 +659,19 @@ class _Sheet extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
               child: Row(
                 children: [
-                  Expanded(child: Text(title, style: type(21))),
+                  Expanded(
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(title, style: type(21)),
+                        TextButton(
+                          onPressed: () => showUpdates(context, session),
+                          child: Text('版本与更新', style: type(14, ice)),
+                        ),
+                      ],
+                    ),
+                  ),
                   if (close != null)
                     IconButton(
                       tooltip: '关闭面板',

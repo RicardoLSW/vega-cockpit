@@ -40,6 +40,20 @@ python3.13 -I scripts/publish.py publish --run "$RUN_ID" --apk signed.apk
 
 `verify` 不写 GitHub。原构建运行的 `SHA256SUMS` 只对应 Windows 和 MK2；签名运行的同名清单才包含签名 APK。待签 APK 单独用 Actions 的 SHA-256 摘要校验。`publish` 重新核对证书、包名、版本码、逐项 APK 内容、同次构建的 Windows 安装器、便携 ZIP、MK2 ZIP、更新说明与摘要，在本机生成含签名 APK 的最终 `SHA256SUMS`，再复核主线和已有标签。缺件、错签、旧版本或已有同版均停止，不覆盖。手动草稿运行只能用 `draft` 代替 `publish`；生成的 Release 草稿不会自动公开。
 
+## 更新信任链
+
+**未配置时只能比较版本，不能安装。** 更新验签与 APK 平台签名、Windows Authenticode 是不同机制。现有发布流程不会创建更新私钥或自动附加签名。首次启用须由维护者在受控离线环境保管独立 Ed25519 密钥，另行审核公钥和引导安装包，不能从待更新的 GitHub Release 取公钥。不要把私钥、密码或真实会话信息放入仓库、参数、日志或工单。
+
+1. 将独立核对的 **32 字节原始公钥的标准 Base64** 固定在 `apps/cockpit/lib/update/release.dart` 的 `releaseKey`（正式构建将其作为 `String.fromEnvironment` 的 `defaultValue` 经评审提交；本机验证可在 Flutter 构建时传 `--dart-define=VEGA_UPDATE_PUBLIC_KEY=…`）。引导版与目标版必须保持同一信任根。没有信任根的旧版本须手动安装受信任引导版。更换信任根也要重新引导。
+2. 核实审批构建、正式 APK 签名和**最终** `SHA256SUMS` 的四项摘要；勿签未经独立核验的下载清单。对原始文件字节做 Ed25519 分离签名，不改换行、无 BOM、不再编码。授权发布时，在同一 `vX.Y.Z` Release 附加 64 字节的 `SHA256SUMS.sig`。可在离线环境用 OpenSSL 3+ 验证（`update-public.pem` 是独立保存的同一公钥的 PEM）：
+
+   ```sh
+   openssl pkeyutl -verify -pubin -inkey update-public.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+   ```
+
+3. 安装版和便携版标记由打包器分别写入。二者只替换本目录内的运行时，使用同一份经签名清单认证的 `VEGA-X.Y.Z-Windows-x64.zip`，不启动 Setup、不改 Inno 卸载记录或安装方式。安装列表中的版本号可能仍为最初 Setup 的版本，请以应用内版本为准。不要在 `data/`、`cockpit-web/` 运行时目录存放个人文件。Android 使用清单中对应版本的签名 APK，并核对本机应用签名和递增版本码。
+4. 在 Windows x64 隔离环境用相邻版本分别验证安装版、便携版：校验期间取消，录制中重试，模拟下载中断、签名或摘要错误、空间不足、无写权限、目标主机启动失败和旧版无法启动。独立更新进程由已验证包中的 `cockpit.exe` 以更新模式启动，不运行采集或共享；旧版退出后才切换文件。新版 Flutter 与 Rust 主机版本一致且界面就绪才确认。恢复未证实时保留 `.vega-update-*/previous` 供修复，勿覆盖用户数据目录。用模拟源检查重启后共享、操控和记录均未开启，再验证 Android 的拒绝、接受和重新打开。
+
 ## 本机打包（仅用于本地验证）
 
 从干净的 Windows x64 检出目录开始。生产入口为 `lib/main.dart`，不要打包 `tool/preview.dart` 或测试入口。

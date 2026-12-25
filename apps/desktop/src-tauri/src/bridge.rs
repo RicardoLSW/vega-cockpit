@@ -21,6 +21,15 @@ use zeroize::Zeroizing;
 enum Request {
     Hello {
         version: u32,
+        #[serde(default)]
+        after_update: bool,
+    },
+    UpdateTicket,
+    CancelUpdate {
+        ticket: String,
+    },
+    CommitUpdate {
+        ticket: String,
     },
     Connect {
         port: u16,
@@ -74,13 +83,28 @@ impl Bridge {
     async fn handle(&mut self, request: Request) -> Result<Value> {
         let host = &self.host;
         if !self.ready {
-            if !matches!(request, Request::Hello { version: 3 }) {
+            let Request::Hello {
+                version: 3,
+                after_update,
+            } = request
+            else {
                 return Err("本机核心版本不兼容");
-            }
+            };
             self.ready = true;
-            let startup = host.switch(Selection::Startup);
+            let startup = host.switch(if after_update {
+                Selection::Disconnect
+            } else {
+                Selection::Startup
+            });
+            let saved = after_update
+                && host
+                    .link
+                    .vault
+                    .as_ref()
+                    .is_some_and(|v| matches!(v.read(), Ok(Some(_))));
             return Ok(
-                json!({"version":3,"vault":host.link.vault.is_some(),"port":startup.as_ref().ok().and_then(|v|v.port),"warning":startup.err()}),
+                json!({"version":3,"build":env!("CARGO_PKG_VERSION"),"saved":saved,
+                "vault":host.link.vault.is_some(),"port":startup.as_ref().ok().and_then(|v|v.port),"warning":startup.err()}),
             );
         }
         match request {
@@ -119,6 +143,9 @@ impl Bridge {
                 }
                 return host.cockpit(self.deck.as_deref(), refresh).await;
             }
+            Request::UpdateTicket => return Ok(json!(host.update_ticket()?)),
+            Request::CancelUpdate { ticket } => host.cancel_update(&ticket),
+            Request::CommitUpdate { ticket } => host.commit_update(&ticket)?,
             Request::Summary => return Ok(json!(host.summary())),
             Request::Addresses => return Ok(json!(lan::lan_addresses()?)),
             Request::Share { address, confirmed } => {

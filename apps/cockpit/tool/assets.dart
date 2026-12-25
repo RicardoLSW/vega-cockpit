@@ -38,6 +38,11 @@ void main() {
     r'<pre>(Copyright \(c\) Cloud Imperium Games[\s\S]*?)</pre>',
   ).firstMatch(html)![1]!;
   Directory('assets').createSync();
+  final version = RegExp(
+    r'^version: (\d+\.\d+\.\d+)\+\d+',
+    multiLine: true,
+  ).firstMatch(File('pubspec.yaml').readAsStringSync())![1]!;
+  File('assets/version.txt').writeAsStringSync(version);
   final license = StringBuffer(
     'CIG StarDeck · tools/sc-icons · 8e7c47f9f8834e31eb4363d9aff0d7fbd1ffc78b\n$notice\n',
   );
