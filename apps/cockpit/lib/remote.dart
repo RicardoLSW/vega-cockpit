@@ -456,6 +456,8 @@ class Session extends ChangeNotifier {
     };
   }
   LocalHost? host;
+  bool afterUpdate = false;
+  String? hostBuild;
   Remote? remote;
   bool vault = false,
       saved = false,
@@ -516,8 +518,12 @@ class Session extends ChangeNotifier {
       sharing = null;
       notifyListeners();
     };
-    final info = await host!.request('hello', {'version': 3}) as Json;
+    final info = await host!.request('hello', {
+      'version': 3,
+      if (afterUpdate) 'after_update': true,
+    }) as Json;
     if (info['version'] != 3) throw const LinkError('主机版本不兼容');
+    if (info['warning'] == null) hostBuild = info['build'] as String?;
     screen.setHistory('manage');
     vault = info['vault'] == true;
     saved = info['port'] != null;

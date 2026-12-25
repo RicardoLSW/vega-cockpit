@@ -7,7 +7,10 @@ environment:
   sdk: ^3.14.4
 
 dependencies:
+  archive: ^4.8.0
   crypto: ^3.0.8
+  cryptography: ^2.9.0
+  ffi: ^2.2.0
   file_selector: ^1.1.0
   flutter:
     sdk: flutter
@@ -15,6 +18,7 @@ dependencies:
   flutter_svg: ^2.6.0
   http: ^1.7.0
   material_ui: ^1.1.0
+  path: ^1.9.1
   shared_preferences: ^2.5.6
   tray_manager: 0.5.2
   web: ^1.1.2

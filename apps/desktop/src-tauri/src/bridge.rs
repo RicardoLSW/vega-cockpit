@@ -21,6 +21,12 @@ use zeroize::Zeroizing;
 enum Request {
     Hello {
         version: u32,
+        #[serde(default)]
+        after_update: bool,
+    },
+    UpdateTicket,
+    CommitUpdate {
+        ticket: String,
     },
     Connect {
         port: u16,
@@ -74,14 +80,21 @@ impl Bridge {
     async fn handle(&mut self, request: Request) -> Result<Value> {
         let host = &self.host;
         if !self.ready {
-            if !matches!(request, Request::Hello { version: 3 }) {
+            let Request::Hello {
+                version: 3,
+                after_update,
+            } = request
+            else {
                 return Err("本机核心版本不兼容");
-            }
+            };
             self.ready = true;
-            let startup = host.switch(Selection::Startup);
-            return Ok(
-                json!({"version":3,"vault":host.link.vault.is_some(),"port":startup.as_ref().ok().and_then(|v|v.port),"warning":startup.err()}),
-            );
+            let startup = host.switch(if after_update {
+                Selection::Disconnect
+            } else {
+                Selection::Startup
+            });
+            return Ok(json!({"version":3,"build":env!("CARGO_PKG_VERSION"),
+                "vault":host.link.vault.is_some(),"port":startup.as_ref().ok().and_then(|v|v.port),"warning":startup.err()}));
         }
         match request {
             Request::Hello { .. } => return Err("已启动"),
@@ -119,6 +132,8 @@ impl Bridge {
                 }
                 return host.cockpit(self.deck.as_deref(), refresh).await;
             }
+            Request::UpdateTicket => return Ok(json!(host.update_ticket()?)),
+            Request::CommitUpdate { ticket } => host.commit_update(&ticket)?,
             Request::Summary => return Ok(json!(host.summary())),
             Request::Addresses => return Ok(json!(lan::lan_addresses()?)),
             Request::Share { address, confirmed } => {

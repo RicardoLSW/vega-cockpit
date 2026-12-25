@@ -1,6 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:archive/archive.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
 import 'package:cockpit/remote.dart';
 import 'package:cockpit/settings.dart';
@@ -129,6 +134,150 @@ void main() {
       expect(original.readAsStringSync(), 'old');
     },
   );
+  test('signed Latest → GitHub CDN → staged helper and runtime; damaged download is refused', () async {
+    final archive = Archive();
+    for (final path in [
+      'cockpit.exe',
+      'vega-host.exe',
+      'data/app.so',
+      'flutter_windows.dll',
+      'cockpit-web/index.html',
+      'data/flutter_assets/assets/version.txt',
+      'vega-edition.txt',
+    ]) {
+      archive.addFile(
+        ArchiveFile.string(
+          path,
+          path.endsWith('version.txt') ? version : 'synthetic',
+        ),
+      );
+    }
+    final zip = ZipEncoder().encode(archive);
+    final signer = Ed25519();
+    final pair = await signer.newKeyPair();
+    final pin = base64Encode((await pair.extractPublicKey()).bytes);
+    final sums = utf8.encode('${sha256.convert(zip)}  $zipName\n');
+    final signature = await signer.sign(sums, keyPair: pair);
+    final source = GitHub(
+      MockClient((request) async {
+        expect(request.url.scheme, 'https');
+        expect(request.headers.containsKey('authorization'), isFalse);
+        if (request.url.host == 'api.github.com') {
+          return http.Response.bytes(utf8.encode(jsonEncode(metadata)), 200);
+        }
+        if (request.url.host == 'github.com') {
+          expect(
+            request.url.path,
+            startsWith('/RicardoLSW/vega-cockpit/releases/download/v$version/'),
+          );
+          return http.Response(
+            '',
+            302,
+            headers: {
+              'location':
+                  'https://release-assets.githubusercontent.com/${request.url.pathSegments.last}',
+            },
+          );
+        }
+        final data = switch (request.url.pathSegments.last) {
+          'SHA256SUMS' => sums,
+          'SHA256SUMS.sig' => signature.bytes,
+          zipName => zip,
+          _ => throw StateError('unexpected request'),
+        };
+        return http.Response.bytes(data, 200);
+      }),
+    );
+    final latest = await source.latest();
+    final manifest = await source.manifest(latest, latest.zip, pin);
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    final stage = root.createTempSync('.vega-update-');
+    File('${stage.path}/SHA256SUMS').writeAsBytesSync(manifest.sums);
+    File('${stage.path}/SHA256SUMS.sig').writeAsBytesSync(manifest.signature);
+    final file = File('${stage.path}/payload');
+    final progress = <int>[];
+    await source
+        .read(
+          source.asset(latest, latest.zip),
+          sizeLimit,
+          progress: (bytes, total) => progress.add(bytes),
+        )
+        .pipe(file.openWrite());
+    expect(progress.last, zip.length);
+    await unpack(stage, version, 'runner', pin: pin);
+    expect(File('${stage.path}/runner/vega-edition.txt').existsSync(), false);
+    file.writeAsBytesSync([1, 2, 3]);
+    await expectLater(
+      unpack(stage, version, 'next', pin: pin),
+      throwsA(same(untrusted)),
+    );
+    expect(Directory('${stage.path}/next').existsSync(), false);
+    file.writeAsBytesSync(zip);
+    await unpack(stage, version, 'next', pin: pin);
+    expect(
+      await swapRuntime(stage, (rollback) async => !rollback),
+      Boot.updated,
+    );
+    source.close();
+    await expectLater(source.latest(), throwsA(same(interrupted)));
+  });
+  test('only runtime paths are allowed; rollback without acknowledgement needs repair', () async {
+    for (final name in [
+      '../cockpit.exe',
+      'data/../../bad',
+      'data/C:file',
+      'data/NUL',
+      'data/hello.',
+      'data/x\\y',
+      'notes',
+      'unins000.exe',
+      '/data/x',
+    ]) {
+      expect(validEntry(name), isFalse, reason: name);
+    }
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    final stage = root.createTempSync('.vega-update-');
+    Directory('${stage.path}/next').createSync();
+    File('${stage.path}/next/cockpit.exe').writeAsStringSync('new');
+    expect(await swapRuntime(stage, (_) async => false), Boot.repair);
+  });
+  test('rate limit, missing release, malformed metadata and oversized payload fail closed', () async {
+    for (final (code, expected) in [
+      (429, '检查过于频繁'),
+      (404, '未找到正式版'),
+      (503, offline.title),
+      (200, invalid.title),
+    ]) {
+      final source = GitHub(
+        MockClient(
+          (_) async =>
+              http.Response('bad', code, headers: {'retry-after': '42'}),
+        ),
+      );
+      await expectLater(
+        source.latest(),
+        throwsA(
+          predicate(
+            (e) =>
+                e is UpdateFailure &&
+                e.title == expected &&
+                (code != 429 || e.wait == 42),
+          ),
+        ),
+      );
+    }
+    final source = GitHub(MockClient((_) async => http.Response('long', 200)));
+    expect(
+      () => source.asset(Release.parse(metadata), 'missing.apk'),
+      throwsA(same(missing)),
+    );
+    await expectLater(
+      source.read(Uri.parse(project), 2).drain<void>(),
+      throwsA(same(untrusted)),
+    );
+  });
   testWidgets('both settings headings expose the update sheet', (tester) async {
     final session = Session();
     for (final active in [false, true]) {
@@ -182,6 +331,122 @@ void main() {
       },
     );
   }
+  testWidgets(
+    'render R4.1 with bundled fonts and verify accessible phase controls',
+    (tester) async {
+      await tester.runAsync(() async {
+        for (final (name, path) in [
+          ('Vega', 'assets/NotoSansCJKsc-Bold.otf'),
+          ('Arimo', 'assets/Arimo.ttf'),
+          ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
+        ]) {
+          await (FontLoader(name)..addFont(rootBundle.load(path))).load();
+        }
+      });
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final boundary = GlobalKey();
+      for (final size in [
+        const Size(390, 844),
+        const Size(1440, 900),
+        const Size(320, 640),
+        const Size(1024, 768),
+      ]) {
+        tester.view.physicalSize = size;
+        for (final phase in [
+          null,
+          Phase.downloading,
+          Phase.success,
+          Phase.repair,
+          Phase.restored,
+          Phase.installing,
+          Phase.restarting,
+        ]) {
+          final pending = Completer<Release>();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: cockpitTheme(),
+                home: Scaffold(
+                  body: MediaQuery(
+                    data: MediaQueryData(
+                      size: size,
+                      disableAnimations: true,
+                      textScaler: TextScaler.linear(
+                        size.width == 320 ? 1.5 : 1,
+                      ),
+                    ),
+                    child: UpdateSheet(
+                      key: UniqueKey(),
+                      current: phase == Phase.success ? version : '3.0.0',
+                      target: Target.installed,
+                      initial: phase == Phase.downloading ? null : phase,
+                      cancel: () {},
+                      run: (update, progress) async {
+                        if (phase == Phase.downloading) {
+                          progress(
+                            Phase.downloading,
+                            version: version,
+                            received: 65000000,
+                            total: 100000000,
+                          );
+                          return pending.future;
+                        }
+                        return Release.parse({
+                          ...metadata,
+                          'body': '- 副屏恢复连接后，保留上次固定的工作站。\n- 临近目的地时，放大量子航行倒计时。\n- 合成演示',
+                        });
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          if (phase == null || phase == Phase.downloading) {
+            await tester.tap(find.text(phase == null ? '仅检查' : '检查并更新'));
+          }
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          if (phase == Phase.downloading) {
+            expect(find.text('取消更新'), findsOneWidget);
+            expect(find.textContaining('65%'), findsOneWidget);
+          }
+          if (phase == Phase.installing || phase == Phase.restarting) {
+            expect(find.byType(TextButton), findsNothing);
+            expect(find.byTooltip('返回'), findsNothing);
+          }
+          expect(tester.takeException(), isNull);
+          if ([null, Phase.downloading, Phase.success].contains(phase)) {
+            final layer =
+                boundary.currentContext!.findRenderObject()
+                    as RenderRepaintBoundary;
+            await tester.runAsync(() async {
+              final image = await layer.toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              image.dispose();
+              final folder = await Directory('build/update-screens')
+                  .create(recursive: true);
+              await File(
+                '${folder.path}/${size.width.toInt()}-${phase?.name ?? 'found'}.png',
+              ).writeAsBytes(bytes!.buffer.asUint8List());
+            });
+          }
+          if (phase == Phase.downloading) {
+            await tester.tap(find.text('取消更新'));
+            pending.complete(Release.parse(metadata));
+            await tester.pump();
+          }
+        }
+      }
+    },
+  );
   testWidgets('cancel discards late responses and duplicates', (tester) async {
     final result = Completer<Release>();
     var count = 0;

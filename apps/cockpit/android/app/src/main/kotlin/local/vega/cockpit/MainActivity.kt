@@ -1,6 +1,10 @@
 package local.vega.cockpit
 
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.FileProvider
+import java.io.File
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.speech.tts.TextToSpeech
@@ -14,6 +18,19 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vega/update")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "directory" -> result.success(updateDir.apply { mkdirs() }.path)
+                    "installed" -> {
+                        val version = updates.getString("expected", null)
+                        updates.edit().remove("expected").apply()
+                        result.success(version)
+                    }
+                    "install" -> install(call.argument("path"), call.argument("version"), result)
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vega/local-alerts")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -22,6 +39,60 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private val updateDir get() = File(cacheDir, "vega-apk")
+    private val updates get() = getSharedPreferences("vega-update", MODE_PRIVATE)
+    private var installer: MethodChannel.Result? = null
+
+    @Suppress("DEPRECATION")
+    private fun install(path: String?, version: String?, result: MethodChannel.Result) {
+        if (installer != null || path == null || version == null) {
+            return result.error("invalid", null, null)
+        }
+        val file = File(path).canonicalFile
+        if (file.name != "update.apk" || file.parentFile?.parentFile != updateDir.canonicalFile) {
+            return result.error("untrusted", null, null)
+        }
+        installer = result
+        // Reading the APK and verifying its signing certificate can be expensive.
+        Thread {
+            val trusted = runCatching {
+                val flags = PackageManager.GET_SIGNATURES
+                val local = packageManager.getPackageInfo(packageName, flags)
+                val apk = packageManager.getPackageArchiveInfo(file.path, flags) ?: return@runCatching false
+                apk.packageName == packageName && apk.versionName == version &&
+                    apk.versionCode > local.versionCode && local.signatures?.size == 1 &&
+                    local.signatures.contentEquals(apk.signatures)
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (installer !== result) return@runOnUiThread
+                if (!trusted || isFinishing || isDestroyed) {
+                    installer = null
+                    return@runOnUiThread result.error("untrusted", null, null)
+                }
+                try {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+                    val intent = Intent(Intent.ACTION_INSTALL_PACKAGE, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                    updates.edit().putString("expected", version).apply()
+                    startActivityForResult(intent, 595)
+                } catch (_: Exception) {
+                    updates.edit().remove("expected").apply()
+                    installer = null
+                    result.error("installer", null, null)
+                }
+            }
+        }.start()
+    }
+
+    @Deprecated("Package installer result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != 595) return super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) updates.edit().remove("expected").apply()
+        installer?.success(resultCode == RESULT_OK)
+        installer = null
     }
 
     private fun speak(text: String?, result: MethodChannel.Result) {

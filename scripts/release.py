@@ -291,7 +291,12 @@ VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato�
         out.mkdir(parents=True)
         shutil.copyfile(SDK_LICENSE, bundle / "SDK-LICENSE.txt")
         (bundle / "首次使用.txt").write_bytes(notes.encode("utf-8-sig"))
+        # Both editions ship the same runtime. Never infer a portable install
+        # from a missing uninstaller or change the edition during an update.
+        edition = bundle / "vega-edition.txt"
+        edition.write_bytes(b"installed-x64")
         build_installer(bundle, out, ver)
+        edition.write_bytes(b"portable-x64")
         with zipfile.ZipFile(out / desktop, "x", zipfile.ZIP_DEFLATED) as z:
             for path in sorted(bundle.rglob("*")):
                 if path.is_file():

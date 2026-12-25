@@ -129,6 +129,7 @@ class PackageNotesTests(unittest.TestCase):
         self.enterContext(patch.object(release, "build_windows", return_value=runtime))
         def installer(bundle, target, ver):
             self.assertTrue((bundle / "SDK-LICENSE.txt").is_file())
+            self.assertEqual((bundle / "vega-edition.txt").read_bytes(), b"installed-x64")
             (target / f"VEGA-{ver}-Windows-x64-Setup.exe").write_bytes(b"installer")
         self.enterContext(patch.object(release, "build_installer", side_effect=installer))
         self.enterContext(patch.object(release, "build_mk2", return_value=(folder, b"notice")))
@@ -146,6 +147,7 @@ class PackageNotesTests(unittest.TestCase):
         with zipfile.ZipFile(out / f"VEGA-{version}-Windows-x64.zip") as archive:
             self.assertTrue({"cockpit.exe", "vega-host.exe", "cockpit-web/index.html"} <= set(archive.namelist()))
             self.assertNotIn("VEGA.exe", archive.namelist())
+            self.assertEqual(archive.read("vega-edition.txt"), b"portable-x64")
         for name in (f"VEGA-{version}-Windows-x64-Setup.exe", f"VEGA-{version}-Android.apk"):
             self.assertIn(name, notes)
         apk = folder / "signed.apk"

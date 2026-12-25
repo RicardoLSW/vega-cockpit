@@ -367,6 +367,9 @@ pub struct Transitions {
     gear: Option<i32>,
 }
 impl Snapshot {
+    pub(crate) fn has_alarm(&self) -> bool {
+        !self.alarms.is_empty()
+    }
     pub fn transitions(&self) -> Transitions {
         let s = &self.state;
         Transitions {

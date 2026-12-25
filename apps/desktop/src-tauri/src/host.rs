@@ -45,6 +45,12 @@ struct Run {
     pending: Vec<Notice>,
     overflow: bool,
     exiting: bool,
+    // Only the private pipe can authorize a restart, never a paired device.
+    update: Option<UpdateTicket>,
+}
+struct UpdateTicket {
+    id: String,
+    devices: Option<(usize, usize, usize)>,
 }
 impl Run {
     fn take_writer(&mut self) -> Option<(Writer, archive::Recording)> {
@@ -86,6 +92,7 @@ impl Run {
         let reset = self.meta["generation"] != batch.generation;
         if reset || status_changed || self.meta["epoch"] != batch.epoch {
             self.actions = None;
+            self.update = None;
         }
         if let Some(list) = batch.actions.take() {
             self.actions = Some(json!(list));
@@ -128,6 +135,9 @@ impl Run {
             sample |= self.session.accept(&frame);
             let snap = &self.session.snapshot;
             let after = snap.transitions();
+            if snap.has_alarm() || before.scene != after.scene {
+                self.update = None;
+            }
             if before.scene != after.scene {
                 self.overflow |= !self.pending.is_empty();
                 self.pending.clear();
@@ -204,17 +214,50 @@ impl Host {
         self.lan.stop();
         self.display.stop();
     }
+    fn update_allowed(run: &Run) -> Result<()> {
+        if run.exiting {
+            return Err("正在退出");
+        }
+        if run.writer.is_some() {
+            return Err("黑匣子正在记录，请先在 09 停止记录，再重新发起更新");
+        }
+        if run.session.snapshot.has_alarm() {
+            return Err("当前有实时告警，请处理后重新发起更新");
+        }
+        Ok(())
+    }
+    pub(crate) fn update_ticket(&self) -> Result<String> {
+        let mut run = self.run.lock().unwrap();
+        Self::update_allowed(&run)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        run.update = Some(UpdateTicket {
+            id: id.clone(),
+            devices: self.lan.summary(),
+        });
+        Ok(id)
+    }
+    pub(crate) fn commit_update(&self, ticket: &str) -> Result<()> {
+        self.reset(true, Some(ticket))
+    }
     pub fn reload(&self) {
-        if let Err(err) = self.reset(false) {
+        if let Err(err) = self.reset(false, None) {
             eprintln!("{err}");
         }
     }
     pub fn shutdown(&self) -> Result<()> {
-        self.reset(true)
+        self.reset(true, None)
     }
-    fn reset(&self, exit: bool) -> Result<()> {
+    fn reset(&self, exit: bool, ticket: Option<&str>) -> Result<()> {
         let _guard = self.recording_gate.lock().unwrap();
         let mut run = self.run.lock().unwrap();
+        // Final check and shutdown share the writer gate with remote Start.
+        if let Some(id) = ticket {
+            let pending = run.update.take();
+            Self::update_allowed(&run)?;
+            if !pending.is_some_and(|t| t.id == id && t.devices == self.lan.summary()) {
+                return Err("连接、告警或记录状态已变化，请重新发起更新");
+            }
+        }
         run.exiting |= exit;
         if let Some(task) = run.pump.take() {
             task.abort();
@@ -295,6 +338,7 @@ impl Host {
                 }
                 if !recording {
                     let (writer, ready) = Writer::start(dir.to_owned(), &run.session.snapshot)?;
+                    run.update = None;
                     run.writer = Some(writer);
                     drop(permit);
                     drop(run);

@@ -6,14 +6,19 @@ import 'panel.dart';
 import 'remote.dart';
 import 'settings.dart';
 import 'skyline.dart';
+import 'update/sheet.dart';
+import 'update/web_update.dart'
+    if (dart.library.io) 'update/native_update.dart'
+    as updates;
 
-void main() {
+void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MainApp());
+  if (!updates.startHelper(args)) runApp(MainApp(args: args));
 }
 
 class MainApp extends StatefulWidget {
-  const MainApp({super.key, this.session});
+  const MainApp({super.key, this.session, this.args = const []});
+  final List<String> args;
   final Session? session;
   @override
   State<MainApp> createState() => _AppState();
@@ -81,7 +86,18 @@ class _AppState extends State<MainApp> {
             onHide: () => session.visibility(false),
             onShow: () => session.visibility(true),
           );
-    unawaited(session.run(session.startup));
+    session.afterUpdate = updates.isTrial(widget.args);
+    unawaited(_start());
+  }
+
+  Future<void> _start() async {
+    await session.run(session.startup);
+    if (!mounted) return;
+    final result = await updates.afterBoot(widget.args, session);
+    final overlay = navigator.currentState?.overlay?.context;
+    if (result != null && overlay != null && overlay.mounted) {
+      await showUpdates(overlay, session, initial: result);
+    }
   }
 
   @override
