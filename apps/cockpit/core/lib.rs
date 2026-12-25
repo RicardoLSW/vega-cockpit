@@ -101,6 +101,9 @@ impl Client {
             notices.extend_from_slice(&snapshot.notices);
         }
         let mut frame = self.session.snapshot.public_input();
+        if let Some(detail) = batch.link_detail {
+            frame["linkDetail"] = json!(detail);
+        }
         frame["notices"] = json!(notices);
         frame["noticeGap"] = json!(gap);
         frame["deck"] = self.deck.view(batch.epoch, Instant::now());

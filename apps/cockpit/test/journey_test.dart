@@ -61,6 +61,63 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('a remote connection failure explains what to check on a phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()..setMotion(false);
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    for (final (detail, title, hint) in [
+      ('refused', '拒绝连接', 'External'),
+      ('timeout', '连接超时', '防火墙'),
+      ('permission', '网络访问受限', '本地网络'),
+      ('unreachable', '无法连接游戏电脑', 'IPv4'),
+      ('unavailable', '遥测服务暂不可用', 'Game Telemetry'),
+      ('first_frame_timeout', '首帧超时', '主菜单'),
+      ('waiting_frame', '等待首帧', '主菜单'),
+    ]) {
+      model.receive({
+        'status': detail == 'waiting_frame' ? 'connecting' : 'disconnected',
+        'linkDetail': detail,
+      });
+      await tester.pump();
+      expect(find.textContaining(title), findsOneWidget);
+      expect(find.textContaining(hint), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    model.receive({'status': 'disconnected', 'linkDetail': 'untrusted'});
+    await tester.pump();
+    expect(find.textContaining('untrusted'), findsNothing);
+    expect(find.textContaining('连接中断'), findsOneWidget);
+  });
+  testWidgets('connection settings replace the retry hint on recovery', (
+    tester,
+  ) async {
+    final session = Peripheral()..active = true;
+    addTearDown(session.dispose);
+    session.screen.receive({'status': 'disconnected', 'linkDetail': 'refused'});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Settings(session: session, close: () {}),
+      ),
+    );
+    expect(find.textContaining('拒绝连接'), findsOneWidget);
+    expect(find.textContaining('External'), findsOneWidget);
+    session.screen.receive({
+      'status': 'connected',
+      'state': {'time': 1},
+    });
+    await tester.pump();
+    expect(find.textContaining('External'), findsNothing);
+    expect(find.textContaining('游戏已直连'), findsOneWidget);
+  });
   testWidgets('restored PC connects without extra authorization or sharing', (
     tester,
   ) async {

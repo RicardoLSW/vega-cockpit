@@ -562,9 +562,13 @@ class _Station extends StatelessWidget {
             children: [
               glyph('warn', 42, warn),
               const SizedBox(height: 16),
-              Text(f.message, style: type(20)),
+              Text(f.message, style: type(20), textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              Text('实时读数已清除 · 请检查游戏或等待新帧', style: type(14, dim)),
+              Text(
+                f.linkHint ?? '实时读数已清除 · 请检查游戏或等待新帧',
+                style: type(14, dim),
+                textAlign: TextAlign.center,
+              ),
             ],
           ),
         ),

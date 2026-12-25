@@ -79,7 +79,6 @@ fn direct_ffi_reads_and_actions_are_gesture_only() {
     }
     assert!(connect("127.0.0.1", 80)["error"].is_string());
     assert!(request(json!({"op":"share"}))["error"].is_string());
-    assert!(connect("127.0.0.1", mock.addr().port())["error"].is_null());
     let wait = |ready: fn(&Value) -> bool| {
         let start = Instant::now();
         loop {
@@ -92,7 +91,27 @@ fn direct_ffi_reads_and_actions_are_gesture_only() {
             }
         }
     };
+    let closed_port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    assert!(connect("127.0.0.1", closed_port)["error"].is_null());
+    let refused = wait(|f| f["status"] == "disconnected");
+    assert_eq!(refused["linkDetail"], "refused");
+    assert!(refused["deck"]["ticket"].is_null());
+
+    let unavailable = rt.block_on(async { MockServer::builder().abort().start().await });
+    assert!(connect("127.0.0.1", unavailable.addr().port())["error"].is_null());
+    let reply = wait(|f| f["status"] == "disconnected");
+    assert_eq!(reply["linkDetail"], "unavailable");
+    assert!(!reply.to_string().contains("mock server"));
+    request(json!({"op":"disconnect"}));
+    rt.block_on(unavailable.shutdown());
+
+    assert!(connect("127.0.0.1", mock.addr().port())["error"].is_null());
     let frame = wait(|f| f["deck"]["state"] == "ready");
+    assert!(frame["linkDetail"].is_null());
     assert_eq!(frame["state"]["pilot"], true);
     assert_eq!(mock.counters().trigger_calls.len(), 0);
     let tap = json!({"op":"action","command":{"name":"v_lights","hold":0,"ticket":frame["deck"]["ticket"]}});

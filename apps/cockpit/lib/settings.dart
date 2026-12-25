@@ -99,12 +99,15 @@ class _SettingsState extends State<Settings> {
     ] else
       ListenableBuilder(
         listenable: link.screen,
-        builder: (_, _) => Text(
-          link.screen.frame.state.isEmpty
-              ? link.screen.frame.message
-              : '游戏已直连 · 本屏样本 #${link.screen.samples}',
-          style: type(15),
-        ),
+        builder: (_, _) {
+          final frame = link.screen.frame;
+          return Text(
+            frame.state.isEmpty
+                ? [frame.message, ?frame.linkHint].join('\n')
+                : '游戏已直连 · 本屏样本 #${link.screen.samples}',
+            style: type(15),
+          );
+        },
       ),
     Wrap(
       spacing: 9,
