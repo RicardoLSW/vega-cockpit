@@ -142,7 +142,6 @@ void main() {
       'vega-host.exe',
       'data/app.so',
       'flutter_windows.dll',
-      'cockpit-web/index.html',
       'data/flutter_assets/assets/version.txt',
       'vega-edition.txt',
     ]) {
@@ -234,6 +233,8 @@ void main() {
       'notes',
       'unins000.exe',
       '/data/x',
+      'cockpit-web',
+      'cockpit-web/index.html',
     ]) {
       expect(validEntry(name), isFalse, reason: name);
     }
@@ -564,8 +565,20 @@ void main() {
       }
     },
   );
+  test('standalone targets exclude Web and removed sharing', () {
+    expect(Target.values.map((t) => t.name), [
+      'installed',
+      'portable',
+      'unknown',
+      'android',
+      'ios',
+    ]);
+    expect(File('lib/update/web_update.dart').existsSync(), isFalse);
+    final source = File('lib/update/sheet.dart').readAsStringSync();
+    expect(source, isNot(contains('web_update')));
+  });
   testWidgets(
-    'missing notes, write denial, retry cooldown and Web never imply success',
+    'missing notes, write denial and retry cooldown never imply success',
     (tester) async {
       var calls = 0;
       Future<Release> run(bool update, Progress progress) async {
@@ -575,23 +588,19 @@ void main() {
         return Release.parse({...metadata, 'body': null});
       }
 
-      Future<void> show(Target target) => tester.pumpWidget(
+      await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: UpdateSheet(
               key: UniqueKey(),
               current: '3.0.0',
-              target: target,
+              target: Target.installed,
               run: run,
               cancel: () {},
             ),
           ),
         ),
       );
-      await show(Target.web);
-      expect(find.text('随 Windows 主机更新'), findsOneWidget);
-      expect(find.text('检查并更新'), findsNothing);
-      await show(Target.installed);
       await tester.tap(find.text('检查并更新'));
       await tester.pumpAndSettle();
       expect(find.text(noAccess.title), findsOneWidget);
@@ -608,6 +617,89 @@ void main() {
       expect(find.text('此版本未提供更新说明。'), findsOneWidget);
       expect(calls, 3);
       expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets('update copy has no Web, sharing or read-only after restore', (
+    tester,
+  ) async {
+    const removed = ['Web', '网页', '浏览器', '/v3/', '共享', '副屏', '只读'];
+    for (final target in Target.values) {
+      for (final phase in [
+        null,
+        Phase.checking,
+        Phase.downloading,
+        Phase.verifying,
+        Phase.installing,
+        Phase.restarting,
+        Phase.system,
+        Phase.success,
+        Phase.restored,
+        Phase.repair,
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: UpdateSheet(
+                key: UniqueKey(),
+                current: '3.0.0',
+                target: target,
+                initial: phase,
+                run: (update, progress) async => Release.parse(metadata),
+                cancel: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        for (final text
+            in tester
+                .widgetList<Text>(find.byType(Text))
+                .map((widget) => widget.data ?? '')) {
+          for (final word in removed) {
+            expect(
+              text,
+              isNot(contains(word)),
+              reason: '$target $phase: $text',
+            );
+          }
+        }
+      }
+    }
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+    'Windows and Android success copy describes standalone reconnect',
+    (tester) async {
+      for (final target in [
+        Target.installed,
+        Target.portable,
+        Target.android,
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: UpdateSheet(
+                key: UniqueKey(),
+                current: version,
+                target: target,
+                initial: Phase.success,
+                run: (update, progress) async => Release.parse(metadata),
+                cancel: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final copy = tester
+            .widgetList<Text>(find.byType(Text))
+            .map((widget) => widget.data ?? '')
+            .join('\n');
+        expect(copy, isNot(contains('手动开启共享')));
+        expect(copy, isNot(contains('副屏')));
+        if (target == Target.android) {
+          expect(copy, isNot(contains('Windows 主机')));
+        }
+      }
     },
   );
   testWidgets('cancel discards late responses and duplicates', (tester) async {

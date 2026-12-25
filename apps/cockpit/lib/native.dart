@@ -3,9 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -13,45 +10,9 @@ import 'model.dart';
 
 bool get desktop => Platform.isWindows;
 
-const _vault = FlutterSecureStorage(
-  iOptions: IOSOptions(
-    accessibility: KeychainAccessibility.unlocked_this_device,
-  ),
-);
-const _connectionKey = 'vega.display.v1';
-Future<String?> readConnection() => _vault.read(key: _connectionKey);
-Future<void> writeConnection(String? value) => value == null
-    ? _vault.delete(key: _connectionKey)
-    : _vault.write(key: _connectionKey, value: value);
-
 const _alerts = MethodChannel('vega/local-alerts');
 Future<bool> output(String method, Object? value) async =>
     await _alerts.invokeMethod<bool>(method, value) ?? false;
-
-bool trustFailure(Object error) => error is TlsException;
-http.Client client(List<int> ca) {
-  // Trust only the root transferred by the player, never an unverified leaf.
-  // The host exports DER. The Dart 3.14 iOS simulator also needs PEM,
-  // despite the DER-only note in SecurityContext's documentation.
-  final lines = RegExp('.{1,64}')
-      .allMatches(base64Encode(ca))
-      .map((m) => m[0])
-      .join('\n');
-  final pem = ascii.encode(
-    '-----BEGIN CERTIFICATE-----\n$lines\n-----END CERTIFICATE-----\n',
-  );
-  final trust = SecurityContext(withTrustedRoots: false);
-  try {
-    trust.setTrustedCertificatesBytes(pem);
-  } on TlsException {
-    throw const LinkError('无法导入证书 · 请重新选择电脑导出的 .cer 文件');
-  }
-  return IOClient(
-    HttpClient(context: trust)
-      ..connectionTimeout = const Duration(seconds: 5)
-      ..findProxy = (_) => 'DIRECT',
-  );
-}
 
 Future<LocalHost> startHost(ScreenModel model) async {
   await windowManager.ensureInitialized();
@@ -103,8 +64,6 @@ class PipeHost implements LocalHost {
   DesktopTray? _tray;
   Future<void> _pending = Future.value();
   bool _closed = false;
-  @override
-  void Function()? stopped;
   @override
   void summary(String text) => _tray?.update(text);
 
@@ -208,8 +167,6 @@ class DesktopTray with WindowListener, TrayListener {
         Menu(
           items: [
             MenuItem(key: 'show', label: '恢复座舱'),
-            MenuItem(key: 'devices', label: '已连接设备'),
-            MenuItem(key: 'stop', label: '停止全部共享'),
             MenuItem(key: 'exit', label: '彻底退出 VEGA'),
           ],
         ),
@@ -300,16 +257,6 @@ class DesktopTray with WindowListener, TrayListener {
     switch (menuItem.key) {
       case 'show':
         await restore();
-      case 'devices':
-        await restore();
-        if (!closing) model.openDevices?.call();
-      case 'stop':
-        try {
-          await host.request('stop');
-          host.stopped?.call();
-        } catch (_) {
-          await restore();
-        }
       case 'exit':
         beginExit();
         try {

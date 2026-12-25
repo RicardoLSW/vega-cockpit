@@ -36,7 +36,7 @@ jobs:
           mk2=true
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             shared=(.github/workflows scripts/release.py)
-            if git diff --quiet --no-renames "$PR_BASE" HEAD -- "${shared[@]}" apps/desktop/src-tauri apps/desktop/web apps/desktop/stations.json; then
+            if git diff --quiet --no-renames "$PR_BASE" HEAD -- "${shared[@]}" apps/desktop/src-tauri apps/desktop/web apps/desktop/stations.json apps/cockpit/core apps/cockpit/hook; then
               rust=false
             fi
             if git diff --quiet --no-renames "$PR_BASE" HEAD -- "${shared[@]}" integrations/stream-deck packages/action-catalog; then
@@ -86,6 +86,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMPONENTS: ${{ steps.scope.outputs.components }}
         run: python -I -X utf8 scripts/release.py fetch --scope "$COMPONENTS" --inputs "$RUNNER_TEMP/vega-inputs"
+      - name: Verify the independent mobile core against the official mock
+        if: steps.scope.outputs.components == 'rust' || steps.scope.outputs.components == 'both'
+        shell: pwsh
+        working-directory: apps/cockpit/core
+        run: |
+          # The preceding fetch verifies the archive against the pinned SHA-256.
+          $compiler = Join-Path $env:RUNNER_TEMP 'vega-protoc'
+          Expand-Archive -Path "$env:RUNNER_TEMP/vega-inputs/protoc-32.1-win64/protoc-32.1-win64.zip" -DestinationPath $compiler
+          $env:PROTOC = Join-Path $compiler 'bin/protoc.exe'
+          "PROTOC=$env:PROTOC" >> $env:GITHUB_ENV
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
       - name: Check affected components without release packaging
         if: github.event_name == 'pull_request' && steps.scope.outputs.components != 'none'
         env:
@@ -112,6 +127,8 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
+          rustup target add armv7-linux-androideabi aarch64-linux-android x86_64-linux-android
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (!(Test-Path "$env:JAVA_HOME_17_X64\bin\java.exe")) { throw 'JDK 17 required' }
           "JAVA_HOME=$env:JAVA_HOME_17_X64" >> $env:GITHUB_ENV
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
@@ -142,7 +159,7 @@ jobs:
           # errors from Android plugins without changing local developer builds.
           $env:GRADLE_OPTS = "$env:GRADLE_OPTS -Dorg.gradle.project.kotlin.incremental=false"
           flutter build apk --release --no-pub --target lib/main.dart
-      - name: Test Rust and build offline web, Windows x64 and MK2 packages
+      - name: Test Rust and build Windows x64 and MK2 packages
         if: github.event_name != 'pull_request'
         id: package
         run: |

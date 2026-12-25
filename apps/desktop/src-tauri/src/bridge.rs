@@ -2,7 +2,6 @@
 use crate::{
     credentials,
     host::Host,
-    lan,
     telemetry::{Deck, Gesture},
     Selection,
 };
@@ -10,8 +9,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, Read, Write},
-    net::Ipv4Addr,
-    path::PathBuf,
     sync::Arc,
 };
 use zeroize::Zeroizing;
@@ -52,26 +49,10 @@ enum Request {
         refresh: bool,
     },
     Summary,
-    Addresses,
-    Share {
-        address: Ipv4Addr,
-        confirmed: bool,
-    },
-    Devices {
-        id: String,
-        action: String,
-        device: Option<String>,
-        panel: Option<String>,
-    },
-    Certificate {
-        id: String,
-    },
-    Stop,
     Quit,
 }
 struct Bridge {
     host: Arc<Host>,
-    dir: PathBuf,
     ready: bool,
     deck: Option<Arc<Deck>>,
 }
@@ -93,6 +74,7 @@ impl Bridge {
             } else {
                 Selection::Startup
             });
+            self.deck = host.local_deck();
             let saved = after_update
                 && host
                     .link
@@ -118,14 +100,14 @@ impl Bridge {
                     remember,
                     armed: manual,
                 })?;
-                self.deck = host.local_deck(manual);
+                self.deck = host.local_deck();
             }
             Request::Saved { manual } => {
                 host.switch(Selection::Saved { armed: manual })?;
-                self.deck = host.local_deck(manual);
+                self.deck = host.local_deck();
             }
             Request::Action { command } => {
-                let owner = self.deck.as_ref().ok_or("请在电脑主动连接游戏")?;
+                let owner = self.deck.as_ref().ok_or("未连接游戏")?;
                 return Ok(Deck::submit(Arc::downgrade(owner), command).await);
             }
             Request::Forget => host.link.forget()?,
@@ -135,7 +117,7 @@ impl Bridge {
             }
             Request::Read { refresh } => {
                 if refresh && self.deck.is_some() {
-                    self.deck = host.local_deck(true);
+                    self.deck = host.local_deck();
                 }
                 return host.cockpit(self.deck.as_deref(), refresh).await;
             }
@@ -143,34 +125,6 @@ impl Bridge {
             Request::CancelUpdate { ticket } => host.cancel_update(&ticket),
             Request::CommitUpdate { ticket } => host.commit_update(&ticket)?,
             Request::Summary => return Ok(json!(host.summary())),
-            Request::Addresses => return Ok(json!(lan::lan_addresses()?)),
-            Request::Share { address, confirmed } => {
-                return Ok(json!(
-                    lan::open(
-                        &host.lan,
-                        address,
-                        confirmed,
-                        self.dir.join("display-tls"),
-                        self.deck.as_deref(),
-                        Arc::downgrade(host)
-                    )
-                    .await?
-                ))
-            }
-            Request::Devices {
-                id,
-                action,
-                device,
-                panel,
-            } => return Ok(json!(lan::manage(&host.lan, id, action, device, panel)?)),
-            Request::Certificate { id } => {
-                return Ok(json!(lan::export(
-                    &host.lan,
-                    id,
-                    dirs::download_dir().ok_or("下载目录不可用")?
-                )?))
-            }
-            Request::Stop => host.stop_sharing(),
             Request::Quit => host.shutdown()?,
         }
         Ok(Value::Null)
@@ -187,7 +141,6 @@ pub fn run() -> io::Result<()> {
     let host = Host::new(credentials::for_dir(&dir));
     let mut bridge = Bridge {
         host: host.clone(),
-        dir,
         ready: false,
         deck: None,
     };

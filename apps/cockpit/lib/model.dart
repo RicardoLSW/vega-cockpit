@@ -8,7 +8,6 @@ abstract interface class LocalHost {
   Future<dynamic> request(String op, [Json args = const {}]);
   Future<void> quit();
   void summary(String text);
-  void Function()? stopped;
 }
 
 class LinkError implements Exception {
@@ -23,13 +22,13 @@ const stations = {
   'perf': '性能',
 };
 const links = {
-  'connecting': '正在连接本机',
+  'connecting': '正在连接游戏',
   'connected': '实时',
   'stale': '遥测断流 · 等待重连',
   'limited': '连接限频 · 等待重连',
   'disconnected': '连接中断 · 正在重连',
   'reconnecting': '正在重连',
-  'unauthenticated': '口令失效 · 请在电脑重新连接',
+  'unauthenticated': '口令失效 · 请重新输入游戏遥测口令',
   'incompatible': '协议不兼容 · 请核对 SDK 版本',
 };
 
@@ -303,7 +302,6 @@ class ScreenModel extends ChangeNotifier {
 
   WindowActions? window;
   Future<bool> Function()? confirmTray;
-  VoidCallback? openDevices;
   final live = LiveReadings();
   Frame frame = const Frame('未连接');
   String? pinned;

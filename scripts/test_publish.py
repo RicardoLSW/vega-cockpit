@@ -74,6 +74,39 @@ class PullRequestChecks(unittest.TestCase):
                 self.assertEqual(deck.called, mk2)
                 build.assert_not_called()
 
+    def test_windows_bundle_builds_only_windows_without_web_client(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cockpit = root / "cockpit"
+        source = cockpit / "build/windows/x64/runner/Release"
+        (source / "data/flutter_assets/assets").mkdir(parents=True)
+        pe = bytearray(0x100)
+        pe[0:2] = b"MZ"
+        pe[0x3C:0x40] = (0x80).to_bytes(4, "little")
+        pe[0x80:0x86] = b"PE\x00\x00\x64\x86"
+        for name in ("cockpit.exe", "vega-host.exe"):
+            (source / name).write_bytes(bytes(pe))
+        (source / "flutter_windows.dll").write_bytes(b"dll")
+        (source / "data/app.so").write_bytes(b"aot")
+        (source / "data/icudtl.dat").write_bytes(b"icu")
+        (source / "data/flutter_assets/assets/SDK-LICENSE.txt").write_text("license", encoding="utf8")
+        work = root / "work"
+        work.mkdir()
+        calls = []
+        with (
+            patch.object(release, "COCKPIT", cockpit),
+            patch.object(release, "check_windows", return_value={}),
+            patch("shutil.which", return_value="/fake/flutter"),
+            patch("subprocess.run", side_effect=lambda command, **_: calls.append(command)),
+        ):
+            bundle = release.build_windows(root / "protoc.zip", work)
+        self.assertEqual(calls, [[
+            "/fake/flutter", "build", "windows", "--release", "--no-pub", "--target", "lib/main.dart",
+        ]])
+        self.assertTrue((bundle / "cockpit.exe").is_file())
+        self.assertTrue((bundle / "vega-host.exe").is_file())
+        self.assertTrue((bundle / "data/app.so").is_file())
+        self.assertFalse((bundle / "cockpit-web").exists())
+
     def test_full_build_and_mk2_check_reject_each_tampered_input(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         digests = {}
@@ -122,7 +155,7 @@ class PackageNotesTests(unittest.TestCase):
         runtime.mkdir()
         for name in ("StarDeck-MK2-ZH-Yellow-v1.1.streamDeckProfile", "StarDeck-MK2-ZH-Guide.png"):
             (folder / name).write_bytes(b"fixture")
-        for name in ("cockpit.exe", "vega-host.exe", "cockpit-web/index.html", "data/app.so"):
+        for name in ("cockpit.exe", "vega-host.exe", "data/app.so"):
             (runtime / name).parent.mkdir(exist_ok=True)
             (runtime / name).write_bytes(b"fixture")
         self.enterContext(patch.object(release, "checked_inputs", return_value=(None, None, None)))
@@ -138,6 +171,10 @@ class PackageNotesTests(unittest.TestCase):
         self.assertTrue(notes.startswith(f"## 本次更新（v{version}）\n\n- "))
         changes = (release.ROOT / "releases" / f"v{version}.md").read_text(encoding="utf-8-sig").strip()
         self.assertIn(f"\n\n{changes}\n\n## 下载与安装", notes)
+        for expected in ("Windows", "Android", "iOS", "直接连接游戏遥测", "记住口令"):
+            self.assertIn(expected, notes)
+        for removed in ("Web", "浏览器", "/v3/", "共享", "副屏"):
+            self.assertNotIn(removed, notes.split("## 下载与安装", 1)[1])
         for package in ("Windows-x64", "StreamDeck-MK2"):
             name = f"VEGA-{version}-{package}.zip"
             self.assertIn(name, notes)
@@ -145,8 +182,9 @@ class PackageNotesTests(unittest.TestCase):
                 self.assertEqual(archive.read("首次使用.txt").decode("utf-8-sig"), notes)
 
         with zipfile.ZipFile(out / f"VEGA-{version}-Windows-x64.zip") as archive:
-            self.assertTrue({"cockpit.exe", "vega-host.exe", "cockpit-web/index.html"} <= set(archive.namelist()))
+            self.assertTrue({"cockpit.exe", "vega-host.exe"} <= set(archive.namelist()))
             self.assertNotIn("VEGA.exe", archive.namelist())
+            self.assertFalse(any(name.startswith("cockpit-web") for name in archive.namelist()))
             self.assertEqual(archive.read("vega-edition.txt"), b"portable-x64")
         for name in (f"VEGA-{version}-Windows-x64-Setup.exe", f"VEGA-{version}-Android.apk"):
             self.assertIn(name, notes)
@@ -310,6 +348,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(command[:4], [publish.GH, "release", "create", "v2.1.10"])
         self.assertEqual(command[command.index("--target") + 1], SHA)
         self.assertEqual(command[command.index("--notes") + 1], self.notes)
+        title = command[command.index("--title") + 1]
+        self.assertIn("Windows x64 + Android", title)
+        self.assertNotIn("Web", title)
         assets = {p.name: p.read_bytes() for p in command if isinstance(p, Path)}
         self.assertEqual(len(assets), 5)
         self.assertNotIn(self.unsigned, assets)

@@ -41,7 +41,7 @@ def init_bridge(page, script):
             owner.generation = batch.generation;
             for (const frame of frames) owner.accept(frame);
             const {state, alarms, history, log, stats, view, trip, incident, dropped} = owner;
-            const flags = {recording, sharing: false, lan: false, error: null};
+            const flags = {recording, error: null};
             if (window.delayReads) await new Promise((resolve, reject) => {
               window.releaseRead = (fail) => {
                 delete window.releaseRead;
@@ -348,7 +348,6 @@ def remembered_link(page):
     page.fill('#port', '41234')
     page.fill('#secret', 'synthetic-only')
     page.check('#rememberLink')
-    page.check('#armed')
     page.click('#connect')
     expect(dialog).to_be_hidden()
     assert not page.evaluate("[document.body.innerText, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].some(x => x.includes('synthetic-only'))")
@@ -357,7 +356,7 @@ def remembered_link(page):
     expect(dialog).to_be_hidden()
     page.click('#linkButton')
     expect(page.locator('#endpoint')).to_have_text('127.0.0.1:41234')
-    expect(page.locator('#armed')).not_to_be_checked()
+    expect(page.locator('#armed')).to_have_count(0)
     expect(page.locator('#secret')).to_have_value('')
     page.click('#disconnect')
     page.click('#linkButton')
@@ -731,7 +730,6 @@ def customize_overview(page):
     page.click('#cancelOverview')
     page.click('#linkButton')
     page.fill('#secret', 'test-only')
-    page.check('#armed')
     page.click('#connect')
     expect(page.locator('#connectionDialog')).to_be_hidden()
     expect(task).to_contain_text('医疗物资')
@@ -828,7 +826,6 @@ def exercise(page):
     expect(page.locator('#scene, #offline, #mk2Toggle')).to_have_count(0)
     assert page.evaluate('calls') == ['source']  # Native startup lookup only, no game or frames.
     page.fill('#secret', 'test-only')
-    page.check('#armed')
     page.click('#connect')
     expect(page.locator('#connectionDialog')).to_be_hidden()
     buttons = page.locator('nav button[data-view]')

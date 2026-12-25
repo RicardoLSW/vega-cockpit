@@ -102,19 +102,13 @@ install(CODE "
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
-# Bundle one stdio host, not the legacy Tauri window. Build the offline web
-# target first so Flutter is never recursively invoked under its own lock.
+# Bundle the local stdio core, not the legacy Tauri window.
 set(VEGA_CORE "${CMAKE_CURRENT_SOURCE_DIR}/../../desktop/src-tauri")
-set(VEGA_WEB "${CMAKE_CURRENT_SOURCE_DIR}/../build/web")
-if(NOT EXISTS "${VEGA_WEB}/flutter_bootstrap.js")
-  message(FATAL_ERROR "Run flutter build web --no-web-resources-cdn --base-href /v3/ first")
-endif()
 add_custom_target(vega_host ALL
   COMMAND cargo build --locked --release --bin vega-host --manifest-path "${VEGA_CORE}/Cargo.toml" --target-dir "${VEGA_CORE}/target"
   VERBATIM)
 add_dependencies(${BINARY_NAME} vega_host)
 install(FILES "${VEGA_CORE}/target/release/vega-host.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
-install(DIRECTORY "${VEGA_WEB}/" DESTINATION "${CMAKE_INSTALL_PREFIX}/cockpit-web" COMPONENT Runtime)
 
 # Install the AOT library on non-Debug builds only.
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

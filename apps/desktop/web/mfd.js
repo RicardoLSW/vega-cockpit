@@ -155,8 +155,6 @@
     idle: "未连接游戏",
   };
   const invoke = window.__TAURI_INTERNALS__?.invoke;
-  const remote = !invoke && document.documentElement.hasAttribute("data-lan");
-  const token = !remote && !invoke && /^#[a-f0-9]{32}$/.test(location.hash) ? location.hash.slice(1) : null;
   // Localized presentation only. Never generate an executable key from this metadata alone.
   const catalog = JSON.parse($("catalog").textContent);
   const buttons = new Map(Object.entries(catalog.feedback));
@@ -166,8 +164,8 @@
   let actionPage = 0,
     review = null;
   const actionReview = $("actionReview");
-  let source = token || remote ? "mirror" : "idle",
-    status = source === "mirror" ? "connecting" : "idle",
+  let source = "idle",
+    status = "idle",
     session = new Session(),
     actions = [],
     armed = false,
@@ -178,7 +176,6 @@
     editing = false,
     first = null,
     pending = false,
-    sharing = false,
     hiddenByHost = false,
     suspended = false,
     visibility = 0,
@@ -209,7 +206,6 @@
     $("toast").hidden = false;
     timer = setTimeout(() => ($("toast").hidden = true), 3200);
   }
-  if (remote) delete views.deck;
   const nav = document.querySelector("nav");
   nav.innerHTML = Object.entries(views)
     .map(
@@ -221,7 +217,6 @@
   function navigate(key) {
     if (key != null && !Object.hasOwn(views, key)) return;
     pin = key;
-    if (remote) remember("lanPanel", key);
     render();
   }
   nav.onclick = (e) => {
@@ -235,8 +230,6 @@
       e.ctrlKey ||
       e.altKey ||
       e.metaKey ||
-      $("devices").open ||
-      $("join").open ||
       $("preferences").open ||
       actionReview.open ||
       $("overviewEditor").open ||
@@ -276,13 +269,12 @@
     $("savedLink").hidden = state === "off";
     $("savedStatus").textContent =
       {
-        saved: "已记住口令和端口，下次启动时只读连接。忘记口令不会断开当前连接。",
+        saved: "已记住口令和端口，下次启动自动连接。忘记口令不会断开当前连接。",
         pending: "收到有效遥测后才会保存口令。",
         unreadable: "已保存的口令不可用，请忘记后重新设置。",
       }[state] || "";
     $("forgetLink").textContent = state === "pending" ? "取消保存" : "忘记口令";
     $("connect").hidden = state === "pending";
-    $("armed").closest("label").hidden = state === "pending";
     $("secret").value = "";
   }
   const actionText = {
@@ -313,8 +305,7 @@
     $("linkState").className = live && status !== "connected" ? "amber" : "";
     $("endpoint").textContent = "127.0.0.1:" + (activePort ?? ($("port").valueAsNumber || 2942));
     $("disconnect").hidden = !live;
-    $("connect").textContent =
-      ($("armed").checked ? "手动授权 · " : "只读") + (live ? "重新连接" : "连接游戏");
+    $("connect").textContent = live ? "重新连接" : "连接游戏";
     const tips = {
       connecting: "正在等待第一帧有效遥测…",
       disconnected: "请确认游戏已启动、Game Telemetry 已开启，且端口与游戏一致。",
@@ -349,7 +340,6 @@
   }
   linkDialog.onclose = () => {
     $("secret").value = "";
-    $("armed").checked = false;
     $("rememberLink").checked = false;
     awaitingFirstFrame = false;
   };
@@ -536,9 +526,7 @@
       <small id="tag-${key}"></small><span aria-hidden="true">›</span></button></h2>
     <div id="brief-${key}"></div></section>`;
   const deckLink =
-    source === "mirror"
-      ? `<div class="consoleLink">飞控状态<small>只读副屏</small></div>`
-      : `<button class="consoleLink" data-open="deck" aria-label="打开操控台">操控台 ›<small id="tag-deck"></small></button>`;
+    `<button class="consoleLink" data-open="deck" aria-label="打开操控台">操控台 ›<small id="tag-deck"></small></button>`;
   const layouts = {
     flight:
       ship(gauges) +
@@ -797,7 +785,7 @@
     }
     const now = performance.now();
     const dt = target ? s.time - target.time : 0;
-    const gapLimit = source === "mirror" ? 300 : 180;
+    const gapLimit = 180;
     const continuous =
       !reset &&
       status === "connected" &&
@@ -828,7 +816,7 @@
     origin = animation ? interpolate(origin, target, (now - startAt) / span) : target;
     target = s;
     startAt = now;
-    span = Math.max(35, Math.min(dt + 8, source === "mirror" ? 145 : 75));
+    span = Math.max(35, Math.min(dt + 8, 75));
     if (!animation) animation = requestAnimationFrame(animate);
   }
   // Windows can minimize before WebView2 changes visibility. Treat both signals as
@@ -953,8 +941,7 @@
   }
   function contractHint(s) {
     if (s.revision != null) return "正在同步任务详情…";
-    // LAN frames carry the task details but not the SDK revision.
-    if (remote || s.movement == null) return "暂无追踪任务详情";
+    if (s.movement == null) return "暂无追踪任务详情";
     return "当前未追踪任务";
   }
   function routeBrief(s) {
@@ -1017,13 +1004,11 @@
         fuelDial("量子燃料", s.quantum, "drive") +
         fuelDial("加力储备", s.boost, "engines"),
     );
-    if (source !== "mirror") {
-      const manual = armed && s.pilot && status === "connected" && linkInfo?.action_state === "ready";
-      text(
-        "tag-deck",
-        manual ? `手动 · ${actions.length} 项` : status === "connected" && !armed ? "只读" : "已锁定",
-      );
-    }
+    const manual = armed && s.pilot && status === "connected" && linkInfo?.action_state === "ready";
+    text(
+      "tag-deck",
+      manual ? `手动 · ${actions.length} 项` : status === "connected" && !armed ? "只读" : "已锁定",
+    );
     const visible = deckSlots.filter(Boolean);
     const strip = $("switchStates");
     if (strip.childElementCount !== visible.length) strip.style.setProperty("--count", visible.length);
@@ -1415,7 +1400,6 @@
     </div>`;
   }
   function deckHint(count) {
-    if (source === "mirror") return "只读副屏 · 不共享游戏动作";
     if (source === "idle") return "连接游戏后自动读取动作清单";
     if (status !== "connected") return "等待有效遥测 · 操控已锁定";
     if (!count) return actionText[linkInfo?.list_state] ?? "正在读取动作清单";
@@ -1423,7 +1407,7 @@
       return first
         ? `已选择「${actionLabel(first)}」，再选一个按键交换位置`
         : "选择两个按键交换位置，可跨页选择。不会发送动作。";
-    if (linkInfo?.action_state === "readonly") return "只读浏览 · 在连接管理中授权并重新连接后可操作";
+    if (linkInfo?.action_state === "readonly") return "只读 · 当前未开放操控";
     return armed ? "清单来自游戏。只有手动点击才会发送动作。" : accessLabel();
   }
   function deck(s) {
@@ -1637,14 +1621,8 @@
     const s = session.state;
     $("follow").setAttribute("aria-pressed", String(!pin));
     $("follow").textContent = pin ? "已固定 · 跟随" : "跟随场景";
-    $("source").textContent = (source === "mirror" ? "只读 · " : "") + connection[status];
+    $("source").textContent = connection[status];
     $("source").className = status === "connected" ? "good" : "amber";
-    if (invoke) {
-      const ready = source === "live" && status === "connected";
-      $("waiting").hidden = ready;
-      $("share").disabled = !ready && !sharing;
-      $("manageDevices").disabled = !ready && !devices?.active;
-    }
     const mode =
       s.mode ||
       [null, "步行", "舱外活动", "就座"][s.movement] ||
@@ -1658,16 +1636,7 @@
     $("alert").hidden = !session.alarms.length;
     const alerts = session.alarms.join("　/　");
     if ($("alert").textContent !== alerts) $("alert").textContent = alerts;
-    $("activity").textContent =
-      (devices?.active ? "局域网副屏已开启　" : "") +
-      (sharing ? "本机共享已开启　" : "") +
-      (source === "idle"
-        ? invoke
-          ? "等待连接 · 未采集数据"
-          : "请从 Windows 客户端打开只读副屏"
-        : source === "mirror"
-          ? "共享会话 · 只读"
-          : accessLabel());
+    $("activity").textContent = source === "idle" ? "等待连接 · 未采集数据" : accessLabel();
     describeLink();
     $("stamp").textContent = `SC 5.0.4　/　${local(s.time)}`;
     if (current === "flight" || current === "combat") vessel(s);
@@ -1691,15 +1660,9 @@
     if (current === "perf") perf(s);
     outputs();
   }
-  function shareUI(url) {
-    sharing = !!url;
-    $("share").textContent = sharing ? "关闭共享" : "开启只读共享";
-    $("url").hidden = !sharing;
-    $("url").value = url;
-  }
   function connect() {
     if (swapping || login === "pending") return;
-    const armed = $("armed").checked;
+    const armed = true;
     if (login === "saved") return switchTo({ mode: "saved", armed });
     const port = $("port").valueAsNumber;
     if (!Number.isInteger(port) || port < 1024 || port > 65535)
@@ -1721,7 +1684,6 @@
     linkProblem();
     busyLink(true);
     $("secret").value = "";
-    $("armed").checked = false;
     swapping = true;
     try {
       if (!linkDialog.open) return;
@@ -1745,8 +1707,6 @@
       awaitingFirstFrame = live;
       linkInfo = null;
       nextReady = 0;
-      shareUI("");
-      devices?.reset();
       actions = [];
       armed = false;
       voiceId = 0;
@@ -1777,7 +1737,6 @@
       openLink();
     };
     $("dismissLink").onclick = () => linkDialog.close();
-    $("armed").onchange = describeLink;
     $("port").oninput = describeLink;
     $("secret").onkeydown = (e) => {
       if (e.key === "Enter" && !e.repeat && !e.isComposing) {
@@ -1798,7 +1757,6 @@
       try {
         await invoke("forget_link");
         loginState("off");
-        $("armed").checked = false;
         describeLink();
       } catch {
         linkProblem("未能删除本机口令，请检查文件权限后重试。");
@@ -1807,14 +1765,6 @@
         if (login === "off") $("secret").focus({ preventScroll: true });
       }
     };
-    $("share").onclick = async () => {
-      try {
-        shareUI(await invoke("share", { enabled: !sharing }));
-      } catch (err) {
-        $("result").textContent = String(err);
-      }
-    };
-    $("url").onclick = () => $("url").select();
     $("quit").onclick = () => invoke("quit").catch((err) => notice(String(err)));
   }
   function schedule(owner, delay) {
@@ -1834,7 +1784,6 @@
     try {
       if (swapping) return;
       if (source === "live") {
-        const localOpen = sharing, lanOpen = devices.active;
         const batch = await invoke("frames");
         if (swapping || session !== owner) return;
         if (!batch) throw Error("missing link");
@@ -1864,8 +1813,6 @@
         status = batch.status;
         if (!batch.snapshot || (status === "connected" && batch.snapshot.state.time == null)) throw Error("missing snapshot");
         Object.assign(session, batch.snapshot);
-        if (localOpen && !batch.sharing) shareUI("");
-        if (lanOpen && !batch.lan) devices.reset();
         if (batch.error) notice(batch.error);
         if (batch.credential === "saved" && login === "pending") loginState("saved");
         if (batch.credential === "forgotten" || batch.credential === "cancelled") loginState("off");
@@ -1885,16 +1832,6 @@
           linkDialog.close();
         }
         if (status === "unauthenticated" || status === "incompatible") awaitingFirstFrame = false;
-      } else if (source === "mirror" && token) {
-        const response = await fetch("/screen", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-          signal: AbortSignal.timeout(1500),
-        });
-        if (!response.ok) throw Error("lost");
-        const snap = await response.json();
-        status = snap.status;
-        Object.assign(session, snap);
       }
       const s = session.state,
         now = performance.now();
@@ -1917,10 +1854,7 @@
       else if (previous !== s) present(s);
     } catch {
       if (owner !== session || suspended || started !== visibility || swapping) return;
-      if (source === "mirror") {
-        session = new Session();
-        voiceId = 0;
-      } else session.disconnect();
+      session.disconnect();
       status = "lost";
       closeReview();
       armed = false;
@@ -1929,64 +1863,14 @@
     } finally {
       if (reading === owner) reading = null;
       // Native reads already wait for data (or a bounded status heartbeat), with one read in flight.
-      if (source === "mirror") schedule(session, status === "connected" ? 100 : 250);
-      else if (source === "live" && owner === session)
+      if (source === "live" && owner === session)
         schedule(owner, swapping || status !== "connected" ? 75 : 0);
     }
   }
-  const devices = invoke
-    ? Lan.host(invoke, views, () => { if (!swapping) render(); }, () => suspended)
-    : null;
-  if (remote) {
-    $("platform").textContent =
-      "局域网只读副屏 · 仅显示实时数据。可将本页添加到主屏幕，停止共享后需重新配对。";
-    const savedPanel = pref("lanPanel", null);
-    if (Object.hasOwn(views, savedPanel)) pin = savedPanel;
-    Lan.join({
-      assign(panel) {
-        if (panel === "resume") return;
-        navigate(panel === "follow" ? null : panel);
-      },
-      clear() {
-        stopMotion();
-        session = new Session();
-        status = "lost";
-        voiceId = 0;
-        if (editor.open) editor.close();
-        current = "";
-        render();
-      },
-      accept(packet) {
-        const s = packet.state,
-          previous = session.state;
-        if (!Object.hasOwn(views, packet.view) || !Object.hasOwn(connection, packet.status))
-          throw Error("Invalid display");
-        status = packet.status;
-        const urgent =
-          previous.key !== s.key ||
-          previous.gear !== s.gear ||
-          previous.approach !== s.approach ||
-          previous.landed !== s.landed ||
-          current !== (pin || packet.view) ||
-          session.alarms.join("　/　") !== packet.alarms.join("　/　");
-        session.state = s;
-        session.view = packet.view;
-        for (const text of packet.alarms) if (!session.alarms.includes(text)) session.record("告警", text);
-        session.alarms = packet.alarms;
-        session.sampleTrend();
-        if (urgent) stopMotion();
-        if (urgent || performance.now() - lastUI >= 180) render();
-        else present(s);
-      },
-    });
-    return;
-  }
-  if (token) $("platform").textContent = "只读副屏 · 主机关闭共享或停止更新后，本屏自动清除读数。";
   render();
   if (invoke) {
     visibilityChanged();
     openLink();
     switchTo({ mode: "startup" });
   }
-  if (token) schedule(session, 0);
 })();

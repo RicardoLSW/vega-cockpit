@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cockpit/main.dart';
+import 'package:cockpit/direct.dart';
 import 'package:cockpit/model.dart';
 import 'package:cockpit/remote.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,18 +11,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'stations_test.dart' show packet;
 
-// No sockets: a resume must wait for a fresh host grant and new telemetry.
-class _Screen extends Remote {
-  _Screen(Session link)
-    : super(Uri.https('127.0.0.1:39421'), [], link.screen, () {});
-  int reads = 0;
-  @override
-  void resume() => reads++;
-}
-
 class _Mobile extends Session {
   @override
   bool get desktop => false;
+  @override
+  Future<void> startup([LocalHost? pipe]) async {
+    if (!active) await super.startup(pipe);
+  }
 }
 
 Json _frame() => packet(1, {'pilot': true, 'speed': 286})
@@ -45,17 +41,14 @@ void main() {
   });
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
   testWidgets(
-    'pair locally: explain iOS permission without asking for game credentials',
+    'iOS describes local permission and accepts direct game credentials',
     (tester) async {
       await tester.pumpWidget(MainApp(session: _Mobile()));
       await tester.pumpAndSettle();
       expect(find.textContaining('本地网络'), findsWidgets);
       expect(find.textContaining('开火与失速振动'), findsOneWidget);
-      expect(find.text('连接游戏'), findsNothing);
-      expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull,
-      );
+      expect(find.text('游戏电脑 IPv4'), findsOneWidget);
+      expect(find.text('记住遥测口令，下次自动连接'), findsOneWidget);
     },
     variant: ios,
   );
@@ -66,8 +59,17 @@ void main() {
       final change = tester.binding.handleAppLifecycleStateChanged;
       change(AppLifecycleState.resumed);
       final link = _Mobile();
-      final remote = _Screen(link)..approved = true;
-      link.remote = remote;
+      int reads = 0;
+      link.active = true;
+      link.host = DirectHost(
+        transport: (command) async {
+          if (command['op'] == 'read') {
+            reads++;
+            return Completer<Json>().future;
+          }
+          return {};
+        },
+      );
       final reply = Completer<Json>();
       var calls = 0;
       final m = link.screen
@@ -91,9 +93,11 @@ void main() {
       await pending;
       change(AppLifecycleState.hidden);
       change(AppLifecycleState.inactive);
-      expect(remote.reads, 0);
+      await tester.pump();
+      expect(reads, 0);
       change(AppLifecycleState.resumed);
-      expect(remote.reads, 1);
+      await tester.pump();
+      expect(reads, 1);
       expect(m.receipt, isEmpty);
       expect(m.command('v_lights', 0), isNull);
       expect(calls, 1);
@@ -128,7 +132,7 @@ void main() {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final link = _Mobile();
-        link.remote = _Screen(link)..approved = true;
+        link.active = true;
         final m = link.screen
           ..setMotion(false)
           ..receive(_frame())

@@ -1,11 +1,9 @@
 pub mod bridge;
 mod credentials;
 mod host;
-mod lan;
 mod session;
 mod tray;
 use host::Host;
-mod mirror;
 pub mod telemetry;
 
 use credentials::{Profile, Vault};
@@ -117,7 +115,7 @@ impl Link {
                 (Profile { port, secret }, armed, remember)
             }
             Selection::Startup | Selection::Saved { .. } => {
-                // Reuse only the protected port. Only an explicit manual reconnect may opt into actions.
+                // Reuse only the protected port. Restored and manual sessions have the same gesture checks.
                 let startup = matches!(request, Selection::Startup);
                 if startup && active.is_some() {
                     return Err("连接已启动");
@@ -130,7 +128,7 @@ impl Link {
                         Err("没有已保存的口令")
                     };
                 };
-                let armed = matches!(request, Selection::Saved { armed: true });
+                let armed = startup || matches!(request, Selection::Saved { armed: true });
                 (profile, armed, true)
             }
         };
@@ -299,8 +297,6 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let host = Host::new(credentials::local(app));
-            app.manage(host.display.clone());
-            app.manage(host.lan.clone());
             app.manage(host);
             tray::install(app);
             Ok(())
@@ -318,12 +314,7 @@ pub fn run() {
             forget_link,
             frames,
             trigger,
-            quit,
-            mirror::share,
-            lan::lan_addresses,
-            lan::lan_start,
-            lan::lan_manage,
-            lan::lan_export
+            quit
         ])
         .build(tauri::generate_context!())
         .expect("VEGA could not start the local webview")

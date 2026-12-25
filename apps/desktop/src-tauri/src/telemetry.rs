@@ -1,4 +1,4 @@
-//! Reader and action gate. Startup never restores an armed session.
+//! Reader and action gate. A connection never generates a gesture.
 use serde::{Serialize, Serializer};
 use std::{
     collections::{HashSet, VecDeque},
@@ -236,6 +236,7 @@ struct State {
     ready: Option<Instant>,
 }
 type Shared = Arc<Mutex<State>>;
+#[path = "telemetry/deck.rs"]
 mod deck;
 pub(crate) use deck::{Deck, Gesture};
 impl State {
@@ -381,6 +382,10 @@ impl Drop for Feed {
 impl Feed {
     pub fn start(addr: SocketAddr, secret: String, armed: bool) -> Self {
         assert!(addr.ip().is_loopback());
+        Self::open(addr, secret, armed)
+    }
+    /// The mobile FFI validates a literal private game address before calling.
+    pub(crate) fn open(addr: SocketAddr, secret: String, armed: bool) -> Self {
         let secret = Arc::new(Zeroizing::new(secret));
         let state = Arc::new(Mutex::new(State {
             status: "connecting",
