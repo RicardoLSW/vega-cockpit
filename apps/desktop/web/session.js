@@ -35,21 +35,24 @@ const Vega = (() => {
       this.history = [];
       this.log = [];
       this.dropped = 0;
-      this.stats = {
-        online: 0,
-        flight: 0,
-        distance: null,
-        maxSpeed: null,
-        peak: null,
-        hydrogen: null,
-        quantum: null,
-        missiles: 0,
-        decoy: null,
-        noise: null,
-        uec: null,
-        legs: [],
-      };
       this.disconnect();
+    }
+    // Legacy combat and life charts use only samples seen on this screen.
+    sampleTrend() {
+      const s = this.state;
+      if (!Number.isFinite(s.time)) {
+        this.history.length = 0;
+        return;
+      }
+      const last = this.history.at(-1);
+      if (last && s.time >= last.time && s.time - last.time < 1000) return;
+      if (last && s.time < last.time) this.history.length = 0;
+      const gap = !last || s.time <= last.time || s.time - last.time > 2100;
+      this.history.push({
+        time: s.time, heart: s.heart, hull: s.hull, key: s.key,
+        heartBreak: gap, break: gap || last.key !== s.key,
+      });
+      if (this.history.length > 61) this.history.shift();
     }
     record(kind, text) {
       this.log.unshift({
@@ -64,6 +67,7 @@ const Vega = (() => {
       }
     }
     disconnect() {
+      this.history.length = 0;
       this.state = {
         time: null, faces: [], weapons: [], power: {}, indicators: {}, switches: {}, disabled: {}, path: [],
         approach: false, sinkWarning: false, seated: false, pilot: false, turret: false, down: false,

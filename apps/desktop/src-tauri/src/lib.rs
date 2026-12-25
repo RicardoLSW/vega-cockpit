@@ -1,4 +1,3 @@
-mod archive;
 pub mod bridge;
 mod credentials;
 mod host;
@@ -299,10 +298,7 @@ fn quit(app: tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let host = Host::new(
-                credentials::local(app),
-                app.path().app_local_data_dir().ok(),
-            );
+            let host = Host::new(credentials::local(app));
             app.manage(host.display.clone());
             app.manage(host.lan.clone());
             app.manage(host);
@@ -327,8 +323,7 @@ pub fn run() {
             lan::lan_addresses,
             lan::lan_start,
             lan::lan_manage,
-            lan::lan_export,
-            archive::archive
+            lan::lan_export
         ])
         .build(tauri::generate_context!())
         .expect("VEGA could not start the local webview")

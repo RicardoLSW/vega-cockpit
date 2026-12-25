@@ -77,7 +77,6 @@
     server: "SERVER",
     net: "NET",
     diagnostic: "LINK",
-    stats: "LOG",
   };
   const panelIcons = {
     defence: "combat",
@@ -97,7 +96,6 @@
     server: "server",
     net: "signal",
     diagnostic: "ping",
-    stats: "clock",
   };
   const panel = (title, id) => `<section class="panel ${id}Panel">
     <h2>${caption(title, panelIcons[id])}<span class="code">${titles[id]}</span></h2><div id="${id}"></div></section>`;
@@ -110,7 +108,6 @@
     life: "生命维持",
     deck: "操控台",
     perf: "性能监控",
-    log: "黑匣子",
   };
   const powerNames = {
     powerplants: "发电机",
@@ -181,17 +178,13 @@
     editing = false,
     first = null,
     pending = false,
-    recording = false,
-    archiveRevision = 0,
     sharing = false,
     hiddenByHost = false,
     suspended = false,
     visibility = 0,
     reading = null,
     scheduled;
-  let saved = [],
-    replay = null,
-    voiceId = 0,
+  let voiceId = 0,
     previousHaptic = 0,
     swapping = false;
   let lastUI = 0,
@@ -216,10 +209,7 @@
     $("toast").hidden = false;
     timer = setTimeout(() => ($("toast").hidden = true), 3200);
   }
-  if (remote) {
-    delete views.deck;
-    delete views.log;
-  }
+  if (remote) delete views.deck;
   const nav = document.querySelector("nav");
   nav.innerHTML = Object.entries(views)
     .map(
@@ -254,7 +244,9 @@
       e.target.matches("select,input")
     )
       return;
-    if (/^\d$/.test(e.key)) navigate(Object.keys(views)[Number(e.key) - 1] ?? null);
+    if (e.key === "0") navigate(null);
+    else if (/^\d$/.test(e.key) && Number(e.key) <= nav.children.length)
+      navigate(Object.keys(views)[Number(e.key) - 1]);
   });
   $("full").onclick = async () => {
     try {
@@ -596,14 +588,6 @@
       panel("服务器与分片", "server") +
       panel("网络链路", "net") +
       panel("数据源", "diagnostic"),
-    log:
-      `<section class="panel line logControls"><h2>${icon("log")}航行记录</h2>
-      <select id="records" aria-label="回放记录"><option value="">本次会话</option></select>
-      <button id="incident" hidden>查看事故片段</button><button id="freeze">冻结回放</button></section>
-      <section class="panel replayPanel"><h2>${icon("perf")}飞行回放 · 速度 m/s</h2><div id="trend"></div>
-      <input type="range" id="cursor" min="0" value="0" aria-label="回放时间"><div id="point"></div></section>` +
-      panel("事件日志", "events") +
-      panel("航程统计", "stats"),
   };
   function revealStation() {
     // The selected key may be outside the bottom strip after rotating a tablet or phone.
@@ -617,7 +601,6 @@
     current = name;
     editing = false;
     first = null;
-    replay = null;
     text("stationName", views[name]);
     $("station").className = name;
     $("station").innerHTML = layouts[name];
@@ -652,7 +635,6 @@
         paintGauges(session.state);
       };
     }
-    if (name === "log") setupReplay();
     if (name === "deck") {
       actionPage = 0;
       $("deckSearch").oninput = $("deckCategory").onchange = () => {
@@ -1637,7 +1619,7 @@
     };
   }
   function eventText(event) {
-    // New native receipts store the SDK identifier. Older recordings already use labels.
+    // The native host sends action identifiers, not localized labels.
     if (event.kind !== "操控") return event.text;
     return event.text.replace(/^[!-~]+(?= · )/, actionLabel);
   }
@@ -1647,83 +1629,6 @@
       `<div class="feed">${list.map((e) => `<div><small>${local(e.time)}　${esc(e.kind)}</small>${esc(eventText(e))}</div>`).join("") || "<p>暂无事件</p>"}</div>` +
         (dropped ? `<p>较早的 ${dropped} 条记录已移出</p>` : ""),
     );
-  }
-  function setupReplay() {
-    const select = $("records");
-    select.hidden = !invoke;
-    if (invoke)
-      invoke("archive", { mode: "read" })
-        .then((list) => {
-          if ($("records") !== select) return;
-          // Do not present old synthetic recordings as real flights or delete them on upgrade.
-          saved = list.filter((r) => !r.simulated);
-          saved.forEach((r, i) =>
-            select.add(new Option(`本机 · ${new Date(r.id).toLocaleString()}`, String(i))),
-          );
-        })
-        .catch((err) => notice(String(err)));
-    select.onchange = () => {
-      replay = select.value === "" ? null : saved[Number(select.value)];
-      toEnd();
-    };
-    function toEnd() {
-      $("cursor").max = Math.max(0, (replay || session).history.length - 1);
-      $("cursor").value = $("cursor").max;
-      render();
-    }
-    $("incident").onclick = () => {
-      const capture = structuredClone(replay || snapshot());
-      replay = { ...capture, history: capture.incident, incident: [] };
-      toEnd();
-    };
-    $("freeze").onclick = () => {
-      replay = replay ? null : structuredClone(snapshot());
-      select.value = "";
-      toEnd();
-    };
-    $("cursor").oninput = () => {
-      if (!replay) replay = structuredClone(snapshot());
-      render();
-    };
-  }
-  function blackBox() {
-    const r = replay || session,
-      a = r.stats,
-      slider = $("cursor");
-    $("incident").hidden = !r.incident?.length;
-    $("freeze").textContent = replay ? "返回实时" : "冻结回放";
-    slider.max = Math.max(0, r.history.length - 1);
-    if (!replay) slider.value = slider.max;
-    const point = r.history[Number(slider.value)];
-    put(
-      "point",
-      point
-        ? rows([
-            ["时间", local(point.time), "clock"],
-            ["速度", fmt(point.speed, " m/s"), "engines"],
-            // Older recordings may still contain the SDK's in-space placeholder.
-            ["雷达高度", fmt(Vega.altitudeMeters(point.radar), " m", 1), "radar"],
-            ["垂直速度", fmt(point.vertical, " m/s", 1), "vertical"],
-            ["起落架", gearText[point.gear], "gear"],
-            ["接地状态", yes(point.landed, "已接地", "未接地"), "ship"],
-            ["海拔", fmt(Vega.altitudeMeters(point.altitude), " m"), "altitude"],
-            ["护盾", pct(point.shield), "combat"],
-            ["过载", fmt(point.g, " G", 1), "gravity_generators"],
-            ["告警", point.alarms.join(" · "), "impact"],
-          ])
-        : "暂无采样",
-    );
-    put(
-      "stats",
-      rows([
-        ["最大速度", fmt(a.maxSpeed, " m/s"), "engines"],
-        ["峰值过载", fmt(a.peak, " G", 1), "gravity_generators"],
-        ["导弹告警", a.missiles, "missile"],
-        ["UEC 变化", a.uec, "credits"],
-      ]),
-    );
-    chart(r.history, "speed");
-    events(r.log, r.dropped);
   }
   function render() {
     if (suspended) return;
@@ -1739,7 +1644,6 @@
       $("waiting").hidden = ready;
       $("share").disabled = !ready && !sharing;
       $("manageDevices").disabled = !ready && !devices?.active;
-      $("record").disabled = $("purge").disabled || (!ready && !recording);
     }
     const mode =
       s.mode ||
@@ -1755,7 +1659,6 @@
     const alerts = session.alarms.join("　/　");
     if ($("alert").textContent !== alerts) $("alert").textContent = alerts;
     $("activity").textContent =
-      (recording ? "● 记录中　" : "") +
       (devices?.active ? "局域网副屏已开启　" : "") +
       (sharing ? "本机共享已开启　" : "") +
       (source === "idle"
@@ -1786,12 +1689,7 @@
     }
     if (current === "deck") deck(s);
     if (current === "perf") perf(s);
-    if (current === "log") blackBox();
     outputs();
-  }
-  function snapshot() {
-    const { history, log, stats, dropped, incident = [] } = session;
-    return { id: recording, simulated: false, history, log, stats, dropped, incident };
   }
   function shareUI(url) {
     sharing = !!url;
@@ -1849,8 +1747,6 @@
       nextReady = 0;
       shareUI("");
       devices?.reset();
-      recording = false;
-      $("record").checked = false;
       actions = [];
       armed = false;
       voiceId = 0;
@@ -1863,7 +1759,7 @@
       else linkDialog.close();
       render();
     } catch {
-      linkProblem("无法切换数据源，请确认当前记录已保存，然后重新启动 VEGA。");
+      linkProblem("无法切换数据源，请重新启动 VEGA。");
     } finally {
       if (request.mode === "manual") request.secret = null;
       busyLink(false);
@@ -1920,32 +1816,6 @@
     };
     $("url").onclick = () => $("url").select();
     $("quit").onclick = () => invoke("quit").catch((err) => notice(String(err)));
-    async function archive(mode) {
-      const owner = session;
-      $("record").disabled = $("purge").disabled = true;
-      try {
-        await invoke("archive", { mode });
-        if (owner !== session) return;
-        recording = mode === "start";
-        if (mode === "clear") {
-          saved = [];
-          replay = null;
-          current = "";
-          $("result").textContent = "本机记录已清空";
-        }
-      } catch (err) {
-        $("result").textContent = String(err);
-      } finally {
-        archiveRevision++;
-        $("record").checked = recording;
-        $("purge").disabled = false;
-        render();
-      }
-    }
-    $("record").onchange = () => archive($("record").checked ? "start" : "stop");
-    $("purge").onclick = () => {
-      if (confirm("停止记录并永久清空本机黑匣子？")) archive("clear");
-    };
   }
   function schedule(owner, delay) {
     if (suspended || reading === owner) return;
@@ -1964,7 +1834,7 @@
     try {
       if (swapping) return;
       if (source === "live") {
-        const localOpen = sharing, lanOpen = devices.active, archiveAtRead = archiveRevision;
+        const localOpen = sharing, lanOpen = devices.active;
         const batch = await invoke("frames");
         if (swapping || session !== owner) return;
         if (!batch) throw Error("missing link");
@@ -1994,8 +1864,6 @@
         status = batch.status;
         if (!batch.snapshot || (status === "connected" && batch.snapshot.state.time == null)) throw Error("missing snapshot");
         Object.assign(session, batch.snapshot);
-        if (archiveRevision === archiveAtRead && !$("purge").disabled)
-          recording = $("record").checked = !!batch.recording;
         if (localOpen && !batch.sharing) shareUI("");
         if (lanOpen && !batch.lan) devices.reset();
         if (batch.error) notice(batch.error);
@@ -2030,6 +1898,7 @@
       }
       const s = session.state,
         now = performance.now();
+      session.sampleTrend();
       const urgent =
         boundary ||
         status !== oldStatus ||
@@ -2050,7 +1919,6 @@
       if (owner !== session || suspended || started !== visibility || swapping) return;
       if (source === "mirror") {
         session = new Session();
-        replay = null;
         voiceId = 0;
       } else session.disconnect();
       status = "lost";
@@ -2105,20 +1973,7 @@
         session.view = packet.view;
         for (const text of packet.alarms) if (!session.alarms.includes(text)) session.record("告警", text);
         session.alarms = packet.alarms;
-        // The remote charts only contain samples observed after admission, never the host's black box.
-        const last = session.history.at(-1);
-        if (s.time != null && (!last || s.time - last.time >= 1000 || s.time < last.time)) {
-          const gap = !last || s.time <= last.time || s.time - last.time > 2100;
-          session.history.push({
-            time: s.time,
-            heart: s.heart,
-            hull: s.hull,
-            key: s.key,
-            heartBreak: gap,
-            break: gap || last.key !== s.key,
-          });
-          if (session.history.length > 61) session.history.shift();
-        }
+        session.sampleTrend();
         if (urgent) stopMotion();
         if (urgent || performance.now() - lastUI >= 180) render();
         else present(s);

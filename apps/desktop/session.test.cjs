@@ -7,6 +7,24 @@ function fixture(scene = "normal") {
   d.select(scene);
   return d.next();
 }
+test("legacy charts keep bounded live samples only and clear on disconnect", () => {
+  const { Session: LiveSession } = require("./web/session.js");
+  const live = new LiveSession();
+  assert.equal(live.stats, undefined);
+  for (let t = 0; t <= 62000; t += 100) {
+    live.state = { time: t, key: "A", heart: 70, hull: 95, speed: 42 };
+    live.sampleTrend();
+  }
+  assert.equal(live.history.length, 61);
+  assert.equal(live.history.at(-1).time, 62000);
+  assert.equal(live.history.at(-1).speed, undefined);
+  live.state = { time: 63000, key: "B", heart: 71, hull: 0 };
+  live.sampleTrend();
+  assert.equal(live.history.at(-1).break, true);
+  assert.equal(live.history.at(-1).hull, 0);
+  live.disconnect();
+  assert.deepEqual(live.history, []);
+});
 test("v1 distinguishes absent subframes, unknown enums, zero and invalid gauges", () => {
   const raw = fixture("partial");
   raw.actor.vitals.oxygen = { current: 10, max: 0 };

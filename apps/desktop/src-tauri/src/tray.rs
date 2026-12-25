@@ -27,7 +27,7 @@ fn explain(available: bool) {
         MessageBoxW, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND,
     };
     let text = if available {
-        "关闭窗口会收至系统托盘，已开启的共享和记录继续运行。双击 VEGA 图标还原，右键可停止共享或退出。"
+        "关闭窗口会收至系统托盘，已开启的共享继续运行。双击 VEGA 图标还原，右键可停止共享或退出。"
     } else {
         "系统托盘不可用，将最小化到任务栏。还原后可在设置中选择「退出 VEGA」。"
     };
