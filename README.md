@@ -4,6 +4,10 @@ Windows、Android 手机 / 平板、iPhone / iPad 各自连接《星际公民》
 
 **[下载与校验](https://github.com/RicardoLSW/vega-cockpit/releases) · [3.0.2 更新说明](releases/v3.0.2.md)** · [源码构建与验收](apps/cockpit/README.md) · [构建与更新](docs/build.md) · [可选 Stream Deck MK2](integrations/stream-deck/README.md)
 
+![Windows 综合驾驶舱：中央显示飞行仪表和四面护盾，两侧为燃料、供电、任务和个人状态，底部为船型按键与四个工作站](docs/images/windows.webp)
+
+*Windows · 综合驾驶舱。本文配图均由 VEGA 3.0.2 的 Flutter 界面渲染，读数为合成数据，不是实机游戏遥测。*
+
 ## 安装与升级
 
 在 Releases 的 **v3.0.2 → Assets** 下载对应文件，用 `SHA256SUMS` 校验。若尚未列出 v3.0.2，请等待正式发布；[v3.0.1](https://github.com/RicardoLSW/vega-cockpit/blob/v3.0.1/README.md) 的移动端不能通过修改地址切换为直连。
@@ -24,11 +28,21 @@ Windows、Android 手机 / 平板、iPhone / iPad 各自连接《星际公民》
 
 **数据边界**：仅连接本人游戏与本地外设。官方 External 会监听全部网卡，游戏 gRPC 不加密，不对公网开放。Windows 以当前用户 DPAPI 保护口令，移动端用本机安全存储。应用不转发遥测、不自动操作游戏；每台设备分别受游戏当前场景、座位、可用动作和限频约束。切换载具或断流清除失效状态；以游戏反馈为准。
 
+### 手机竖屏
+
+| 直连游戏 | 综合驾驶舱 | 自定义操控台 |
+| :---: | :---: | :---: |
+| ![游戏电脑 IPv4、默认端口 2942、遥测口令和可选的自动连接](docs/images/connect.webp) | ![竖屏驾驶舱：飞行仪表下方显示个人状态，底部按键可翻页](docs/images/phone.webp) | ![按名称、分类或动作 ID 搜索并按顺序选择按键，保存船型布局](docs/images/controls.webp) |
+
+在驾驶席点操控台最右侧的调节图标，按使用顺序选择 1–8 个动作，点「保存布局」。窄屏点页码换组。编辑和翻页不会触发游戏操作。
+
 ## 工作站
 
-驾驶舱、战斗、工程、性能可跟随场景或单独固定。量子、任务、生命信息在驾驶舱内显示，底栏可按船型选择 1–8 个动作。当前版本不提供黑匣子，不删除旧存档。下图是既有版本的合成预览，不代表直连实测。
+驾驶舱、战斗、工程、性能可跟随场景或单独固定。量子航行、任务和生命信息都在驾驶舱内显示。当前版本不提供黑匣子，不删除旧存档。
 
-![Windows 综合驾驶舱：两侧显示燃料、供电和任务，中间显示速度、方向、高度与四面护盾](docs/images/windows.webp)
+**平板横屏 · 量子航行**：中央仪表切换为目的地、抵达倒计时和剩余距离，两侧仍可查看供电和任务。
+
+![平板量子航行：从微科星前往弧光星，距抵达 1 分 48 秒，剩余 7.142 Gm](docs/images/tablet.webp)
 
 ## 版本与更新
 
