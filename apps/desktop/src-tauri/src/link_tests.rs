@@ -1,7 +1,10 @@
 use super::*;
 use credentials::{Profile, Vault};
 use sc_telemetry_mock::MockServer;
-use sc_telemetry_proto::v1::{FrameHeader, GameFrame, TelemetryStreamResponse};
+use sc_telemetry_proto::v1::{
+    ActorFrame, ActorState, FrameHeader, GameFrame, TelemetryStreamResponse, VehicleFrame,
+    VehicleState,
+};
 use std::time::Duration;
 
 #[derive(Clone, Default)]
@@ -57,17 +60,33 @@ fn no_store_means_no_automatic_connection_or_plaintext_fallback() {
 }
 
 #[tokio::test]
-async fn remember_only_verified_link_then_restore_readonly_and_retire_on_rejection() {
+async fn remember_verified_link_restore_manual_controls_and_retire_on_rejection() {
     let pass = uuid::Uuid::new_v4().to_string();
     let server = MockServer::builder()
         .passphrase(pass.clone())
+        .actions([("v_lights", "flight")])
         .frames((1..=200).map(|sequence| TelemetryStreamResponse {
             header: Some(FrameHeader {
                 sequence,
                 ..Default::default()
             }),
+            actor: Some(ActorFrame {
+                state: Some(ActorState {
+                    locomotion: 3,
+                    crew_role: 1,
+                    seat_name: "Pilot".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            vehicle: Some(VehicleFrame {
+                state: Some(VehicleState {
+                    class_name: "Synthetic".into(),
+                    ..Default::default()
+                }),
+            }),
             game: Some(GameFrame {
-                state: 1,
+                state: 3,
                 ..Default::default()
             }),
             ..Default::default()
@@ -103,9 +122,29 @@ async fn remember_only_verified_link_then_restore_readonly_and_retire_on_rejecti
     let info = link.switch(Selection::Startup).unwrap();
     assert_eq!(info.port, Some(port));
     assert!(!serde_json::to_string(&info).unwrap().contains(&pass));
-    let update = until(&link, "connected").await;
-    assert_eq!(update.batch.action_state, "readonly");
+    let epoch = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let update = link.next().await.unwrap();
+            assert_ne!(update.batch.action_state, "readonly");
+            if update.batch.armed {
+                break update.batch.epoch;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let feed = link.active.lock().unwrap().as_ref().unwrap().feed.clone();
+    let deck = telemetry::Deck::new(Arc::downgrade(&feed), None);
+    let view = deck.view(epoch, std::time::Instant::now());
+    assert_eq!(view["state"], "ready");
     assert!(server.counters().trigger_calls.is_empty());
+    let tap = serde_json::from_value(
+        serde_json::json!({"ticket":view["ticket"],"name":"v_lights","hold":0}),
+    )
+    .unwrap();
+    let reply = telemetry::Deck::submit(Arc::downgrade(&deck), tap).await;
+    assert_eq!(reply["status"], 1);
+    assert_eq!(server.counters().trigger_calls.len(), 1);
     server.reconfigure(|b| b.passphrase = Some(uuid::Uuid::new_v4().to_string()));
     let rejected = until(&link, "unauthenticated").await;
     assert_eq!(rejected.credential, Some("forgotten"));

@@ -1,364 +1,260 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:cockpit/native.dart';
+import 'package:cockpit/direct.dart';
 import 'package:cockpit/model.dart';
+import 'package:cockpit/native.dart';
 import 'package:cockpit/remote.dart';
-import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 Future<void> until(bool Function() ok) async {
   final elapsed = Stopwatch()..start();
   while (!ok()) {
-    if (elapsed.elapsed.inSeconds > 5) fail('No state transition within 5s');
+    if (elapsed.elapsed.inSeconds > 5) fail('No transition within 5s');
     await Future<void>.delayed(const Duration(milliseconds: 25));
   }
 }
 
-const root = '../desktop/src-tauri/target/debug';
-final exe = Platform.isWindows ? '.exe' : '';
-final binary = '$root/vega-host$exe';
-final fixture = '$root/examples/desktop_fixture$exe';
-
-Future<
-  ({
-    Session local,
-    PipeHost pipe,
-    String origin,
-    List<int> ca,
-    Process mock,
-    StreamIterator<String> output,
-  })
->
-startLoopback() async {
-  final home = await Directory.systemTemp.createTemp('vega-test-');
-  addTearDown(() => home.delete(recursive: true));
-  final downloads = await Directory('${home.path}/Downloads').create();
-  if (Platform.isLinux) {
-    await File('${home.path}/user-dirs.dirs')
-        .writeAsString('XDG_DOWNLOAD_DIR="\$HOME/Downloads"\n');
+class Game {
+  final calls = <String>[];
+  String status = 'connecting';
+  Json? endpoint;
+  int sequence = 0;
+  Future<Json> request(Json args) async {
+    calls.add(args['op']);
+    switch (args['op']) {
+      case 'connect':
+        endpoint = args;
+      case 'read':
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        return {
+          'frame': {
+            'status': status,
+            'state': {
+              'time': ++sequence,
+              'seated': true,
+              'pilot': true,
+              'speed': 42,
+            },
+            'deck': {
+              'state': 'ready',
+              'epoch': 1,
+              'ticket': 'synthetic',
+              'actions': [
+                {'action_name': 'v_lights'},
+              ],
+            },
+          },
+        };
+      case 'action':
+        return {'status': 1};
+    }
+    return {};
   }
-  final mock = await Process.start(fixture, []);
-  addTearDown(() async {
-    mock.stdin.writeln('quit');
-    await mock.exitCode;
-  });
-  final output = StreamIterator(
-    mock.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-  );
-  final pass = Random.secure().nextInt(1 << 30).toString();
-  mock.stdin.writeln(pass);
-  expect(await output.moveNext(), isTrue);
-  final port = int.parse(output.current);
-  mock.stdin.writeln('background');
-  final pipe = await PipeHost.start(
-    binary,
-    environment: {
-      'VEGA_DISABLE_SAVED_LINK': '1',
-      'HOME': home.path,
-      'XDG_CONFIG_HOME': home.path,
-      'XDG_DATA_HOME': home.path,
-    },
-  );
-  addTearDown(pipe.quit);
-  await expectLater(
-    pipe.request('hello', {'version': 4}),
-    throwsA(isA<LinkError>()),
-  );
-  final local = Session();
-  addTearDown(local.dispose);
-  await local.startup(pipe);
-  expect(local.vault, isFalse);
-  expect(local.active, isFalse);
-  await expectLater(
-    pipe.request('unknown', {'padding': 'x' * 9000}),
-    throwsA(isA<LinkError>()),
-  );
-  expect(await pipe.request('summary'), contains('未连接'));
-  await expectLater(
-    pipe.request('share', {'address': '127.0.0.1', 'confirmed': false}),
-    throwsA(isA<LinkError>()),
-  );
-  await local.connect({
-    'port': port,
-    'secret': pass,
-    'remember': false,
-    'manual': true,
-  });
-  await until(() => local.screen.frame.number('speed') != null);
-  expect(local.screen.frame.state['uec'], '9007199254740993');
-  await local.share('127.0.0.1');
-  final report = local.sharing!;
-  final origin = report['origin'] as String;
-  final name = await pipe.request('certificate', {'id': report['id']});
-  final file = File('${downloads.path}/$name');
-  final ca = await file.readAsBytes();
-  expect(sha256.convert(ca).toString().toUpperCase(), report['fingerprint']);
-  final untrusted = HttpClient(
-    context: SecurityContext(withTrustedRoots: false),
-  );
-  await expectLater(
-    untrusted.getUrl(Uri.parse('$origin/api/v3/protocol')),
-    throwsA(isA<HandshakeException>()),
-  );
-  untrusted.close(force: true);
-  return (
-    local: local,
-    pipe: pipe,
-    origin: origin,
-    ca: ca,
-    mock: mock,
-    output: output,
-  );
+
+  DirectHost client() => DirectHost(transport: request);
 }
 
 void main() {
-  test(
-    'one confirmed connection survives relaunch, rotates the screen and forgets on disconnect',
-    () async {
-      FlutterSecureStorage.setMockInitialValues({});
-      final loop = await startLoopback();
-      final local = loop.local;
-      final first = Session();
-      final config = parseConnection(local.sharing!['connection']);
-      expect(config.origin, loop.origin);
-      expect(config.root, loop.ca);
-      await first.pair(config.origin, config.root, '', 'phone', remember: true);
-      await until(() => first.remote!.proof.isNotEmpty);
-      expect(first.screen.frame.state, isEmpty);
-      await local.manage('details');
-      final pending = (local.sharing!['devices'] as List).single;
-      expect(pending['remember'], true);
-      await local.manage('grant', pending['id']);
-      await until(() => first.remembered && first.screen.actions.isNotEmpty);
-      first.dispose();
-      final second = Session();
-      addTearDown(second.dispose);
-      await second.startup();
-      await until(() => second.screen.actions.isNotEmpty);
-      await local.manage('details');
-      expect(local.sharing!['devices'], hasLength(1));
-      second.visibility(false);
-      second.visibility(true);
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final gameProfile = {
+    'address': '192.168.10.42',
+    'port': 31234,
+    'secret': Random.secure().nextInt(1 << 30).toString(),
+    'remember': true,
+  };
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  test('only literal private game endpoints and valid credentials', () async {
+    final game = Game();
+    final client = game.client();
+    for (final bad in [
+      for (final address in [
+        '0.0.0.0',
+        '198.51.100.2',
+        '192.168.1.1:2942',
+        '::1',
+        'example.invalid',
+        '172.32.0.2',
+        'https://10.1.1.2',
+      ])
+        {'address': address},
+      for (final port in [0, 1023, 65536]) {'port': port},
+      for (final password in ['', 'a\nb', '中文', 'a' * 129])
+        {'secret': password},
+    ]) {
       await expectLater(
-        second.remote!.sendAction({'ticket': 'stale'}),
+        client.request('connect', {...gameProfile, ...bad}),
         throwsA(isA<LinkError>()),
       );
-      await until(() => second.screen.actions.isNotEmpty);
-      // Explicitly switching to a one-time connection must not revive the old profile.
-      await second.pair(config.origin, config.root, '', 'tablet');
-      await until(() => second.remote!.proof.isNotEmpty);
-      expect(second.remembered, isFalse);
-      await local.manage('details');
-      final replacement = (local.sharing!['devices'] as List).single;
-      expect(replacement['remember'], false);
-      await local.manage('grant', replacement['id']);
-      await until(() => second.screen.actions.isNotEmpty);
-      await second.disconnect();
-      await local.manage('details');
-      expect(local.sharing!['devices'], isEmpty);
-      final forgotten = Session();
-      addTearDown(forgotten.dispose);
-      await forgotten.startup();
-      expect(forgotten.remote, isNull);
-      expect(forgotten.remembered, false);
-    },
-    skip:
-        Platform.isWindows ||
-        !File(binary).existsSync() ||
-        !File(fixture).existsSync(),
-  );
-  test('only a selected HTTPS private address or a loopback self-test', () {
-    for (final s in [
-      'http://127.0.0.1:1133',
-      'https://example.org:39421',
-      'https://10.0.0.1:443',
-      'https://172.32.0.1:39421',
-      'https://a@10.1.1.1:39421',
-      'https://192.168.0.1:39421/?secret',
-      'https://10.0.0.1:39421/other',
-    ]) {
-      expect(() => displayOrigin(s), throwsA(isA<LinkError>()));
     }
-    expect(displayOrigin('https://172.16.7.8:39421/v3/').host, '172.16.7.8');
+    expect(game.calls, isEmpty);
+    for (final address in [
+      '127.0.0.1',
+      '192.168.0.2',
+      '172.16.1.2',
+      '172.31.0.1',
+      '10.0.0.3',
+    ]) {
+      await client.request('connect', {...gameProfile, 'address': address});
+      expect(game.endpoint!['address'], address);
+    }
+    await expectLater(client.request('share'), throwsA(isA<LinkError>()));
+    await client.quit();
   });
+
   test(
-    'stale replies never cross a ship/seat boundary or cause a retry',
+    'first verified frame, restore with controls, pause and expired credential',
     () async {
-      final screen = ScreenModel()..select('flight');
-      addTearDown(screen.dispose);
-      final reply = Completer<Json>();
-      var calls = 0;
-      screen.sendAction = (_) {
-        calls++;
-        return reply.future;
-      };
-      void receive(int epoch) => screen.receive({
-        'status': 'connected',
-        'state': {'pilot': true, 'seated': true, 'key': 'ship$epoch'},
-        'deck': {
-          'state': 'ready',
-          'epoch': epoch,
-          'ticket': 'sample',
-          'actions': [
-            {'action_name': 'v_lights', 'holdable': false},
-          ],
-        },
-      });
-      receive(1);
-      final firstRevision = screen.deckRevision;
-      final sent = screen.trigger('v_lights', 0, firstRevision);
-      expect(screen.pending, isTrue);
-      receive(1);
-      await screen.trigger('v_lights', 0, firstRevision);
-      receive(2);
-      await screen.trigger('v_lights', 0, firstRevision);
-      reply.complete({'status': 1});
-      await sent;
-      expect(calls, 1);
-      expect(screen.pending, isFalse);
-      expect(screen.receipt, isEmpty);
-      screen.clear('断流');
-      expect(screen.command('v_lights', 0), isNull);
+      final game = Game();
+      final first = Session();
+      await first.startup(game.client());
+      await first.connect(gameProfile);
+      await until(() => game.calls.contains('read'));
+      expect(first.saved, isFalse);
+      expect((await game.client().request('hello'))['port'], isNull);
+      game.status = 'connected';
+      await until(() => first.saved);
+      await first.disconnect();
+      first.dispose();
+      final next = Session();
+      addTearDown(next.dispose);
+      await next.startup(game.client());
+      await until(() => next.screen.deckState == 'ready');
+      expect(next.screen.frame.number('speed'), 42);
+      expect(next.saved, isTrue);
+      expect(game.endpoint!['address'], gameProfile['address']);
+      expect(game.endpoint!['port'], gameProfile['port']);
+      expect(game.endpoint!['secret'] == gameProfile['secret'], isTrue);
+      expect(game.calls, isNot(contains('action')));
+      await next.screen.trigger('v_lights', 0, next.screen.deckRevision);
+      expect(game.calls.where((s) => s == 'action'), hasLength(1));
+      next.visibility(false);
+      expect(next.screen.actions, isEmpty);
+      expect(next.screen.frame.state, isEmpty);
+      await until(() => game.calls.last == 'disconnect');
+      next.visibility(true);
+      await until(() => next.screen.deckState == 'ready');
+      expect(game.calls.where((s) => s == 'action'), hasLength(1));
+      game.status = 'unauthenticated';
+      await until(() => !next.active);
+      expect(next.screen.frame.state, isEmpty);
+      expect(next.saved, isFalse);
+      expect((await game.client().request('hello'))['port'], isNull);
     },
   );
+
   test(
-    'Rust stdio + official Mock, private CA, two displays, tray, revoke, quit',
+    'opt out, cancel pending save, or forget while live: no next startup',
     () async {
-      final (:local, :pipe, :origin, :ca, :mock, :output) =
-          await startLoopback();
-      final tablet = Session(), phone = Session();
-      addTearDown(tablet.dispose);
-      addTearDown(phone.dispose);
-      Future<String> approve(Session device, String kind) async {
-        final code = local.sharing!['invite']['code'] as String;
-        final pairing = device.pair(origin, ca, code, kind);
-        device.visibility(false);
-        await pairing;
-        expect(device.screen.frame.state, isEmpty);
-        device.visibility(true);
-        await until(() => device.remote!.proof.isNotEmpty);
-        expect(device.screen.frame.state, isEmpty);
-        await local.manage('details');
-        final slot = (local.sharing!['devices'] as List).last;
-        expect(slot['proof'], device.remote!.proof);
-        expect(device.screen.actions, isEmpty);
-        await local.manage('grant', slot['id'], 'flight');
-        await until(
-          () =>
-              device.screen.frame.number('speed') != null &&
-              device.screen.actions.isNotEmpty,
-        );
-        for (final field in ['uec', 'crime', 'player']) {
-          expect(device.screen.frame.state[field], isNotNull);
-          expect(
-            device.screen.frame.state[field],
-            local.screen.frame.state[field],
-          );
-        }
-        expect(
-          device.screen.frame.number('radar'),
-          local.screen.frame.number('radar'),
-        );
-        return slot['id'] as String;
+      for (final scenario in ['once', 'cancel', 'forget']) {
+        final game = Game();
+        final client = game.client();
+        await client.request('connect', {
+          ...gameProfile,
+          'remember': scenario != 'once',
+        });
+        if (scenario == 'cancel') await client.request('forget');
+        game.status = 'connected';
+        await client.request('read');
+        if (scenario == 'forget') await client.request('forget');
+        expect((await client.request('read'))['frame']['status'], 'connected');
+        await client.quit();
+        expect((await game.client().request('hello'))['port'], isNull);
+      }
+    },
+  );
+
+  test('a damaged profile or old pairing never starts a connection', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'vega.display.v1': 'old',
+      'vega.game.direct.v1': 'not JSON',
+    });
+    final game = Game();
+    final client = game.client();
+    expect((await client.request('hello'))['warning'], isNotNull);
+    await expectLater(client.request('saved'), throwsA(isA<LinkError>()));
+    await client.request('forget');
+    expect((await client.request('hello'))['port'], isNull);
+    expect(game.calls, isEmpty);
+  });
+
+  const root = '../desktop/src-tauri/target/debug';
+  final ext = Platform.isWindows ? '.exe' : '';
+
+  final host = '$root/vega-host$ext';
+  final native = Platform.environment['VEGA_DIRECT_TEST'] == '1';
+  final fixture = native
+      ? 'core/target/debug/examples/game_fixture$ext'
+      : '$root/examples/desktop_fixture$ext';
+  test(
+    'official loopback mock → native client → deck; no action on connect',
+    () async {
+      if (native) {
+        // Native symbols in the test runner; on-device the Flutter build hook
+        // embeds the matching ABI automatically.
+        DynamicLibrary.open('core/target/debug/libvega_direct.dylib');
+      }
+      final mock = await Process.start(fixture, []);
+      addTearDown(() async {
+        mock.stdin.writeln('quit');
+        await mock.exitCode;
+      });
+      final lines = StreamIterator(
+        mock.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      mock.stdin.writeln(gameProfile['secret']);
+      expect(await lines.moveNext(), isTrue);
+      final port = int.parse(lines.current);
+      mock.stdin.writeln('background');
+      final LocalHost client = native
+          ? DirectHost()
+          : await PipeHost.start(
+              host,
+              environment: {'VEGA_DISABLE_SAVED_LINK': '1'},
+            );
+      addTearDown(client.quit);
+      final session = Session();
+      addTearDown(session.dispose);
+      await session.startup(client);
+      await expectLater(
+        client.request('share', {'address': '127.0.0.1', 'confirmed': true}),
+        throwsA(isA<LinkError>()),
+      );
+      await session.connect({
+        if (native) 'address': '127.0.0.1',
+        'port': port,
+        'secret': gameProfile['secret'],
+        'remember': native,
+        'manual': true,
+      });
+      await until(() => session.screen.deckState == 'ready');
+      expect(session.screen.frame.state['uec'], '9007199254740993');
+      if (native) {
+        await session.disconnect();
+        await session.startup(client);
+        await until(() => session.screen.deckState == 'ready');
+      }
+      Future<int> triggers() async {
+        mock.stdin.writeln('counts');
+        expect(await lines.moveNext(), isTrue);
+        return int.parse(lines.current.split(' ').last);
       }
 
-      final id = await approve(tablet, 'tablet');
-      await local.manage('invite');
-      final phoneId = await approve(phone, 'phone');
-      await expectLater(
-        local.manage('grant', phoneId),
-        throwsA(isA<LinkError>()),
-      );
-      final browser = Session();
-      addTearDown(browser.dispose);
-      await local.manage('invite');
-      await approve(browser, 'browser');
-      await expectLater(
-        local.manage('assign', id, 'archive'),
-        throwsA(isA<LinkError>()),
-      );
-      phone.screen.select('perf');
-      expect(phone.screen.actions, isNotEmpty);
-      expect(local.screen.actions.first['action_name'], 'v_lights');
-      tablet.screen.select('combat');
-      await local.manage('assign', id, 'flight');
-      await until(
-        () =>
-            tablet.screen.station == 'flight' &&
-            tablet.screen.actions.isNotEmpty,
-      );
-      local.visibility(false);
-      final speed = tablet.screen.frame.number('speed')!;
-      for (final device in [tablet, browser]) {
-        device.screen.select('flight');
-        await until(() => device.screen.actions.isNotEmpty);
-        final command = device.screen.command('v_lights', 0)!;
-        expect(device.screen.command('v_lights', 800), isNull);
-        expect((await phone.remote!.sendAction(command))['status'], isNull);
-        final result = await device.remote!.sendAction(command);
-        expect(result['status'], 1);
-        await Future<void>.delayed(const Duration(milliseconds: 240));
-        expect((await device.remote!.sendAction(command))['status'], isNull);
-      }
-      expect(phone.screen.command('v_lights', 0), isNull);
-      final old = tablet.screen.command('v_lights', 0)!;
-      expect(
-        (await tablet.remote!.sendAction({...old, 'hold': 800}))['error'],
-        contains('不支持'),
-      );
-      await until(() => (tablet.screen.frame.number('speed') ?? -1) > speed);
-      tablet.screen.select('engineering');
-      expect(tablet.screen.command('v_lights', 0), isNull);
-      tablet.screen.select('flight');
-      await browser.disconnect();
-      local.visibility(true);
-      await until(() => local.screen.actions.isNotEmpty);
-      final priorStream = tablet.screen.command('v_lights', 0)!;
-      tablet.visibility(false);
-      tablet.visibility(true);
-      await until(() => tablet.screen.frame.number('speed') != null);
-      expect((await tablet.remote!.sendAction(priorStream))['status'], isNull);
-      final revoked = tablet.screen.command('v_lights', 0)!;
-      await local.manage('remove', id);
-      await expectLater(
-        tablet.remote!.sendAction(revoked),
-        throwsA(isA<LinkError>()),
-      );
-      await until(() => tablet.remote!.ended);
-      expect(tablet.screen.frame.state, isEmpty);
-      expect(phone.screen.frame.number('speed'), isNotNull);
-      expect(phone.screen.actions, isNotEmpty);
-      await local.manage('details');
-      expect(local.sharing!['devices'], hasLength(1));
-      mock.stdin.writeln('counts');
-      expect(await output.moveNext(), isTrue);
-      expect(output.current, matches(r'^1 \d+ 2$'));
-      local.screen.select('flight');
-      await local.screen.trigger('v_lights', 0, local.screen.deckRevision);
-      expect(local.screen.receipt, contains('已受理'));
-      mock.stdin.writeln('counts');
-      expect(await output.moveNext(), isTrue);
-      expect(output.current, matches(r'^1 \d+ 3$'));
-      // Explicit host exit, not a clean client leave. Check the still-paired
-      // screen clears its current readings and permission even after EOF.
-      local.visibility(false);
-      await pipe.quit();
-      await until(() => phone.screen.frame.state.isEmpty);
-      expect(phone.screen.actions, isEmpty);
-      await expectLater(
-        Socket.connect('127.0.0.1', Uri.parse(origin).port),
-        throwsA(isA<SocketException>()),
-      );
+      expect(await triggers(), 0);
+      session.screen.select('flight');
+      await session.screen.trigger('v_lights', 0, session.screen.deckRevision);
+      expect(await triggers(), 1);
+      mock.stdin.writeln('expire');
+      await until(() => !session.active);
+      expect(session.saved, isFalse);
+      expect(session.screen.actions, isEmpty);
+      expect(await triggers(), 1);
     },
-    skip:
-        Platform.isWindows ||
-            !File(binary).existsSync() ||
-            !File(fixture).existsSync()
-        ? 'Build vega-host + desktop_fixture on a Unix runner with isolated HOME first'
-        : false,
+    skip: !File(fixture).existsSync() || (!native && !File(host).existsSync()),
   );
 }

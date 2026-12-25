@@ -168,10 +168,8 @@ def build_windows(protoc, work):
     flutter = shutil.which("flutter")
     if not flutter:
         raise RuntimeError("Flutter is required for the 3.x cockpit")
-    # CMake includes the offline web client and builds the locked Rust stdio host.
-    for args in [("web", "--no-web-resources-cdn", "--base-href", "/v3/"), ("windows",)]:
-        subprocess.run([flutter, "build", *args, "--release", "--no-pub", "--target", "lib/main.dart"],
-                       cwd=COCKPIT, env=env, check=True)
+    subprocess.run([flutter, "build", "windows", "--release", "--no-pub", "--target", "lib/main.dart"],
+                   cwd=COCKPIT, env=env, check=True)
     source = COCKPIT / "build/windows/x64/runner/Release"
     bundle = work / "runtime"
     bundle.mkdir()
@@ -184,14 +182,10 @@ def build_windows(protoc, work):
         shutil.copyfile(source / name, bundle / name)
     for dll in source.glob("*.dll"):
         shutil.copyfile(dll, bundle / dll.name)
-    for folder in ("data", "cockpit-web"):
-        shutil.copytree(source / folder, bundle / folder)
-    for path in ("flutter_windows.dll", "data/app.so", "data/icudtl.dat", "data/flutter_assets/assets/SDK-LICENSE.txt",
-                 "cockpit-web/main.dart.js", "cockpit-web/flutter_bootstrap.js", "cockpit-web/canvaskit/canvaskit.wasm"):
+    shutil.copytree(source / "data", bundle / "data")
+    for path in ("flutter_windows.dll", "data/app.so", "data/icudtl.dat", "data/flutter_assets/assets/SDK-LICENSE.txt"):
         if not (bundle / path).is_file():
             raise ValueError(f"Missing runtime file: {path}")
-    if '<base href="/v3/">' not in (bundle / "cockpit-web/index.html").read_text(encoding="utf8"):
-        raise ValueError("Expected the production /v3/ web client")
     return bundle
 
 
@@ -281,12 +275,12 @@ def build(inputs, out):
 
 VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato，也未获其背书或支持。
 
-1. **Windows x64 主机**：运行 `{installer}`，或完整解压 `{desktop}` 后运行 `cockpit.exe`。Windows 程序未做代码签名，需要 Visual C++ x64 运行库。保持游戏 Local Only，只在这台电脑输入遥测口令。
-2. **Android**：安装 `VEGA-{ver}-Android.apk`，导入主机导出的连接文件（保留文件名）或粘贴连接信息。**浏览器**：在已信任该证书的设备打开电脑显示的 `/v3/` 地址，不要跳过证书错误。仅为自己的设备开启可信私网共享，在电脑核对六位数字，确认一次即可。选择记住后再次打开自动连接，可在电脑移除。新版配对后各屏显示相同字段（含身份、余额、犯罪等级与分片），可在驾驶舱底部自选按键并手动操控。
+1. **Windows x64**：运行 `{installer}`，或完整解压 `{desktop}` 后运行 `cockpit.exe`。Windows 程序未做代码签名，需要 Visual C++ x64 运行库。仅在本机使用时保持 Local Only。
+2. **Android**：安装 `VEGA-{ver}-Android.apk`，iOS 使用源码自建。各端直接连接游戏遥测。跨设备时游戏需开启 External，在设备上填写游戏电脑私网 IPv4、游戏端口（默认 2942）及遥测口令；只在可信私网使用，链路不加密。选择记住口令后再次打开自动连接。手动操控需开启 Game Telemetry Actions。
 3. **Stream Deck MK2（15 键，可选）**：先安装 [CIG 官方 StarDeck v1.0.1 插件]({STAR_URL})，再解压 `{mk2}` 导入 `.streamDeckProfile`。不含官方插件程序或图标。
-4. 安装前用 `SHA256SUMS` 校验。仪表取决于游戏版本、场景和座位。默认不共享。记住的口令可在主机忘记。详见[安装与隐私说明](https://github.com/RicardoLSW/vega-cockpit/blob/v{ver}/README.md)。
+4. 安装前用 `SHA256SUMS` 校验。仪表取决于游戏版本、场景和座位。可在各设备分别忘记遥测口令。详见[安装与隐私说明](https://github.com/RicardoLSW/vega-cockpit/blob/v{ver}/README.md)。
 
-[支持与隐私问题](https://github.com/RicardoLSW/vega-cockpit/issues/new)：请只描述问题，不要公开口令、个人信息、真实遥测、配对信息或记录库。
+[支持与隐私问题](https://github.com/RicardoLSW/vega-cockpit/issues/new)：请只描述问题，不要公开口令、个人信息、真实遥测或记录库。
 """
         out.mkdir(parents=True)
         shutil.copyfile(SDK_LICENSE, bundle / "SDK-LICENSE.txt")

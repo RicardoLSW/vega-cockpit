@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../remote.dart';
 import '../skyline.dart';
 import 'release.dart';
-import 'web_update.dart' if (dart.library.io) 'native_update.dart' as platform;
+import 'native_update.dart' as platform;
 
 Future<void> showUpdates(
   BuildContext context,
@@ -146,15 +146,12 @@ class _UpdateSheetState extends State<UpdateSheet> {
         Phase.success => target.windows ? '已更新并重启' : '已安装新版本',
         Phase.restored => '已恢复上一版本',
         Phase.repair => '无法自动恢复',
-        null =>
-          target == Target.web
-              ? '随 Windows 主机更新'
-              : switch (comparison) {
-                  1 => '发现新版本',
-                  0 => '已是最新正式版',
-                  -1 => '本机版本较新',
-                  _ => '当前版本',
-                },
+        null => switch (comparison) {
+          1 => '发现新版本',
+          0 => '已是最新正式版',
+          -1 => '本机版本较新',
+          _ => '当前版本',
+        },
       };
   String get description =>
       failure?.detail ??
@@ -168,17 +165,16 @@ class _UpdateSheetState extends State<UpdateSheet> {
         Phase.system => 'APK 校验通过。请在 Android 系统界面确认，完成后点「打开」。',
         Phase.success =>
           target.windows
-              ? '新版 VEGA 已启动。游戏没有重启。需要副屏时，请主动连接游戏并在「我的设备」重新开启共享。'
-              : '已核对本机版本。请在 Windows 主机上检查版本，确保两端配套。',
-        Phase.restored => '新版未能正常启动。已恢复并核实旧版，副屏共享需手动恢复。',
+              ? '新版 VEGA 已启动。游戏没有重启。请重新连接游戏。'
+              : '已核对本机版本。已记住遥测口令时将自动连接游戏。',
+        Phase.restored => '新版未能正常启动。已恢复并核实旧版。',
         Phase.repair => '自动恢复未完成，请通过项目发布页修复安装。请勿删除本地数据或备份。',
         null => switch (target) {
-          Target.web => '网页由电脑提供。请在 Windows 主机更新并重新开启共享，然后刷新本页。此屏不能远程更新主机。',
           Target.unknown => '未识别受支持的 Windows x64 安装目录，只能检查版本。',
           Target.ios => 'iOS 自建端请使用对应版本的源码自行构建，不提供 IPA。',
           _ =>
             comparison == null
-                ? '点击后查询 GitHub 正式版，不发送遥测、口令或配对信息。'
+                ? '点击后查询 GitHub 正式版，不发送遥测、地址或口令。'
                 : comparison == 0
                 ? '仅核对本机版本，其他屏请分别检查。'
                 : comparison == -1
@@ -345,7 +341,7 @@ class _UpdateSheetState extends State<UpdateSheet> {
       ),
       Text(
         target.windows
-            ? '有新版时自动下载、校验并安装。安装时遥测和副屏会断开，游戏继续运行。重启后请手动开启共享。'
+            ? '有新版时自动下载、校验并安装。安装时本机遥测会断开，游戏和其他设备继续运行。'
             : '下载并校验 APK 后由系统确认安装。完成后请点「打开」。',
         style: type(14, dim),
       ),
@@ -362,7 +358,7 @@ class _UpdateSheetState extends State<UpdateSheet> {
         ),
       ];
     }
-    if (phase != null || target == Target.web) {
+    if (phase != null) {
       return [
         FilledButton(
           onPressed: close,

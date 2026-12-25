@@ -9,7 +9,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>VEGA</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>仅在你发起配对或恢复会话时连接自己的 Windows 主机，用于实时座舱、手动操控和授权回放。</string>
+	<string>连接你的游戏电脑，接收实时遥测并发送你手动发起的操作。记住口令后打开应用会自动连接。</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

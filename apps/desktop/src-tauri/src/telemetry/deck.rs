@@ -1,4 +1,4 @@
-//! Short-lived, single-use gesture tickets. One owner per live SSE stream or local pipe.
+//! Short-lived, single-use gesture tickets. One owner per local cockpit session.
 use super::{Feed, Mutex, VecDeque};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -41,6 +41,7 @@ impl Deck {
             tickets: Mutex::default(),
         })
     }
+    #[cfg(test)]
     pub fn revoke(&self) {
         self.revoked.store(true, Ordering::Release);
     }
@@ -214,7 +215,12 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(820)).await;
         assert!(Deck::dispatch(Arc::downgrade(&a), repeat).await.is_err());
         assert_eq!(mock.counters().trigger_holds, vec![Some(800)]);
-        mock.shutdown().await;
+        // Let tonic drain the aborted client before requesting graceful server shutdown.
+        drop(feed);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::timeout(Duration::from_secs(5), mock.shutdown())
+            .await
+            .expect("mock did not release the stream");
     }
     #[tokio::test]
     async fn tickets_cannot_cross_devices_epochs_or_lease_lifetimes() {
@@ -237,6 +243,11 @@ mod tests {
         feed.cancel();
         assert!(Deck::dispatch(Arc::downgrade(&a), stale).await.is_err());
         assert!(mock.counters().trigger_calls.is_empty());
-        mock.shutdown().await;
+        // Let tonic drain the aborted client before requesting graceful server shutdown.
+        drop(feed);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::timeout(Duration::from_secs(5), mock.shutdown())
+            .await
+            .expect("mock did not release the stream");
     }
 }

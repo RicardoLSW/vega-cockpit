@@ -1,7 +1,30 @@
 use sc_telemetry_mock::MockServer;
 use sc_telemetry_proto::v1::*;
 use std::time::Duration;
-use vega_deck_lib::telemetry::Feed;
+use vega_deck_lib::telemetry::{Batch, Feed};
+
+// Mock counters advance when the server enqueues a message, not when the
+// client has decoded it. Keep frame and roster deltas until the client is ready.
+async fn received(feed: &Feed, ready: impl Fn(&Batch) -> bool) -> Batch {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut batch = feed.drain();
+        while !ready(&batch) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let mut next = feed.drain();
+            if next.generation == batch.generation {
+                batch.frames.append(&mut next.frames);
+                next.frames = batch.frames;
+                if next.epoch == batch.epoch && next.actions.is_none() {
+                    next.actions = batch.actions;
+                }
+            }
+            batch = next;
+        }
+        batch
+    })
+    .await
+    .expect("timed out awaiting a client-side transition")
+}
 
 fn frame(n: u64) -> TelemetryStreamResponse {
     TelemetryStreamResponse {
@@ -51,9 +74,7 @@ async fn mock_delivers_ordered_events_and_only_deliberate_actions() {
         .await;
     let feed = std::sync::Arc::new(Feed::start(server.addr(), String::new(), true));
     server.wait_for_frames_sent(3, Duration::from_secs(4)).await;
-    let batch = Feed::next_batch(std::sync::Arc::downgrade(&feed))
-        .await
-        .unwrap();
+    let batch = received(&feed, |b| b.armed && b.frames.len() >= 2).await;
     assert_eq!(batch.status, "connected");
     assert!(batch.received >= batch.frames.len() as u64);
     assert!(batch.age_ms.is_some());
@@ -95,7 +116,10 @@ async fn mock_delivers_ordered_events_and_only_deliberate_actions() {
     assert!(feed.tap("v_lights", 0, batch.epoch).await.is_err());
     assert_eq!(server.counters().trigger_calls.len(), 1);
     drop(feed);
-    server.shutdown().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::timeout(Duration::from_secs(5), server.shutdown())
+        .await
+        .unwrap();
 }
 #[tokio::test]
 async fn reconnect_rotates_generation_and_readonly_lists_but_never_triggers() {
@@ -116,7 +140,7 @@ async fn reconnect_rotates_generation_and_readonly_lists_but_never_triggers() {
         }]);
     });
     server.wait_for_frames_sent(5, Duration::from_secs(5)).await;
-    let b = feed.drain();
+    let b = received(&feed, |b| b.list_state == "ready").await;
     assert_ne!(b.generation, 0);
     assert!(!b.armed);
     assert_eq!(b.status, "connected");
@@ -142,7 +166,7 @@ async fn main_menu_without_actor_is_connected_but_cannot_act() {
         .await;
     let feed = Feed::start(server.addr(), String::new(), true);
     server.wait_for_frames_sent(4, Duration::from_secs(4)).await;
-    let b = feed.drain();
+    let b = received(&feed, |b| b.list_state == "empty").await;
     assert_eq!(b.status, "connected");
     assert_eq!(b.action_state, "locked");
     assert_eq!(b.list_state, "empty");
@@ -256,7 +280,11 @@ async fn a_removed_action_cannot_run_in_the_periodic_refresh_window() {
     server.reconfigure(|b| b.list_actions = sc_telemetry_mock::ListActions::Ok(vec![]));
     assert!(feed.tap("v_lights", 0, batch.epoch).await.is_err());
     assert!(server.counters().trigger_calls.is_empty());
-    server.shutdown().await;
+    drop(feed);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::timeout(Duration::from_secs(5), server.shutdown())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -295,9 +323,9 @@ async fn revoked_stops_and_freeze_clears_the_frame() {
         .await;
     let feed = Feed::start(server.addr(), "synthetic".to_owned(), false);
     server.wait_for_frames_sent(2, Duration::from_secs(4)).await;
-    assert_eq!(feed.drain().frames.len(), 1);
-    tokio::time::sleep(Duration::from_millis(1600)).await;
-    let stale = feed.drain();
+    let live = received(&feed, |b| !b.frames.is_empty()).await;
+    assert_eq!(live.frames.len(), 1);
+    let stale = received(&feed, |b| b.status == "stale").await;
     assert_eq!(stale.status, "stale");
     assert!(stale.retry_ms.is_some());
     assert!(stale.age_ms.is_none());
@@ -305,8 +333,7 @@ async fn revoked_stops_and_freeze_clears_the_frame() {
     server
         .wait_for_stream_opens(2, Duration::from_secs(4))
         .await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let rejected = feed.drain();
+    let rejected = received(&feed, |b| b.status == "unauthenticated").await;
     assert_eq!(rejected.status, "unauthenticated");
     assert_eq!(rejected.age_ms, None);
     assert_eq!(rejected.retry_ms, None);

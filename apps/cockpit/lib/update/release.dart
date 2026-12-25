@@ -14,8 +14,7 @@ enum Target {
   portable('Windows · 便携版'),
   unknown('Windows · 未识别'),
   android('Android'),
-  ios('iOS · 自建'),
-  web('Web 副屏');
+  ios('iOS · 自建');
 
   const Target(this.label);
   final String label;

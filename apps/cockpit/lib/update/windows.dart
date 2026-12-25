@@ -33,7 +33,7 @@ Target edition(Directory root) {
   }
 }
 
-// Only the two private runtime directories and distributable files are
+// Only the private runtime directory and distributable files are
 // replaceable. Never move the whole portable directory or Inno's uninstaller.
 bool _owned(String name) =>
     const {
@@ -42,14 +42,12 @@ bool _owned(String name) =>
       'SDK-LICENSE.txt',
       '首次使用.txt',
       'data',
-      'cockpit-web',
     }.contains(name) ||
     RegExp(r'^[a-zA-Z0-9_.-]+\.dll$').hasMatch(name);
 
 bool validEntry(String name) {
   final parts = name.split('/');
-  if (!_owned(parts.first) ||
-      (parts.length > 1 && !['data', 'cockpit-web'].contains(parts.first))) {
+  if (!_owned(parts.first) || (parts.length > 1 && parts.first != 'data')) {
     return false;
   }
   return parts.every(
@@ -146,7 +144,6 @@ Future<void> unpack(
     'vega-host.exe',
     'flutter_windows.dll',
     'data/app.so',
-    'cockpit-web/index.html',
     _versionFile,
   ]) {
     if (!_file(out, name).existsSync()) throw untrusted;

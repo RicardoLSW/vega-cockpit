@@ -7,9 +7,7 @@ import 'remote.dart';
 import 'settings.dart';
 import 'skyline.dart';
 import 'update/sheet.dart';
-import 'update/web_update.dart'
-    if (dart.library.io) 'update/native_update.dart'
-    as updates;
+import 'update/native_update.dart' as updates;
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,7 +26,6 @@ class _AppState extends State<MainApp> {
   late final session = widget.session ?? Session();
   late final AppLifecycleListener lifecycle;
   bool settings = false;
-  int deviceVisit = 0;
   final navigator = GlobalKey<NavigatorState>();
 
   Future<bool> confirmTray() async {
@@ -39,7 +36,7 @@ class _AppState extends State<MainApp> {
           builder: (ctx) => AlertDialog(
             title: const Text('收起到系统托盘'),
             content: const Text(
-              '最小化或点 × 只收起窗口，采集和已连接设备不受影响。点击通知区的 VEGA 恢复座舱，右键可管理已连接设备、停止共享或彻底退出。',
+              '最小化或点 × 只收起窗口，遥测继续更新。点击通知区的 VEGA 恢复座舱，右键可彻底退出。',
             ),
             actions: [
               TextButton(
@@ -56,25 +53,10 @@ class _AppState extends State<MainApp> {
         false;
   }
 
-  void openDevices() {
-    if (!mounted) return;
-    navigator.currentState?.popUntil((route) => route.isFirst);
-    // Start at the device list, even if another sheet was previously open.
-    setState(() {
-      settings = true;
-      deviceVisit++;
-    });
-    if (session.sharing != null) {
-      unawaited(session.run(() => session.manage('details')));
-    }
-  }
-
   @override
   void initState() {
     super.initState();
-    session.screen
-      ..confirmTray = confirmTray
-      ..openDevices = openDevices;
+    session.screen.confirmTray = confirmTray;
     // On iOS the switcher and Control Center can leave a scene inactive
     // without hiding it. Do not resume on the intermediate hidden → inactive.
     lifecycle = session.appleMobile
@@ -136,7 +118,6 @@ class _AppState extends State<MainApp> {
             ),
           if (settings || !session.connected)
             Settings(
-              key: ValueKey(deviceVisit),
               session: session,
               close: () => setState(() => settings = false),
             ),

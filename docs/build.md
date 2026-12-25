@@ -51,8 +51,8 @@ python3.13 -I scripts/publish.py publish --run "$RUN_ID" --apk signed.apk
    openssl pkeyutl -verify -pubin -inkey update-public.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
    ```
 
-3. 安装版和便携版标记由打包器分别写入。二者只替换本目录内的运行时，使用同一份经签名清单认证的 `VEGA-X.Y.Z-Windows-x64.zip`，不启动 Setup、不改 Inno 卸载记录或安装方式。安装列表中的版本号可能仍为最初 Setup 的版本，请以应用内版本为准。不要在 `data/`、`cockpit-web/` 运行时目录存放个人文件。Android 使用清单中对应版本的签名 APK，并核对本机应用签名和递增版本码。
-4. 在 Windows x64 隔离环境用相邻版本分别验证安装版、便携版：校验期间取消，告警中重试，模拟下载中断、签名或摘要错误、空间不足、无写权限、目标主机启动失败和旧版无法启动。独立更新进程由已验证包中的 `cockpit.exe` 以更新模式启动，不运行采集或共享；旧版退出后才切换文件。新版 Flutter 与 Rust 主机版本一致且界面就绪才确认。恢复未证实时保留 `.vega-update-*/previous` 供修复，勿覆盖用户数据目录。用模拟源检查重启后共享和操控均未开启，再验证 Android 的拒绝、接受和重新打开。
+3. 安装版和便携版标记由打包器分别写入。二者只替换本目录内的运行时，使用同一份经签名清单认证的 `VEGA-X.Y.Z-Windows-x64.zip`，不启动 Setup、不改 Inno 卸载记录或安装方式。安装列表中的版本号可能仍为最初 Setup 的版本，请以应用内版本为准。不要在 `data/` 运行时目录存放个人文件。Android 使用清单中对应版本的签名 APK，并核对本机应用签名和递增版本码。
+4. 在 Windows x64 隔离环境用相邻版本分别验证安装版、便携版：校验期间取消，告警中重试，模拟下载中断、签名或摘要错误、空间不足、无写权限、目标主机启动失败和旧版无法启动。独立更新进程由已验证包中的 `cockpit.exe` 以更新模式启动，不运行采集；旧版退出后才切换文件。新版 Flutter 与 Rust 主机版本一致且界面就绪才确认。恢复未证实时保留 `.vega-update-*/previous` 供修复，勿覆盖用户数据目录。用模拟源检查更新启动过程不会自动发送操作，再验证 Android 的拒绝、接受和重新打开。
 
 ## 本机打包（仅用于本地验证）
 
@@ -72,6 +72,8 @@ node --test (Get-ChildItem apps/desktop/*.test.cjs).FullName
 & $py -I -X utf8 packages/action-catalog/vega_catalog.py
 & $py -I -X utf8 -m unittest discover -s packages/action-catalog
 & $py -I -X utf8 -m unittest discover -s scripts
+# 将 protoc 加入 PATH（或设置 PROTOC），并为嵌入的直连核心安装交叉编译目标
+rustup target add armv7-linux-androideabi aarch64-linux-android x86_64-linux-android
 Push-Location apps/cockpit
 flutter pub get --enforce-lockfile
 dart run tool/assets.dart
@@ -83,7 +85,7 @@ Pop-Location
 & $py -I -X utf8 scripts/release.py build --inputs .venv/inputs --out dist
 ```
 
-`build` 检查 Rust 后，先生成 `/v3/` 离线网页，再由 Flutter Windows 的 CMake 构建 `vega-host.exe`。同一份运行目录生成当前用户安装器和便携 ZIP；MK2 配置独立打包。不要单独复制 `cockpit.exe`。
+`build` 检查 Rust 后，由 Flutter Windows 的 CMake 构建 `vega-host.exe`。同一份运行目录生成当前用户安装器和便携 ZIP；MK2 配置独立打包。不要单独复制 `cockpit.exe`。
 
 上一步生成的是未签名 APK，不能直接安装。用 `apksigner` 在本机交互输入密码；`VEGA_KEYSTORE` 指向仓库外的单密钥 PKCS#12 文件。用 `keytool -list -v -keystore $env:VEGA_KEYSTORE -storetype PKCS12` 在本机核对正式证书，将其公开的 SHA-256 指纹设为 `ANDROID_RELEASE_CERT_SHA256` 环境变量（允许冒号）。不要把密码写进命令、仓库、日志或工单。
 

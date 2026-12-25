@@ -57,8 +57,6 @@ class _Icon implements tray.TrayManager {
 
 class _Host implements LocalHost {
   @override
-  void Function()? stopped;
-  @override
   void summary(String text) {}
   @override
   Future<void> quit() async {
@@ -68,30 +66,8 @@ class _Host implements LocalHost {
 
   int quits = 0;
   Completer<void>? pendingQuit;
-  final devices = [
-    for (final id in ['a', 'b'])
-      {
-        'id': id,
-        'label': '设备 $id',
-        'approved': true,
-        'online': true,
-        'proof': 'sample',
-        'manual': true,
-      },
-  ];
-  Json get report => {
-    'devices': devices,
-    'id': 'host',
-    'origin': 'https://127.0.0.1:4040',
-    'fingerprint': 'synthetic',
-  };
   @override
-  Future<dynamic> request(String op, [Json args = const {}]) async {
-    if (op == 'devices' && args['action'] == 'remove') {
-      devices.removeWhere((d) => d['id'] == args['device']);
-    }
-    return report;
-  }
+  Future<dynamic> request(String op, [Json args = const {}]) async => '已连接';
 }
 
 class _Session extends Session {
@@ -136,13 +112,12 @@ void main() {
     },
   );
   testWidgets(
-    'first collapse, cancel, minimize, close, restore and per-device removal',
+    'first collapse, cancel, minimize, close, restore and no sharing controls',
     (tester) async {
       final host = _Host(), win = _Window(), icon = _Icon();
       final session = _Session()
         ..host = host
-        ..active = true
-        ..sharing = host.report;
+        ..active = true;
       session.screen
         ..setMotion(false)
         ..receive({
@@ -174,19 +149,8 @@ void main() {
       ctrl.onWindowClose();
       await tester.pumpAndSettle();
       expect(win.count(#hide), 2);
-      ctrl.onTrayMenuItemClick(
-        icon.menu.items!.firstWhere((i) => i.key == 'devices'),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Windows · 设备管理'), findsOneWidget);
-      expect(find.text('断开设备'), findsNWidgets(2));
-      expect(find.textContaining('申请查看历史'), findsNothing);
-      expect(find.text('仅允许查看历史'), findsNothing);
-      expect(find.text('允许查看与管理'), findsNothing);
-      await tester.ensureVisible(find.text('断开设备').first);
-      await tester.tap(find.text('断开设备').first);
-      await tester.pumpAndSettle();
-      expect(host.devices.single['id'], 'b');
+      expect(icon.menu.items!.map((i) => i.key), ['show', 'exit']);
+      await ctrl.restore();
       expect(session.screen.pinned, 'flight');
       icon.available = false;
       ctrl.onWindowClose();

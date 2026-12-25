@@ -8,7 +8,6 @@ import 'package:cockpit/panel.dart';
 import 'package:cockpit/skyline.dart';
 import 'package:cockpit/status_strip.dart';
 import 'package:cockpit/wings.dart';
-import 'package:cockpit/settings.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() => runApp(
@@ -323,24 +322,7 @@ class _DemoState extends State<Demo> {
               if (w >= 1020) ...[
                 TextButton(
                   onPressed: () => setState(() => remote = !remote),
-                  child: Text(remote ? '远端视角' : '本机视角', style: type(13, dim)),
-                ),
-                TextButton(
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    barrierColor: const Color(0xcc030810),
-                    builder: (ctx) => Center(
-                      child: ReviewDevice(
-                        capable: true,
-                        label: '平板 A',
-                        proof: '482105',
-                        reject: () => Navigator.pop(ctx),
-                        approve: () => Navigator.pop(ctx),
-                        remember: true,
-                      ),
-                    ),
-                  ),
-                  child: Text('核对新设备', style: type(13, dim)),
+                  child: Text(remote ? '移动视角' : '本机视角', style: type(13, dim)),
                 ),
               ],
               PopupMenuButton<int>(

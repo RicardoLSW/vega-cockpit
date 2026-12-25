@@ -383,8 +383,7 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
     final hint = switch (model.deckState) {
       'loading' => '正在核对动作…',
       'failed' => '清单读取失败 · 请检查 Game Telemetry Actions',
-      'readonly' =>
-        widget.remote ? '只读 · 请在电脑主动连接游戏并确认配对' : '只读 · 请在「我的设备」主动连接游戏',
+      'readonly' => '等待游戏提供操控信息',
       'ready' when model.frame.state['pilot'] != true => '已锁定 · 请回到驾驶席',
       'ready' when _order.get(_shipKey) == null => '正在读取本船布局…',
       'ready' when actions.isNotEmpty => null,

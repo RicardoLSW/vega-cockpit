@@ -759,7 +759,7 @@ void main() {
       final model = _model(send: (_) => fail('unexpected action'));
       await _pump(tester, model);
       for (final (state, hint) in [
-        ('readonly', '只读'),
+        ('readonly', '等待游戏提供操控信息'),
         ('loading', '正在核对动作'),
         ('failed', '清单读取失败'),
         ('empty', '没有可用动作'),

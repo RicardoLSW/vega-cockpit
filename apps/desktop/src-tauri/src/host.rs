@@ -1,8 +1,6 @@
 //! Single owner of the live session. Views read snapshots; only this pump drains the feed.
 use crate::{
     credentials::Vault,
-    lan::Lan,
-    mirror::Display,
     session::{connection, Notice, Session},
     telemetry::Feed,
     Link, LinkInfo, Selection, Update,
@@ -18,8 +16,6 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Host {
     pub link: Link,
-    pub lan: Lan,
-    pub display: Display,
     run: Mutex<Run>,
     changed: Notify,
 }
@@ -28,44 +24,18 @@ pub struct Host {
 struct Run {
     pump: Option<JoinHandle<()>>,
     session: Session,
-    error: Option<&'static str>,
     credential: Option<&'static str>,
     actions: Option<Value>,
     meta: Value,
-    last_publish: Option<Instant>,
-    // SSE sends each edge immediately. The private pipe may read less often,
-    // so retain a bounded batch separately, never in the LAN projection.
+    // Coalesce frames but retain discrete notices between UI reads.
     pending: Vec<Notice>,
     overflow: bool,
     exiting: bool,
-    // Only the private pipe can authorize a restart, never a paired device.
-    update: Option<UpdateTicket>,
-}
-struct UpdateTicket {
-    id: String,
-    devices: Option<(usize, usize, usize)>,
+    // Only the private pipe can authorize a restart.
+    update: Option<String>,
 }
 impl Run {
-    fn publish(&mut self, host: &Host, urgent: bool, epoch: u64) {
-        if !urgent
-            && self
-                .last_publish
-                .is_some_and(|at| at.elapsed() < Duration::from_millis(90))
-        {
-            return;
-        }
-        self.last_publish = Some(Instant::now());
-        let snap = &self.session.snapshot;
-        // The two projections are independent. A failed LAN server must not starve loopback.
-        if let Err(err) = host
-            .lan
-            .publish(snap, epoch)
-            .and(host.display.publish(snap))
-        {
-            self.error = Some(err);
-        }
-    }
-    fn apply(&mut self, host: &Host, update: Update) {
+    fn apply(&mut self, update: Update) {
         let mut batch = update.batch;
         if update.credential.is_some() {
             self.credential = update.credential;
@@ -96,11 +66,7 @@ impl Run {
                 &format!("队列移出 {} 帧 · 事件可能不完整", batch.dropped),
             );
         }
-        if batch.frames.is_empty() && status_changed {
-            self.publish(host, true, batch.epoch);
-        }
-        let mut frames = std::mem::take(&mut batch.frames);
-        while let Some(frame) = frames.pop_front() {
+        for frame in batch.frames {
             let before = self.session.snapshot.transitions();
             self.session.accept(&frame);
             let snap = &self.session.snapshot;
@@ -117,18 +83,9 @@ impl Run {
                 self.pending.drain(..self.pending.len() - 64);
                 self.overflow = true;
             }
-            let urgent =
-                !snap.notices.is_empty() || before != after || self.meta["epoch"] != batch.epoch;
-            // Only the final sample in a drained batch matches its action context.
-            self.publish(
-                host,
-                urgent,
-                if frames.is_empty() { batch.epoch } else { 0 },
-            );
         }
         self.meta = json!({"status":batch.status,"epoch":batch.epoch,"generation":batch.generation,"list_state":batch.list_state,
             "received":batch.received,"age_ms":batch.age_ms,"retry_ms":batch.retry_ms,"armed":batch.armed,"action_state":batch.action_state,"dropped":batch.dropped});
-        host.changed.notify_one();
     }
 }
 
@@ -136,8 +93,6 @@ impl Host {
     pub fn new(vault: Option<Box<dyn Vault>>) -> Arc<Self> {
         Arc::new(Self {
             link: Link::new(vault),
-            lan: Lan::default(),
-            display: Display::default(),
             run: Mutex::default(),
             changed: Notify::new(),
         })
@@ -151,7 +106,6 @@ impl Host {
         if let Some(task) = run.pump.take() {
             task.abort();
         }
-        self.stop_sharing();
         *run = Run::default();
         if let Some(active) = self.link.active.lock().unwrap().as_ref() {
             // Bind to this feed, not whatever feed happens to be active on the next poll.
@@ -164,15 +118,12 @@ impl Host {
                     let Ok(update) = host.link.verify(&feed, batch) else {
                         break;
                     };
-                    run.apply(&host, update);
+                    run.apply(update);
+                    host.changed.notify_one();
                 }
             }));
         }
         Ok(info)
-    }
-    pub fn stop_sharing(&self) {
-        self.lan.stop();
-        self.display.stop();
     }
     fn update_allowed(run: &Run) -> Result<()> {
         if run.exiting {
@@ -187,15 +138,12 @@ impl Host {
         let mut run = self.run.lock().unwrap();
         Self::update_allowed(&run)?;
         let id = uuid::Uuid::new_v4().to_string();
-        run.update = Some(UpdateTicket {
-            id: id.clone(),
-            devices: self.lan.summary(),
-        });
+        run.update = Some(id.clone());
         Ok(id)
     }
     pub(crate) fn cancel_update(&self, id: &str) {
         let mut run = self.run.lock().unwrap();
-        if run.update.as_ref().is_some_and(|t| t.id == id) {
+        if run.update.as_deref() == Some(id) {
             run.update = None;
         }
     }
@@ -215,7 +163,7 @@ impl Host {
         if let Some(id) = ticket {
             let pending = run.update.take();
             Self::update_allowed(&run)?;
-            if !pending.is_some_and(|t| t.id == id && t.devices == self.lan.summary()) {
+            if pending.as_deref() != Some(id) {
                 return Err("连接或告警状态已变化，请重新发起更新");
             }
         }
@@ -224,7 +172,6 @@ impl Host {
             task.abort();
         }
         self.link.switch(Selection::Disconnect)?;
-        self.stop_sharing();
         self.changed.notify_waiters();
         *run = Run {
             exiting: run.exiting,
@@ -257,23 +204,19 @@ impl Host {
             view = json!({"status":"connecting","epoch":0,"generation":0,"received":0});
         }
         view["snapshot"] = json!(run.session.snapshot);
-        view["error"] = json!(run.error.take());
         view["credential"] = json!(run.credential.take());
         if let Some(actions) = run.actions.take() {
             view["actions"] = actions;
         }
-        view["lan"] = json!(self.lan.summary().is_some());
-        view["sharing"] = json!(self.display.active());
         Ok(view)
     }
-    pub fn local_deck(&self, manual: bool) -> Option<Arc<crate::telemetry::Deck>> {
+    pub fn local_deck(&self) -> Option<Arc<crate::telemetry::Deck>> {
         let active = self.link.active.lock().unwrap();
         active
             .as_ref()
-            .filter(|_| manual)
             .map(|a| crate::telemetry::Deck::new(Arc::downgrade(&a.feed), None))
     }
-    // Private pipe only. Keep action tickets out of all shared snapshots and logs.
+    // Private pipe only. Keep action tickets out of snapshots and logs.
     pub async fn cockpit(
         &self,
         deck: Option<&crate::telemetry::Deck>,
@@ -298,8 +241,7 @@ impl Host {
                 Instant::now(),
             );
         }
-        Ok(json!({"frame":frame,"credential":run.credential.take(),
-            "warning":run.error.take(),"devices":self.lan.summary()}))
+        Ok(json!({"frame":frame,"credential":run.credential.take()}))
     }
     pub fn summary(&self) -> String {
         let run = self.run.lock().unwrap();
@@ -308,26 +250,7 @@ impl Host {
         } else {
             "未连接"
         };
-        let local = if self.display.active() {
-            "本机共享中"
-        } else {
-            "本机未共享"
-        };
-        let remote = self.lan.summary().map_or_else(
-            || "设备共享已关".to_owned(),
-            |(approved, pending, manual)| {
-                format!(
-                    "只读授权 {} · 操控授权 {manual} · 待批准 {pending}",
-                    approved - manual
-                )
-            },
-        );
-        let error = if run.error.is_some() {
-            " · 请检查错误"
-        } else {
-            ""
-        };
-        format!("{status} · {local} · {remote}{error}")
+        status.to_owned()
     }
 }
 
@@ -355,7 +278,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stop_sharing_keeps_session_but_reload_and_exit_release_the_feed() {
+    async fn reload_and_exit_release_the_only_feed() {
         let server = MockServer::builder()
             .frames((1..=200).map(|n| TelemetryStreamResponse {
                 header: Some(FrameHeader {
@@ -389,23 +312,13 @@ mod tests {
         .await
         .unwrap();
         let feed = Arc::downgrade(&host.link.active.lock().unwrap().as_ref().unwrap().feed);
-        let url = host.display.set_enabled(true).await.unwrap();
-        let addr = url
-            .strip_prefix("http://")
-            .unwrap()
-            .split('/')
-            .next()
-            .unwrap();
-        assert!(host.summary().contains("本机共享中"));
-        host.stop_sharing();
-        host.stop_sharing();
         // Mock send completion only enqueues a frame. Observe both ends of
         // the progress interval on the host, using its bounded frame wait.
         timeout(Duration::from_secs(3), async {
             let baseline = host.frames().await.unwrap()["received"].as_u64().unwrap();
             loop {
                 let view = host.frames().await.unwrap();
-                assert_eq!(view["sharing"], false);
+                assert!(view.get("sharing").is_none());
                 assert!(view.get("recording").is_none());
                 assert!(view["snapshot"].get("history").is_none());
                 assert!(view["snapshot"].get("incident").is_none());
@@ -416,10 +329,9 @@ mod tests {
             }
         })
         .await
-        .expect("host stopped consuming telemetry after sharing stopped");
+        .expect("host stopped consuming telemetry");
         assert_eq!(server.counters().stream_opens, 1);
         tokio::task::yield_now().await;
-        assert!(tokio::net::TcpStream::connect(addr).await.is_err());
         let cockpit = host.cockpit(None, false).await.unwrap();
         assert!(cockpit.get("recording").is_none());
         assert!(cockpit["frame"].get("recording").is_none());
@@ -429,7 +341,7 @@ mod tests {
         connect().unwrap();
         let fresh = host.frames().await.unwrap();
         assert!(fresh.get("recording").is_none());
-        assert_eq!(fresh["lan"], false);
+        assert!(fresh.get("lan").is_none());
         assert!(!fresh["armed"].as_bool().unwrap_or(false));
         host.shutdown().unwrap();
         host.shutdown().unwrap();

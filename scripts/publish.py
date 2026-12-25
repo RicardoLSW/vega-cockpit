@@ -198,7 +198,7 @@ def create_release(version, sha, mode, artifacts, folder, signed, *, verified_su
         raise RuntimeError(f"Not publishing v{version}: stale commit or existing release")
     tag = f"v{version}"
     flag = "--latest" if mode == "publish" else "--draft"
-    title = f"VEGA {tag} · Windows x64 + Android + Web"
+    title = f"VEGA {tag} · Windows x64 + Android"
     subprocess.run([GH, "release", "create", tag, "--repo", REPO, flag, "--target", sha,
                     "--title", title, "--notes", notes, *files, signed, sums], check=True)
 

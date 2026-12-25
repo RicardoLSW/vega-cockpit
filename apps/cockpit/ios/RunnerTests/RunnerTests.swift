@@ -5,7 +5,7 @@ struct RunnerTests {
   @Test func localNetworkPermissionWithoutTransportExceptions() {
     let info = Bundle.main.infoDictionary
     let purpose = info?["NSLocalNetworkUsageDescription"] as? String
-    #expect(purpose?.contains("Windows") == true)
+    #expect(purpose?.contains("游戏电脑") == true)
     #expect(info?["NSAppTransportSecurity"] == nil)
     #expect(info?["UIBackgroundModes"] == nil)
   }

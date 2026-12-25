@@ -31,17 +31,14 @@ def check_idle(page):
     expect(page.locator('#velocity')).to_have_text('—')
     page.click('nav [data-view=deck]')
     expect(page.locator('[data-action], #mk2Toggle')).to_have_count(0)
-    page.click('nav [data-view=log]')
-    expect(page.locator('#point')).to_have_text('暂无采样')
-    expect(page.locator('#events')).to_contain_text('暂无事件')
+    expect(page.locator('nav [data-view=log]')).to_have_count(0)
     page.click('#settings')
     for button in ['#manageDevices', '#share', '#record']:
-        expect(page.locator(button)).to_be_disabled()
+        expect(page.locator(button)).to_have_count(0)
     page.click('#close')
 
 
 def exercise(page, browser, mock, port, sample):
-    mirror = browser.new_page(viewport={'width': 390, 'height': 844})
     page.set_default_timeout(4500)
     dialog = page.locator('#connectionDialog')
     expect(dialog).to_be_visible(timeout=7000)
@@ -76,63 +73,32 @@ def exercise(page, browser, mock, port, sample):
     expect(page.locator('#scene')).to_be_hidden()
     assert not page.input_value('#secret')
     page.click('#settings')
-    page.click('#share')
-    expect(page.locator('#url')).to_be_visible()
-    address = page.input_value('#url')
-    assert address.startswith('http://127.0.0.1:')
+    expect(page.locator('#manageDevices, #share, #url')).to_have_count(0)
     page.click('#close')
-    mirror.goto(address)
-    expect(mirror.locator('#source')).to_contain_text('只读 · 游戏已连接')
-    expect(mirror.locator('#flight')).to_contain_text('321')
-    expect(mirror.locator('#linkButton')).to_be_hidden()
-    mirror.click('nav [data-view=deck]')
-    expect(mirror.locator('#mk2Toggle')).to_be_hidden()
-    expect(mirror.locator('[data-action], [data-mk2-action]')).to_have_count(0)
-    assert not mirror.evaluate('''async (sample) => {
-      const response = await fetch('/screen', {headers:{Authorization:'Bearer '+location.hash.slice(1)}});
-      return !response.ok || (await response.text()).includes(sample);
-    }''', sample)
     page.click('nav [data-view=mission]')
     expect(page.locator('#actor')).to_contain_text('9007199254740993')
     page.click('nav [data-view=deck]')
     expect(page.locator('[data-action]')).to_have_count(2)
-    expect(page.locator('[data-action]:enabled')).to_have_count(0)
+    expect(page.locator('[data-action]:enabled')).to_have_count(2)
     expect(page.locator('[data-action=unmapped_test]')).to_contain_text('unmapped_test')
     page.click('#linkButton')
-    expect(page.locator('#linkStats')).to_contain_text('只读')
+    expect(page.locator('#linkStats')).to_contain_text('手动')
     streams, lists, triggers = counts(mock)
     assert streams == 2 and lists >= 1 and triggers == 0
     page.click('#disconnect')
     expect(dialog).to_be_hidden()
     check_idle(page)
-    expect(mirror.locator('#source')).to_contain_text('断流')
-    expect(mirror.locator('#identity')).not_to_contain_text('VEGA MOCK')
     assert counts(mock)[2] == 0
     page.click('#linkButton')
     page.fill('#port', str(port))
     send(mock, 'rescue')
-    page.check('#armed')
     page.fill('#secret', sample)
     page.click('#connect')
     expect(dialog).to_be_hidden()
-    # The SDK mock snapshots the stream at connection time. Verify durable transitions
-    # rather than racing a short window between recovery and entering the pilot seat.
-    page.click('#settings')
-    page.click('#share')
-    expect(page.locator('#url')).to_be_visible()
-    mirror.goto(page.input_value('#url'))
-    page.click('#close')
-    page.click('nav [data-view=log]')
-    for screen in (page, mirror):
-        if screen is mirror:
-            screen.click('nav [data-view=log]')
-        history = screen.locator('#events')
-        expect(history).to_contain_text('角色倒地')
-        expect(history).to_contain_text('恢复行动能力（推断）', timeout=8000)
-        expect(history).not_to_contain_text('角色重生')
-        expect(screen.locator('#alert')).to_be_hidden()
-        screen.click('#follow')
-        expect(screen.locator('main.flight')).to_be_visible(timeout=8000)
+    # No history station. Verify the live alarm, recovery and new pilot seat.
+    expect(page.locator('#alert')).to_contain_text('角色失去行动能力')
+    expect(page.locator('#alert')).to_be_hidden(timeout=8000)
+    expect(page.locator('main.flight')).to_be_visible(timeout=8000)
     page.click('nav [data-view=deck]')
     expect(page.locator('#mk2Toggle')).to_be_hidden()
     expect(page.locator('[data-mk2-action]')).to_have_count(0)
@@ -148,7 +114,6 @@ def exercise(page, browser, mock, port, sample):
     expect(page.locator('#identity')).not_to_contain_text('VEGA MOCK')
     assert counts(mock)[0] == 3
     page.click('#linkButton')
-    expect(page.locator('#armed')).not_to_be_checked()
     assert not page.input_value('#secret')
     assert not page.evaluate('(s) => [document.body.innerText,JSON.stringify(localStorage),JSON.stringify(sessionStorage)].some(v=>v.includes(s))', sample)
 

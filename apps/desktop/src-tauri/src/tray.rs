@@ -27,7 +27,7 @@ fn explain(available: bool) {
         MessageBoxW, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND,
     };
     let text = if available {
-        "关闭窗口会收至系统托盘，已开启的共享继续运行。双击 VEGA 图标还原，右键可停止共享或退出。"
+        "关闭窗口会收至系统托盘，遥测继续更新。双击 VEGA 图标还原，右键可退出。"
     } else {
         "系统托盘不可用，将最小化到任务栏。还原后可在设置中选择「退出 VEGA」。"
     };
@@ -50,9 +50,8 @@ fn build(app: &App) -> tauri::Result<()> {
     let status = MenuItem::new(app, &summary, false, None::<&str>)?;
     let item = |id, title| MenuItem::with_id(app, id, title, true, None::<&str>);
     let restore_item = item("restore", "还原 VEGA")?;
-    let stop = item("stop", "停止全部共享并撤销副屏授权")?;
     let quit = item("exit", "退出 VEGA")?;
-    let menu = Menu::with_items(app, &[&status, &restore_item, &stop, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &restore_item, &quit])?;
     let Some(icon) = app.default_window_icon() else {
         return Ok(());
     };
@@ -68,7 +67,6 @@ fn build(app: &App) -> tauri::Result<()> {
         })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "restore" => restore(app),
-            "stop" => app.state::<Arc<Host>>().stop_sharing(),
             "exit" => app.exit(0),
             _ => (),
         })

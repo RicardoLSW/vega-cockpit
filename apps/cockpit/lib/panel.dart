@@ -564,7 +564,7 @@ class _Station extends StatelessWidget {
               const SizedBox(height: 16),
               Text(f.message, style: type(20)),
               const SizedBox(height: 12),
-              Text('实时读数已清除 · 请检查主机或等待新帧', style: type(14, dim)),
+              Text('实时读数已清除 · 请检查游戏或等待新帧', style: type(14, dim)),
             ],
           ),
         ),

@@ -398,7 +398,7 @@ async fn main() -> io::Result<()> {
                     })
                     .collect();
             }),
-            // R5 verification via the actual reducer, pairing and SSE projection.
+            // R5 verification via the shared native reducer and action gate.
             "r5" => mock.reconfigure(|b| {
                 b.frames = (1..=1800).map(r5).collect();
                 b.list_actions = deck_actions();

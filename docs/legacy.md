@@ -1,5 +1,7 @@
 # VEGA 2.x · 旧版 Windows 客户端手册
 
+> 以下仅记录已发布的 2.x 历史版本。当前源码已移除网页、共享与配对，启动恢复支持手动操控。请按[原生直连指南](../apps/cockpit/README.md)连接。
+
 以下是 [2.1.8](https://github.com/RicardoLSW/vega-cockpit/releases/tag/v2.1.8) 与原 Tauri 客户端的使用、协议及测试记录。**不适用于新版 Flutter 主机和有操控权限的副屏**。新版见[安装与隐私](../README.md)及[工作站手册](../apps/cockpit/README.md)。
 
 ## Windows 首次接入《星际公民》
