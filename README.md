@@ -1,15 +1,24 @@
-# VEGA 3.0 · 星际公民独立座舱
+# VEGA 3.0.2 · 星际公民独立座舱
 
-**当前源码（尚未发布）**：Windows、Android 手机 / 平板、iPhone / iPad 各自连接《星际公民》游戏客户端。每台设备可独立选站、查看告警、设置船型按键和手动操作。游戏仍须在电脑上运行，但移动端不再需要安装或启动 Windows 版 VEGA。已移除 Windows 共享、设备配对和浏览器端。
+Windows、Android 手机 / 平板、iPhone / iPad 各自连接《星际公民》游戏客户端。每台设备可独立选站、查看告警、设置船型按键和手动操作。游戏仍须在电脑上运行，但移动端不再需要安装或启动 Windows 版 VEGA。
 
-[源码构建与验收](apps/cockpit/README.md) · [构建与更新](docs/build.md) · [可选 Stream Deck MK2](integrations/stream-deck/README.md) · [历史发布](https://github.com/RicardoLSW/vega-cockpit/releases)
+**[下载与校验](https://github.com/RicardoLSW/vega-cockpit/releases) · [3.0.2 更新说明](releases/v3.0.2.md)** · [源码构建与验收](apps/cockpit/README.md) · [构建与更新](docs/build.md) · [可选 Stream Deck MK2](integrations/stream-deck/README.md)
 
-> 已发布的 [v3.0.1](releases/v3.0.1.md) 仍是旧版连接流程，不能通过修改地址获得新版直连。请以对应标签的说明为准。旧证书和配对信息不是游戏遥测口令。
+## 安装与升级
+
+在 Releases 的 **v3.0.2 → Assets** 下载对应文件，用 `SHA256SUMS` 校验。若尚未列出 v3.0.2，请等待正式发布；[v3.0.1](https://github.com/RicardoLSW/vega-cockpit/blob/v3.0.1/README.md) 的移动端不能通过修改地址切换为直连。
+
+- **Windows x64**：运行 `VEGA-3.0.2-Windows-x64-Setup.exe`，或完整解压 `VEGA-3.0.2-Windows-x64.zip` 后运行 `cockpit.exe`，保留同目录的 `vega-host.exe`。程序未做代码签名，需 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+- **Android**：安装正式签名的 `VEGA-3.0.2-Android.apk`。**iPhone / iPad**：用 macOS + Xcode [从源码构建](apps/cockpit/README.md#从源码运行)，不提供 IPA。
+
+**从 v3.0.1 升级需手动安装。** 如需回放或清理黑匣子记录，请先在旧版处理，再从托盘彻底退出 Windows 版 VEGA。新版移除了 Windows 共享、设备配对和浏览器端；移动端请按下方步骤重新连接，旧证书和配对信息不是游戏遥测口令。
+
+> Windows 自动连接不再限于只读。若只需查看，请关闭游戏的 **Game Telemetry Actions**。若不希望沿用已保存的口令，可在升级前点「忘记本机口令」。
 
 ## 连接游戏
 
 1. 在游戏 **Options → Comms, FOIP, VR & Head Tracking** 开启 **Game Telemetry**。性能调试字段需要 **Game Telemetry Debug Info**。使用手动按键需启用 **Game Telemetry Actions**。
-2. **Windows**：同机直接连接 `127.0.0.1`。只在游戏电脑使用时，保持 **Local Services Access → Local Only**。
+2. **Windows**：同机直连 `127.0.0.1`，座舱与 `vega-host.exe` 仅通过本机管道通信。只在游戏电脑使用时，保持 **Local Services Access → Local Only**。关闭窗口会收至托盘，不会断开连接。
 3. **Android / iOS / iPadOS**：在本人可信私网内，把游戏的 **Local Services Access** 设为 **External**。在每台设备填游戏电脑的私网 IPv4 和游戏端口（默认 `2942`），iOS 允许本地网络访问。不再使用旧的共享端口、二维码或证书。
 4. 在本机输入 **Game Telemetry Passphrase**（不是 RSI 密码）。可选「记住遥测口令，下次自动连接」。收到有效帧后才保存；下次打开可直接手动操控，不用再次授权。断开不等于忘记。换地址或更换口令时，先忘记旧口令。游戏暂时未启动时自动退避重连；口令被拒绝则停止重试、清除对应失效记录并提示重新输入。
 
@@ -21,10 +30,8 @@
 
 ![Windows 综合驾驶舱：两侧显示燃料、供电和任务，中间显示速度、方向、高度与四面护盾](docs/images/windows.webp)
 
-Windows 需 Visual C++ x64 运行库；安装后保留 `cockpit.exe` 和同目录的 Rust 核心 `vega-host.exe`，后者仅使用本地管道。可收至托盘。Android APK 需签名后安装，iOS 在 macOS + Xcode 自建，不提供 IPA。
-
 ## 版本与更新
 
-仅手动检查时访问 GitHub 正式版，未配置独立更新验签公钥时仅可检查版本。启用验签后安装前仍需用户主动发起，Windows 更新只重启 VEGA，Android 由系统确认。详见[签名与验证](docs/build.md#更新信任链)。
+仅主动检查时访问 GitHub 最新正式版。v3.0.1 和 v3.0.2 均未内置独立更新验签公钥，只能检查版本，不能在应用内安装更新。详见[签名与验证](docs/build.md#更新信任链)。
 
 非官方免费项目，与 RSI、Cloud Imperium Games 和 Elgato 无隶属关系，未获其背书或支持。基于 [SDK sc-5.0.4 与许可](apps/desktop/src-tauri/sdk-5.0.4/LICENSE)，读数受版本、场景及座位限制。[支持与隐私问题](https://github.com/RicardoLSW/vega-cockpit/issues/new)请只描述问题，不要附口令、真实帧或记录库。
