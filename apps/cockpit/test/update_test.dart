@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:cockpit/remote.dart';
 import 'package:cockpit/settings.dart';
 import 'package:cockpit/skyline.dart';
+import 'package:cockpit/update/native_update.dart' show UpdateJob;
 import 'package:cockpit/update/release.dart';
 import 'package:cockpit/update/sheet.dart';
 import 'package:cockpit/update/windows.dart';
@@ -278,6 +279,122 @@ void main() {
       throwsA(same(untrusted)),
     );
   });
+  test(
+    'real update job checks only on request and stops at Android confirmation',
+    () async {
+      const channel = MethodChannel('vega/update');
+      const apk = 'VEGA-$version-Android.apk';
+      final directory = await Directory.systemTemp.createTemp();
+      final session = Session();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(channel, null);
+        session.dispose();
+        await directory.delete(recursive: true);
+      });
+      final signer = Ed25519();
+      final keys = await signer.newKeyPair();
+      final public = base64Encode((await keys.extractPublicKey()).bytes);
+      final sums = utf8.encode('${sha256.convert(payload)}  $apk\n');
+      final sig = await signer.sign(sums, keyPair: keys);
+      final calls = <String>[];
+      var payloadBytes = payload;
+      final phases = <Phase>[];
+      void progress(
+        Phase phase, {
+        String? version,
+        int received = 0,
+        int? total,
+      }) => phases.add(phase);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'directory') return directory.path;
+        expect(call.method, 'install');
+        expect(call.arguments['version'], version);
+        expect(File(call.arguments['path']).readAsBytesSync(), payload);
+        return false;
+      });
+      await http.runWithClient(
+        () async {
+          final job = UpdateJob.forTest(
+            session,
+            '3.0.0',
+            Target.android,
+            public,
+          );
+          expect(calls, isEmpty);
+          await job.run(false, progress);
+          expect(calls, ['latest']);
+          expect(phases, isEmpty);
+          await expectLater(
+            job.run(true, progress),
+            throwsA(predicate((e) => e is UpdateFailure && e.title == '已取消安装')),
+          );
+          expect(calls, [
+            'latest',
+            'latest',
+            'SHA256SUMS',
+            'SHA256SUMS.sig',
+            'directory',
+            apk,
+            'install',
+          ]);
+          expect(
+            phases,
+            containsAllInOrder([
+              Phase.downloading,
+              Phase.verifying,
+              Phase.system,
+            ]),
+          );
+          expect(directory.listSync(), isEmpty);
+          payloadBytes = utf8.encode('damaged');
+          await expectLater(job.run(true, progress), throwsA(same(untrusted)));
+          expect(calls.where((s) => s == 'install').length, 1);
+          expect(directory.listSync(), isEmpty);
+          final unpinned = UpdateJob.forTest(
+            session,
+            '3.0.0',
+            Target.android,
+            '',
+          );
+          await expectLater(
+            unpinned.run(true, progress),
+            throwsA(isA<UpdateFailure>()),
+          );
+          expect(calls.last, 'latest');
+          final current = UpdateJob.forTest(
+            session,
+            version,
+            Target.android,
+            public,
+          );
+          await current.run(true, progress);
+          expect(calls.last, 'latest');
+        },
+        () => MockClient((request) async {
+          final name = request.url.pathSegments.last;
+          calls.add(name);
+          return http.Response.bytes(switch (name) {
+            'latest' => utf8.encode(
+              jsonEncode({
+                ...metadata,
+                'assets': [
+                  ...metadata['assets'],
+                  {'name': apk},
+                ],
+              }),
+            ),
+            'SHA256SUMS' => sums,
+            'SHA256SUMS.sig' => sig.bytes,
+            apk => payloadBytes,
+            _ => throw StateError('unexpected request'),
+          }, 200);
+        }),
+      );
+    },
+  );
   testWidgets('both settings headings expose the update sheet', (tester) async {
     final session = Session();
     for (final active in [false, true]) {
