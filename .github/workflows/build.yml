@@ -86,16 +86,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMPONENTS: ${{ steps.scope.outputs.components }}
         run: python -I -X utf8 scripts/release.py fetch --scope "$COMPONENTS" --inputs "$RUNNER_TEMP/vega-inputs"
+      - name: Put verified protoc on PATH for Cargo and Flutter native builds
+        if: steps.scope.outputs.components == 'rust' || steps.scope.outputs.components == 'both'
+        shell: pwsh
+        run: |
+          # The preceding fetch verifies the archive against the pinned SHA-256.
+          $compiler = Join-Path $env:RUNNER_TEMP 'vega-protoc'
+          Expand-Archive -Path "$env:RUNNER_TEMP/vega-inputs/protoc-32.1-win64/protoc-32.1-win64.zip" -DestinationPath $compiler
+          # Flutter's native asset hook runner passes PATH to Cargo, but filters out PROTOC.
+          Join-Path $compiler 'bin' >> $env:GITHUB_PATH
       - name: Verify the independent mobile core against the official mock
         if: steps.scope.outputs.components == 'rust' || steps.scope.outputs.components == 'both'
         shell: pwsh
         working-directory: apps/cockpit/core
         run: |
-          # The preceding fetch verifies the archive against the pinned SHA-256.
-          $compiler = Join-Path $env:RUNNER_TEMP 'vega-protoc'
-          Expand-Archive -Path "$env:RUNNER_TEMP/vega-inputs/protoc-32.1-win64/protoc-32.1-win64.zip" -DestinationPath $compiler
-          $env:PROTOC = Join-Path $compiler 'bin/protoc.exe'
-          "PROTOC=$env:PROTOC" >> $env:GITHUB_ENV
+          # Check the next-step PATH on PRs too, before the main-only APK build.
+          $expected = Join-Path $env:RUNNER_TEMP 'vega-protoc\bin\protoc.exe'
+          if ((Get-Command protoc.exe -CommandType Application).Source -ne $expected) { throw 'Expected pinned protoc on PATH' }
           cargo fmt --check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked

@@ -72,7 +72,9 @@ node --test (Get-ChildItem apps/desktop/*.test.cjs).FullName
 & $py -I -X utf8 packages/action-catalog/vega_catalog.py
 & $py -I -X utf8 -m unittest discover -s packages/action-catalog
 & $py -I -X utf8 -m unittest discover -s scripts
-# 将 protoc 加入 PATH（或设置 PROTOC），并为嵌入的直连核心安装交叉编译目标
+# 将 protoc.exe 所在目录加入 PATH；Flutter 原生构建钩子不会继承 PROTOC
+protoc --version
+# 为嵌入的直连核心安装交叉编译目标
 rustup target add armv7-linux-androideabi aarch64-linux-android x86_64-linux-android
 Push-Location apps/cockpit
 flutter pub get --enforce-lockfile
