@@ -564,6 +564,52 @@ void main() {
       }
     },
   );
+  testWidgets(
+    'missing notes, write denial, retry cooldown and Web never imply success',
+    (tester) async {
+      var calls = 0;
+      Future<Release> run(bool update, Progress progress) async {
+        calls++;
+        if (calls == 1) throw noAccess;
+        if (calls == 2) throw const UpdateFailure('检查过于频繁', '稍后重试', wait: 2);
+        return Release.parse({...metadata, 'body': null});
+      }
+
+      Future<void> show(Target target) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UpdateSheet(
+              key: UniqueKey(),
+              current: '3.0.0',
+              target: target,
+              run: run,
+              cancel: () {},
+            ),
+          ),
+        ),
+      );
+      await show(Target.web);
+      expect(find.text('随 Windows 主机更新'), findsOneWidget);
+      expect(find.text('检查并更新'), findsNothing);
+      await show(Target.installed);
+      await tester.tap(find.text('检查并更新'));
+      await tester.pumpAndSettle();
+      expect(find.text(noAccess.title), findsOneWidget);
+      expect(find.text('已是最新正式版'), findsNothing);
+      await tester.tap(find.text('重新检查'));
+      await tester.pump();
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(find.text('重新检查'));
+      await tester.pumpAndSettle();
+      expect(find.text('此版本未提供更新说明。'), findsOneWidget);
+      expect(calls, 3);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('cancel discards late responses and duplicates', (tester) async {
     final result = Completer<Release>();
     var count = 0;
