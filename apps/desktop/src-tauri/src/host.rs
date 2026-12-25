@@ -486,7 +486,9 @@ mod tests {
             })
         };
         assert!(host.summary().contains("未连接"));
+        let before = host.update_ticket().unwrap();
         connect().unwrap();
+        assert!(host.commit_update(&before).is_err());
         timeout(Duration::from_secs(3), async {
             while host.frames().await.unwrap()["status"] != "connected" {}
         })
@@ -494,7 +496,10 @@ mod tests {
         .unwrap();
         assert!(!dir.exists());
         let feed = Arc::downgrade(&host.link.active.lock().unwrap().as_ref().unwrap().feed);
+        let before_record = host.update_ticket().unwrap();
         host.record(true).unwrap();
+        assert!(host.commit_update(&before_record).is_err());
+        assert!(host.update_ticket().is_err());
         host.record(true).unwrap();
         let url = host.display.set_enabled(true).await.unwrap();
         let addr = url
