@@ -23,7 +23,11 @@ Target get target => Platform.isWindows
     : Target.ios;
 
 class UpdateJob {
-  UpdateJob(this.session, this.current);
+  UpdateJob(this.session, this.current) : platform = target, _pin = releaseKey;
+  @visibleForTesting
+  UpdateJob.forTest(this.session, this.current, this.platform, this._pin);
+  final Target platform;
+  final String _pin;
   final Session session;
   final String current;
   GitHub? _active;
@@ -38,10 +42,9 @@ class UpdateJob {
     Directory? stage;
     RandomAccessFile? lock;
     var downloading = false, transferred = false;
+    final host = session.host;
+    String? ticket;
     try {
-      final platform = target;
-      final host = session.host;
-      String? ticket;
       if (update && platform.windows) {
         if (host == null) {
           throw const UpdateFailure('已暂停安装', '本机主机未就绪，请重启 VEGA 后重试。');
@@ -49,17 +52,19 @@ class UpdateJob {
         ticket = await host.request('update_ticket') as String;
       }
       source.check();
-      final release = update && _checked != null
-          ? _checked!
-          : await source.latest();
+      final release = await source.latest();
+      source.check();
       final comparison = release.compare(current);
+      // A withdrawn or superseded version needs a new, explicit decision.
+      final changed = _checked != null && _checked!.version != release.version;
       _checked = release;
+      if (update && changed) return release;
       if (!update || comparison <= 0 || !platform.automatic) return release;
-      if (releaseKey.isEmpty) {
+      if (_pin.isEmpty) {
         throw const UpdateFailure('未配置信任公钥', '此构建只能检查版本。安装已阻止，请使用已固定发布公钥的构建。');
       }
       final name = platform.windows ? release.zip : release.apk;
-      final manifest = await source.manifest(release, name, releaseKey);
+      final manifest = await source.manifest(release, name, _pin);
       source.check();
       if (platform.windows) {
         lock = await File(p.join(runtime.path, '.vega-update.lock'))
@@ -148,8 +153,19 @@ class UpdateJob {
     } finally {
       source.close();
       _active = null;
+      if (!transferred && ticket != null) {
+        try {
+          await host!.request('cancel_update', {'ticket': ticket});
+        } on LinkError {
+          // A closed pipe cannot submit the ticket either.
+        }
+      }
       try {
-        if (stage != null && !transferred) await stage.delete(recursive: true);
+        if (stage != null &&
+            !transferred &&
+            !File(p.join(stage.path, 'commit')).existsSync()) {
+          await stage.delete(recursive: true);
+        }
       } on FileSystemException {
         /* Windows may still hold the cancelled helper. */
       } finally {
@@ -220,6 +236,8 @@ class _HelperState extends State<_Helper> {
     try {
       await windowManager.ensureInitialized();
       await windowManager.setPreventClose(true);
+      // Until the commit the owner still presents the active Cancel button.
+      await windowManager.hide();
       current = await rootBundle.loadString('assets/version.txt');
       setState(() {});
       final result = await install(widget.parent, current, (
@@ -228,6 +246,7 @@ class _HelperState extends State<_Helper> {
         received = 0,
         total,
       }) {
+        if (step == Phase.installing) unawaited(windowManager.show());
         setState(() {
           phase = step;
           current = version ?? current;

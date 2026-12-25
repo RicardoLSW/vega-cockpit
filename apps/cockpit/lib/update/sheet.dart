@@ -121,6 +121,7 @@ class _UpdateSheetState extends State<UpdateSheet> {
       if (!mounted || id != generation) return;
       setState(() {
         phase = null;
+        next = null;
         failure = error is UpdateFailure ? error : offline;
         remaining = failure!.wait;
       });
@@ -414,6 +415,13 @@ class _UpdateSheetState extends State<UpdateSheet> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !locked,
+    onPopInvokedWithResult: (popped, _) {
+      // Revoke consent at navigation, not after the reverse animation.
+      if (popped && cancellable) {
+        generation++;
+        widget.cancel();
+      }
+    },
     child: Dialog(
       insetPadding: const EdgeInsets.all(10),
       backgroundColor: const Color(0xff101f26),

@@ -236,6 +236,12 @@ impl Host {
         });
         Ok(id)
     }
+    pub(crate) fn cancel_update(&self, id: &str) {
+        let mut run = self.run.lock().unwrap();
+        if run.update.as_ref().is_some_and(|t| t.id == id) {
+            run.update = None;
+        }
+    }
     pub(crate) fn commit_update(&self, ticket: &str) -> Result<()> {
         self.reset(true, Some(ticket))
     }
@@ -502,6 +508,22 @@ mod tests {
     use sc_telemetry_mock::MockServer;
     use sc_telemetry_proto::v1::{FrameHeader, GameFrame, TelemetryStreamResponse};
     use uuid::Uuid;
+
+    #[test]
+    fn only_the_most_recent_update_ticket_can_close_the_host_once() {
+        let host = Host::new(None, None);
+        let cancelled = host.update_ticket().unwrap();
+        host.cancel_update(&cancelled);
+        assert!(host.commit_update(&cancelled).is_err());
+        let first = host.update_ticket().unwrap();
+        let second = host.update_ticket().unwrap();
+        assert!(host.commit_update(&first).is_err());
+        assert!(host.commit_update(&second).is_err());
+        let fresh = host.update_ticket().unwrap();
+        host.commit_update(&fresh).unwrap();
+        assert!(host.commit_update(&fresh).is_err());
+        assert!(host.switch(Selection::Startup).is_err());
+    }
 
     #[tokio::test]
     async fn stop_sharing_keeps_recording_but_reload_and_exit_release_the_feed() {

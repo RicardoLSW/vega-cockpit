@@ -526,9 +526,9 @@ class Session extends ChangeNotifier {
     if (info['warning'] == null) hostBuild = info['build'] as String?;
     screen.setHistory('manage');
     vault = info['vault'] == true;
-    saved = info['port'] != null;
+    saved = info['port'] != null || info['saved'] == true;
     message = info['warning'] ?? '';
-    if (saved) _start(automatic: true);
+    if (saved && !afterUpdate) _start(automatic: true);
   }
 
   Future<void> connect([Json? args]) async {

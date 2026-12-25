@@ -154,7 +154,15 @@ Future<void> unpack(
   if (_file(out, _versionFile).readAsStringSync() != version) throw untrusted;
 }
 
+// Keep the isolate closure separate from callbacks that capture HTTP clients,
+// native process handles and the host pipe (none of which are sendable).
+Future<void> _unpackAsync(Directory stage, String version, String folder) =>
+    Isolate.run(() => unpack(stage, version, folder));
+
 enum Boot { updated, restored, repair }
+
+// Never try to move the runtime underneath a process whose exit we cannot prove.
+class _StillRunning implements Exception {}
 
 /// Every rename is on the installation volume. Undo only renames which
 /// actually succeeded, in reverse order, including a partially applied pair.
@@ -194,6 +202,8 @@ Future<Boot> swapRuntime(
       move(source, dest);
     }
     if (await boot(false)) return Boot.updated;
+  } on _StillRunning {
+    return Boot.repair;
   } on Object {
     // The old build isn't considered restored until it too reports ready.
   }
@@ -259,7 +269,7 @@ Future<void> handoff(
   Progress progress,
 ) async {
   final version = release.version;
-  await Isolate.run(() => unpack(stage, version, 'runner'));
+  await _unpackAsync(stage, version, 'runner');
   source.check();
   final helper = await _launch(Directory(p.join(stage.path, 'runner')), [
     installerArgument,
@@ -282,9 +292,13 @@ Future<void> handoff(
         edition(stage.parent) != kind) {
       throw untrusted;
     }
+    // Flush before closing the host. Atomic rename prevents the helper from
+    // ever observing a half-written authorization.
+    final commit = _file(stage, 'commit.tmp')
+      ..writeAsStringSync('$pid', flush: true);
     progress(Phase.installing, version: version);
     await host.request('commit_update', {'ticket': ticket});
-    _file(stage, 'commit').writeAsStringSync('$pid', flush: true);
+    commit.renameSync(_file(stage, 'commit').path);
     committed = true;
     await host.quit();
   } finally {
@@ -318,7 +332,18 @@ Future<Boot?> install(int parent, String version, Progress progress) async {
         0) {
       throw untrusted;
     }
-    await Isolate.run(() => unpack(stage, version, 'next'));
+    await _unpackAsync(stage, version, 'next');
+    // Detect conflicts before any user session is interrupted.
+    for (final entry in Directory(
+      p.join(stage.path, 'next'),
+    ).listSync(followLinks: false)) {
+      final dest = p.join(stage.parent.path, p.basename(entry.path));
+      final type = FileSystemEntity.typeSync(dest, followLinks: false);
+      if (type != FileSystemEntityType.notFound &&
+          type != entry.statSync().type) {
+        throw noAccess;
+      }
+    }
     if (owner.exited || _file(stage, 'cancel').existsSync()) return null;
     _file(stage, 'prepared.tmp')
       ..writeAsStringSync('$parent:$version', flush: true)
@@ -344,14 +369,24 @@ Future<Boot?> install(int parent, String version, Progress progress) async {
       final watch = _ProcessWatch(child.pid);
       try {
         final ready = _file(stage, '$mode.ready');
-        if (watch.handle == 0 ||
-            !await _until(() => watch.exited || ready.existsSync()) ||
-            watch.exited ||
-            ready.readAsStringSync() != '${child.pid}:$expected') {
-          return false;
+        if (watch.handle == 0) throw _StillRunning();
+        if (await _until(() => watch.exited || ready.existsSync()) &&
+            !watch.exited &&
+            ready.readAsStringSync() == '${child.pid}:$expected') {
+          _file(stage, '$mode.tmp')
+            ..writeAsStringSync('${child.pid}:$pid', flush: true)
+            ..renameSync(_file(stage, '$mode.ok').path);
+          return true;
         }
-        _file(stage, '$mode.ok').createSync(exclusive: true);
-        return true;
+        // Without an acknowledgement a trial instance closes itself. Wait
+        // for its host and UI to release their handles before restoring.
+        if (!await _until(() => watch.exited, seconds: 25)) {
+          throw _StillRunning();
+        }
+        return false;
+      } on FileSystemException {
+        if (!watch.exited) throw _StillRunning();
+        return false;
       } finally {
         watch.close();
       }
@@ -380,7 +415,33 @@ Future<Boot> acknowledge(List<String> args, String version) async {
   if (!await _until(() => _file(stage, '$mode.ok').existsSync(), seconds: 12)) {
     throw untrusted;
   }
+  final ids = _file(stage, '$mode.ok').readAsStringSync().split(':');
+  if (ids.length != 2 || ids.first != '$pid') throw untrusted;
+  unawaited(_cleanTransfer(stage, int.parse(ids.last)));
   return mode == trialArgument ? Boot.updated : Boot.restored;
+}
+
+Future<void> _cleanTransfer(Directory stage, int helper) async {
+  final watch = _ProcessWatch(helper);
+  try {
+    if (watch.handle != 0 && !await _until(() => watch.exited, seconds: 10)) {
+      return;
+    }
+    // Only discard the transfer and the two scratch copies. Keep previous
+    // for manual recovery; never recurse into a user-selected directory.
+    for (final name in ['payload', 'runner', 'next']) {
+      final path = p.join(stage.path, name);
+      final type = FileSystemEntity.typeSync(path, followLinks: false);
+      if (type == FileSystemEntityType.file) await File(path).delete();
+      if (type == FileSystemEntityType.directory && name != 'payload') {
+        await Directory(path).delete(recursive: true);
+      }
+    }
+  } on FileSystemException {
+    // A shell or scanner may still hold the files; don't retry on a later boot.
+  } finally {
+    watch.close();
+  }
 }
 
 Directory newStage() {
