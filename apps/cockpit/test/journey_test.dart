@@ -97,6 +97,27 @@ void main() {
     expect(find.textContaining('untrusted'), findsNothing);
     expect(find.textContaining('连接中断'), findsOneWidget);
   });
+  testWidgets('connection settings replace the retry hint on recovery', (
+    tester,
+  ) async {
+    final session = Peripheral()..active = true;
+    addTearDown(session.dispose);
+    session.screen.receive({'status': 'disconnected', 'linkDetail': 'refused'});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Settings(session: session, close: () {}),
+      ),
+    );
+    expect(find.textContaining('拒绝连接'), findsOneWidget);
+    expect(find.textContaining('External'), findsOneWidget);
+    session.screen.receive({
+      'status': 'connected',
+      'state': {'time': 1},
+    });
+    await tester.pump();
+    expect(find.textContaining('External'), findsNothing);
+    expect(find.textContaining('游戏已直连'), findsOneWidget);
+  });
   testWidgets('restored PC connects without extra authorization or sharing', (
     tester,
   ) async {

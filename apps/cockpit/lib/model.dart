@@ -196,7 +196,7 @@ class Frame {
       return switch ((status, packet['linkDetail'])) {
         ('connecting', 'waiting_frame') => const Frame._link(
           '端口已连通 · 等待首帧',
-          '主菜单可能暂不发送遥测。请进入游戏，收到有效数据后会自动显示。',
+          '主菜单可能暂不发送遥测。如果已在游戏中，请等待新数据，读数会自动恢复。',
         ),
         ('disconnected', 'refused') => const Frame._link(
           '端口拒绝连接 · 正在重连',
@@ -220,7 +220,7 @@ class Frame {
         ),
         ('disconnected', 'first_frame_timeout') => const Frame._link(
           '首帧超时 · 正在重连',
-          '主菜单可能暂不发送遥测。请进入游戏并确认端口对应游戏遥测服务。',
+          '主菜单可能暂不发送遥测。如果已在游戏中，请检查 Game Telemetry 开关和端口。',
         ),
         _ => Frame(links[status] ?? '连接中断 · 等待重连'),
       };

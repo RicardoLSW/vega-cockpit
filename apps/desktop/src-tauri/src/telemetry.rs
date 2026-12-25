@@ -46,6 +46,22 @@ static EPOCH: AtomicU64 = AtomicU64::new(1);
 mod tests {
     use super::*;
     #[test]
+    fn socket_failures_use_local_codes_not_raw_messages_or_auth_status() {
+        use std::io::{Error, ErrorKind};
+        for (kind, expected) in [
+            (ErrorKind::ConnectionRefused, "refused"),
+            (ErrorKind::TimedOut, "timeout"),
+            (ErrorKind::PermissionDenied, "permission"),
+            (ErrorKind::NetworkUnreachable, "unreachable"),
+        ] {
+            assert_eq!(
+                connect_detail(&Error::new(kind, "private context")),
+                expected
+            );
+        }
+        assert_eq!(connect_detail(&std::fmt::Error), "unreachable");
+    }
+    #[test]
     fn invalidation_clears_incident_and_action_context() {
         let mut s = State {
             life: LifeLock::Downed,
@@ -590,7 +606,7 @@ async fn run(addr: SocketAddr, secret: Arc<Zeroizing<String>>, armed: bool, stat
     let endpoint = endpoint.connect_timeout(CONNECT);
     let mut backoff = 1;
     loop {
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let result = match endpoint.connect().await {
             Ok(channel) => subscribe(channel, &secret, armed, &state)
                 .await
