@@ -77,8 +77,13 @@ class Frame {
     this.state = const {},
     this.alarms = const [],
     this.view = 'flight',
-  ]);
+  ]) : linkHint = null;
+  const Frame._link(this.message, this.linkHint)
+    : state = const {},
+      alarms = const [],
+      view = 'flight';
   final String message, view;
+  final String? linkHint;
   final Json state;
   final List<String> alarms;
   bool get seated => state['seated'] == true;
@@ -187,7 +192,38 @@ class Frame {
     final status = packet['status'];
     final data = packet['state'];
     if (status != 'connected' || data is! Json) {
-      return Frame(links[status] ?? '连接中断 · 等待重连');
+      // Never display native error text, addresses or server-provided messages.
+      return switch ((status, packet['linkDetail'])) {
+        ('connecting', 'waiting_frame') => const Frame._link(
+          '端口已连通 · 等待首帧',
+          '主菜单可能暂不发送遥测。请进入游戏，收到有效数据后会自动显示。',
+        ),
+        ('disconnected', 'refused') => const Frame._link(
+          '端口拒绝连接 · 正在重连',
+          '请开启 Game Telemetry，将 Local Services Access 设为 External，并核对游戏端口。',
+        ),
+        ('disconnected', 'timeout') => const Frame._link(
+          '连接超时 · 正在重连',
+          '请核对电脑 IPv4、游戏端口和同一私网内的设备互访，检查 Windows 专用网络防火墙。',
+        ),
+        ('disconnected', 'permission') => const Frame._link(
+          '网络访问受限 · 正在重连',
+          '请在系统设置中允许 VEGA 访问本地网络。',
+        ),
+        ('disconnected', 'unreachable') => const Frame._link(
+          '无法连接游戏电脑 · 正在重连',
+          '请确认两端在同一可信私网，使用游戏电脑的 IPv4 而非 127.0.0.1，并检查本地网络权限。',
+        ),
+        ('disconnected', 'unavailable') => const Frame._link(
+          '遥测服务暂不可用 · 正在重连',
+          '端口已连通。请核对游戏端口，确认 Game Telemetry 已开启且游戏已生成遥测口令。',
+        ),
+        ('disconnected', 'first_frame_timeout') => const Frame._link(
+          '首帧超时 · 正在重连',
+          '主菜单可能暂不发送遥测。请进入游戏并确认端口对应游戏遥测服务。',
+        ),
+        _ => Frame(links[status] ?? '连接中断 · 等待重连'),
+      };
     }
     final alarms = packet['alarms'];
     return Frame(

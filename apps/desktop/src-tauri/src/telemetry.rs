@@ -32,6 +32,11 @@ use v1::{
 };
 
 type Client = GameTelemetryServiceClient<Channel>;
+// Match sc-5.0.4 sc-telemetry-client::conn for TCP. The game can hold even
+// the response headers until it has a frame (Viewer grpc.rs), so bound startup
+// separately from both action RPCs and an established stream.
+const CONNECT: Duration = Duration::from_secs(5);
+const FIRST_FRAME: Duration = Duration::from_secs(30);
 const RPC: Duration = Duration::from_secs(2);
 const STALE: Duration = Duration::from_millis(1500);
 const LIMIT: usize = 80;
@@ -193,6 +198,9 @@ fn epoch() -> u64 {
 #[derive(Serialize)]
 pub struct Batch {
     pub status: &'static str,
+    // Mobile FFI supplies a local troubleshooting hint without changing desktop status codes.
+    #[serde(skip)]
+    pub link_detail: Option<&'static str>,
     pub epoch: u64,
     pub generation: u64,
     // A new snapshot replaces the entire list. Ordinary telemetry batches omit it.
@@ -219,6 +227,7 @@ enum LifeLock {
 struct State {
     changed: Arc<tokio::sync::Notify>,
     status: &'static str,
+    link_detail: Option<&'static str>,
     received: u64,
     retry_at: Option<Instant>,
     list_status: Option<&'static str>,
@@ -263,6 +272,7 @@ impl State {
         self.dropped += self.frames.len();
         self.frames.clear();
         self.status = status;
+        self.link_detail = None;
         self.client = None;
         self.clear_actions();
         self.retry_at = None;
@@ -346,6 +356,7 @@ impl State {
         self.retry_at = None;
         self.fresh = Some(Instant::now());
         self.status = "connected";
+        self.link_detail = None;
         // Reserve one extra slot for the latest state when all LIMIT queued frames are discrete.
         self.frames.push_back(frame);
         self.changed.notify_one();
@@ -422,6 +433,7 @@ impl Feed {
         };
         Batch {
             status: s.status,
+            link_detail: s.link_detail,
             received: s.received,
             age_ms: s.fresh.map(|t| t.elapsed().as_millis() as u64),
             retry_ms: s
@@ -544,54 +556,103 @@ fn request<T>(body: T, secret: &str) -> Result<Request<T>, Code> {
     }
     Ok(req)
 }
+
+// Only classify the underlying socket error. Never expose an address, gRPC message
+// or transport error string, and never interpret a local denial as a bad passphrase.
+fn connect_detail(mut error: &(dyn std::error::Error + 'static)) -> &'static str {
+    use std::io::{Error, ErrorKind};
+    loop {
+        if let Some(io) = error.downcast_ref::<Error>() {
+            return match io.kind() {
+                ErrorKind::ConnectionRefused => "refused",
+                ErrorKind::TimedOut => "timeout",
+                ErrorKind::PermissionDenied => "permission",
+                _ => "unreachable",
+            };
+        }
+        let Some(source) = error.source() else {
+            return "unreachable";
+        };
+        error = source;
+    }
+}
+
+enum Failure {
+    Connect(&'static str),
+    Rpc(Code),
+}
+
 async fn run(addr: SocketAddr, secret: Arc<Zeroizing<String>>, armed: bool, state: Shared) {
+    let Ok(endpoint) = Endpoint::from_shared(format!("http://{addr}")) else {
+        state.lock().unwrap().invalidate("incompatible");
+        return;
+    };
+    let endpoint = endpoint.connect_timeout(CONNECT);
     let mut backoff = 1;
     loop {
         let started = Instant::now();
-        let result = subscribe(addr, &secret, armed, &state).await;
-        if started.elapsed() > Duration::from_secs(10) {
-            backoff = 1;
-        }
-        let wait = Duration::from_secs(backoff);
-        {
+        let result = match endpoint.connect().await {
+            Ok(channel) => subscribe(channel, &secret, armed, &state)
+                .await
+                .map_err(Failure::Rpc),
+            Err(error) => Err(Failure::Connect(connect_detail(&error))),
+        };
+        let wait = {
             let mut s = state.lock().unwrap();
             if s.status == "unauthenticated" {
                 return;
             }
-            match result {
-                Err(Code::Unauthenticated | Code::PermissionDenied) => {
+            if s.fresh.is_some() && started.elapsed() > Duration::from_secs(10) {
+                backoff = 1;
+            }
+            let (status, detail) = match result {
+                Err(Failure::Rpc(Code::Unauthenticated | Code::PermissionDenied)) => {
                     s.invalidate("unauthenticated");
                     return;
                 }
-                Err(Code::Unimplemented | Code::DataLoss | Code::InvalidArgument) => {
+                Err(Failure::Rpc(Code::Unimplemented | Code::DataLoss | Code::InvalidArgument)) => {
                     s.invalidate("incompatible");
                     return;
                 }
-                Err(Code::ResourceExhausted) => s.invalidate("limited"),
-                Err(Code::DeadlineExceeded) => s.invalidate("stale"),
-                _ => s.invalidate("disconnected"),
-            }
+                Err(Failure::Connect(detail)) => ("disconnected", Some(detail)),
+                Err(Failure::Rpc(Code::ResourceExhausted)) => ("limited", None),
+                Err(Failure::Rpc(Code::DeadlineExceeded)) if s.fresh.is_none() => {
+                    ("disconnected", Some("first_frame_timeout"))
+                }
+                Err(Failure::Rpc(Code::DeadlineExceeded)) => ("stale", None),
+                _ if s.fresh.is_none() => ("disconnected", Some("unavailable")),
+                _ => ("disconnected", None),
+            };
+            s.invalidate(status);
+            s.link_detail = detail;
+            let wait = Duration::from_secs(backoff);
             s.retry_at = Some(Instant::now() + wait);
-        }
+            wait
+        };
         sleep(wait).await;
         backoff = (backoff * 2).min(16);
     }
 }
 async fn subscribe(
-    addr: SocketAddr,
+    channel: Channel,
     secret: &Arc<Zeroizing<String>>,
     armed: bool,
     state: &Shared,
 ) -> Result<(), Code> {
-    let channel = Endpoint::from_shared(format!("http://{addr}"))
-        .map_err(|_| Code::InvalidArgument)?
-        .connect_timeout(RPC)
-        .connect()
-        .await
-        .map_err(|_| Code::Unavailable)?;
+    {
+        let mut s = state.lock().unwrap();
+        if s.status == "unauthenticated" {
+            return Err(Code::Unauthenticated);
+        }
+        s.status = "connecting";
+        s.link_detail = Some("waiting_frame");
+        s.retry_at = None;
+        s.changed.notify_one();
+    }
     let mut client = Client::new(channel);
-    let mut stream = timeout(
-        RPC,
+    let mut deadline = tokio::time::Instant::now() + FIRST_FRAME;
+    let mut stream = timeout_at(
+        deadline,
         client.telemetry_stream(request(TelemetryStreamRequest {}, secret)?),
     )
     .await
@@ -608,7 +669,6 @@ async fn subscribe(
     let refresh = tokio::sync::Notify::new();
     let read = async {
         let mut seq = None;
-        let mut deadline = tokio::time::Instant::now() + STALE;
         loop {
             let frame = timeout_at(deadline, stream.message())
                 .await
