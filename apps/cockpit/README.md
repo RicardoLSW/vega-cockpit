@@ -29,7 +29,7 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
 flutter build ios --release --no-codesign
 ```
 
-`hook/build.dart` 按目标 ABI 用 Cargo 的锁文件生成 `libvega_direct`，Flutter 将其打进 APK 或 iOS Frameworks。需要从构建进程的 PATH 找到 Cargo、protoc（或设置 `PROTOC`）。[打包和签名](../../docs/build.md)。
+`hook/build.dart` 按目标 ABI 用 Cargo 的锁文件生成 `libvega_direct`，Flutter 将其打进 APK 或 iOS Frameworks。请在运行 Flutter 的同一终端确认 `cargo --version` 和 `protoc --version` 都可用。Flutter 3.50.4 的原生构建钩子会保留 `PATH`，但会过滤 `PROTOC`；只设置 `PROTOC` 无法完成移动端构建。[打包和签名](../../docs/build.md)。
 
 ## 驾驶舱与工作站 · KKPA-598
 
