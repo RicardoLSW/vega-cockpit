@@ -8,7 +8,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'archive_test.dart' show data;
 import 'stations_test.dart' show packet;
 
 // No sockets: a resume must wait for a fresh host grant and new telemetry.
@@ -62,7 +61,7 @@ void main() {
   );
 
   testWidgets(
-    'inactive locks 07 and 09 immediately; no stale reply or replay on resume',
+    'inactive locks the dock immediately; no stale reply or replay on resume',
     (tester) async {
       final change = tester.binding.handleAppLifecycleStateChanged;
       change(AppLifecycleState.resumed);
@@ -73,8 +72,7 @@ void main() {
       var calls = 0;
       final m = link.screen
         ..setMotion(false)
-        ..select('deck')
-        ..setHistory('manage')
+        ..select('flight')
         ..receive(_frame())
         ..sendAction = (_) {
           calls++;
@@ -86,7 +84,6 @@ void main() {
       change(AppLifecycleState.inactive);
       expect(m.frame.state, isEmpty);
       expect(m.actions, isEmpty);
-      expect(m.history, 'unavailable');
       expect(m.pending, isFalse);
       change(AppLifecycleState.hidden);
       change(AppLifecycleState.paused);
@@ -114,7 +111,7 @@ void main() {
     Size(320, 720),
   ]) {
     testWidgets(
-      'nine stations and settings respect insets and large type: $size',
+      'four stations and settings respect insets and large type: $size',
       (tester) async {
         final insets = size.height == 393
             ? const FakeViewPadding(left: 59, right: 59, bottom: 21)
@@ -135,15 +132,7 @@ void main() {
         final m = link.screen
           ..setMotion(false)
           ..receive(_frame())
-          ..select('flight')
-          ..setHistory('manage')
-          ..archive = (_) async => {
-            ...data,
-            'connected': true,
-            'ids': <int>[],
-            'total': 0,
-            'recording': false,
-          };
+          ..select('flight');
         m.sendAction = (_) => fail('navigation must never send a command');
         await tester.pumpWidget(MainApp(session: link));
         for (final entry in stations.entries) {
@@ -165,10 +154,7 @@ void main() {
           }
           expect(tester.takeException(), isNull, reason: entry.key);
         }
-        await tester.ensureVisible(find.text('冻结回放'));
-        await tester.tap(find.text('冻结回放'));
-        await tester.pumpAndSettle();
-        expect(find.text('返回实时').hitTestable(), findsOneWidget);
+        expect(find.text('黑匣子'), findsNothing);
         await tester.tap(find.text('已连接').first);
         await tester.pumpAndSettle();
         expect(find.text('本屏 · 连接设置'), findsOneWidget);

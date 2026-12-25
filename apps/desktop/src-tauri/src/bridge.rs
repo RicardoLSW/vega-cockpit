@@ -45,9 +45,6 @@ enum Request {
     Action {
         command: Gesture,
     },
-    Archive {
-        query: crate::archive::Query,
-    },
     Forget,
     Disconnect,
     Read {
@@ -131,7 +128,6 @@ impl Bridge {
                 let owner = self.deck.as_ref().ok_or("请在电脑主动连接游戏")?;
                 return Ok(Deck::submit(Arc::downgrade(owner), command).await);
             }
-            Request::Archive { query } => return host.archive(query, || Some(())),
             Request::Forget => host.link.forget()?,
             Request::Disconnect => {
                 host.switch(Selection::Disconnect)?;
@@ -188,7 +184,7 @@ pub fn run() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("本机目录不可用"))?
         .join("local.vega.flightdeck");
     let rt = tokio::runtime::Runtime::new()?;
-    let host = Host::new(credentials::for_dir(&dir), Some(dir.clone()));
+    let host = Host::new(credentials::for_dir(&dir));
     let mut bridge = Bridge {
         host: host.clone(),
         dir,

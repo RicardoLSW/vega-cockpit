@@ -24,7 +24,7 @@ void main() async {
     return;
   }
   test(
-    'iOS Runner: trusted pairing, 01–09, resume, revoke and host exit',
+    'iOS Runner: trusted pairing, 01–04, resume, revoke and host exit',
     () async {
       const id = String.fromEnvironment('VEGA_SIMULATOR');
       if (!Platform.isMacOS || !RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) {
@@ -32,7 +32,6 @@ void main() async {
       }
       final (:local, :pipe, :origin, :ca, :mock, :output) =
           await startLoopback();
-      await local.screen.archive!({'mode': 'start'});
       local.visibility(false);
       final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(server.close);
@@ -108,7 +107,7 @@ void main() async {
       await sim(['launch', id, 'com.apple.Preferences']);
       expect(await next(), 'inactive');
       await sim(['launch', id, _app]);
-      await checkpoint('replay');
+      await checkpoint('resumed');
       mock.stdin.writeln('counts');
       expect(await output.moveNext(), isTrue);
       expect(output.current, matches(r'^1 \d+ 1$'));
@@ -222,14 +221,14 @@ Future<void> _simulator() async {
     await wait(() => m.frame.number('speed') != null);
     final speed = m.frame.number('speed')!;
     await wait(() => (m.frame.number('speed') ?? -1) > speed);
-    check(m.history == 'manage' && m.frame.state.containsKey('uec'));
+    check(m.frame.state.containsKey('uec'));
     await checkpoint('flight');
     for (final entry in stations.entries) {
       await ui.tap(find.text(entry.value).last);
       await ui.pump();
       check(m.station == entry.key);
     }
-    await tap('操控台');
+    await tap('驾驶舱');
     stage = 'deck';
     final lights = find.byKey(const Key('deck-card-v_lights'));
     // Check availability *after* layout settles. A delayed frame can lock
@@ -251,30 +250,21 @@ Future<void> _simulator() async {
     stage = 'switch';
     final listener = AppLifecycleListener(
       onInactive: () {
-        if (!link.visible &&
-            m.frame.state.isEmpty &&
-            m.actions.isEmpty &&
-            m.history == 'unavailable') {
+        if (!link.visible && m.frame.state.isEmpty && m.actions.isEmpty) {
           channel.writeln('inactive');
         }
       },
     );
-    final generation = m.historyGeneration;
+    final generation = m.deckRevision;
     channel.writeln('switch');
     await wait(
       () =>
-          m.historyGeneration != generation &&
-          link.visible &&
-          m.actions.isNotEmpty,
+          m.deckRevision != generation && link.visible && m.actions.isNotEmpty,
     );
     listener.dispose();
-    check(m.receipt.isEmpty && m.history == 'manage');
-    await tap('黑匣子');
-    await tap('查看存档');
-    await tap('回放 1');
-    await wait(() => find.text('返回实时').evaluate().isNotEmpty);
-    await checkpoint('replay');
-    await wait(() => m.frame.state.isEmpty && m.history == 'unavailable');
+    check(m.receipt.isEmpty);
+    await checkpoint('resumed');
+    await wait(() => m.frame.state.isEmpty);
     check(m.actions.isEmpty && m.receipt.isEmpty);
     stage = 'render $renderError';
     check(renderError == null);

@@ -109,59 +109,6 @@ class Remote {
     List<int>.generate(24, (_) => _random.nextInt(256)),
   );
   http.Client? _action;
-  final _archive = <http.Client>{};
-  http.Client? _archiveWrite;
-  int? _grant;
-  void _history([String access = 'unavailable', int? revision]) {
-    for (final request in _archive) {
-      request.close();
-    }
-    _archive.clear();
-    _archiveWrite = null;
-    _grant = revision;
-    screen.setHistory(access);
-  }
-
-  Future<Json> archive(Json query) async {
-    final generation = screen.historyGeneration;
-    final mode = query['mode'];
-    final write = const {'start', 'stop', 'trim'}.contains(mode);
-    if (screen.history != 'manage' ||
-        (write
-            ? _archiveWrite != null
-            : !const {'current', 'index', 'open'}.contains(mode))) {
-      throw const LinkError('请核对黑匣子连接或等待上次操作完成');
-    }
-    if (ended ||
-        !approved ||
-        _open == null ||
-        _grant == null ||
-        _archive.length >= 2) {
-      throw const LinkError('黑匣子不可用 · 请检查本屏连接');
-    }
-    // At most one passive read and one explicit request; never queue writes.
-    final client = platform.client(root);
-    _archive.add(client);
-    if (write) _archiveWrite = client;
-    try {
-      final response = await _send(client, 'archive', command: query);
-      final result = jsonDecode(
-        await response.stream.bytesToString().timeout(
-          const Duration(seconds: 3),
-        ),
-      ) as Json;
-      if (generation != screen.historyGeneration) {
-        throw const LinkError('设备连接已变更');
-      }
-      if (result['error'] case final String reason) throw LinkError(reason);
-      return result;
-    } finally {
-      if (identical(client, _archiveWrite)) _archiveWrite = null;
-      _archive.remove(client);
-      client.close();
-    }
-  }
-
   Future<Json> sendAction(Json command) async {
     if (ended || !_liveManual || _open == null || _action != null) {
       throw const LinkError('设备已锁定或仍在处理上一操作');
@@ -207,7 +154,6 @@ class Remote {
     }
     req.headers.addAll({
       'X-Vega-Version': '3',
-      if (name == 'archive') 'X-Vega-History': '$_grant',
       if (name != 'protocol') 'X-Vega-Screen': _screenKey,
       if (!kIsWeb) 'Origin': origin.origin,
       if (!kIsWeb && name == 'resume') 'Cookie': _trust!,
@@ -233,7 +179,6 @@ class Remote {
     }
     if (response.statusCode == 403) {
       if (name == 'resume') throw const LinkError('电脑已忘记本屏或连接已过期，请重新连接');
-      if (name == 'archive') throw const LinkError('黑匣子操作被拒绝 · 请检查配对状态');
       throw const LinkError('邀请已失效或被拒绝 · 请在电脑重新邀请');
     }
     if (response.statusCode != (post && command == null ? 204 : 200)) {
@@ -270,9 +215,7 @@ class Remote {
       if (meta['version'] != 3 || meta['access'] != 'display') {
         throw const LinkError('设备协议不兼容');
       }
-      if (meta['unified'] != true ||
-          meta['deck'] != 1 ||
-          meta['history'] != 1) {
+      if (meta['unified'] != true || meta['deck'] != 1) {
         throw const LinkError('请更新电脑端并主动连接游戏，再配对全部工作站');
       }
       if (ended) return;
@@ -298,7 +241,6 @@ class Remote {
   void pause() {
     _liveManual = false;
     _epoch++;
-    _history();
     _retry?.cancel();
     _action?.close();
     _action = null;
@@ -372,10 +314,6 @@ class Remote {
             }
             screen.clear(approved ? '已授权 · 等待遥测' : '等待电脑确认 · $proof');
             changed();
-          case 'history':
-            if (!access) throw const LinkError('尚未授权');
-            final grant = jsonDecode(data) as Json;
-            _history(grant['access'] as String, grant['revision'] as int);
           case 'status':
             if (!access) throw const LinkError('尚未授权');
             screen.clear(links[data] ?? '等待主机连接');
@@ -398,7 +336,6 @@ class Remote {
       approved = false;
       proof = '';
       _cookie = '';
-      _history();
       screen.clear(e.reason);
       changed();
       return;
@@ -412,7 +349,6 @@ class Remote {
       }
     }
     if (epoch != _epoch) return;
-    _history();
     screen.clear('主机连接中断 · $_delay 秒后重连');
     _retry = Timer(Duration(seconds: _delay), resume);
     if (_delay < 8) _delay *= 2;
@@ -443,12 +379,6 @@ class Remote {
 class Session extends ChangeNotifier {
   final screen = ScreenModel(reminders: Reminders(platform.output));
   Session() {
-    screen.archive = (query) async {
-      if (!visible || _disposed) throw const LinkError('本屏已暂停');
-      if (remote case final device?) return device.archive(query);
-      if (host == null) throw const LinkError('请先配对设备');
-      return await host!.request('archive', {'query': query}) as Json;
-    };
     screen.sendAction = (command) async {
       if (!connected || !visible || busy) throw const LinkError('本屏操作已锁定');
       if (remote case final device?) return device.sendAction(command);
@@ -524,7 +454,6 @@ class Session extends ChangeNotifier {
     }) as Json;
     if (info['version'] != 3) throw const LinkError('主机版本不兼容');
     if (info['warning'] == null) hostBuild = info['build'] as String?;
-    screen.setHistory('manage');
     vault = info['vault'] == true;
     saved = info['port'] != null || info['saved'] == true;
     message = info['warning'] ?? '';
@@ -544,7 +473,6 @@ class Session extends ChangeNotifier {
     restored = automatic;
     active = true;
     sharing = null;
-    screen.setHistory('manage');
     screen.clear('正在连接本机');
     unawaited(_poll(++_generation));
   }
@@ -560,9 +488,8 @@ class Session extends ChangeNotifier {
         if (generation != _generation) return;
         screen.receive(reply['frame'] as Json);
         final counts = reply['devices'];
-        final recording = reply['recording'] == true ? ' · 记录中' : '';
         local.summary(
-          '${screen.frame.message} · ${counts == null ? '共享已关闭' : '已连接 ${counts[0]} · 待确认 ${counts[1]}'}$recording',
+          '${screen.frame.message} · ${counts == null ? '共享已关闭' : '已连接 ${counts[0]} · 待确认 ${counts[1]}'}',
         );
         if (reply['credential'] != null || reply['warning'] != null) {
           final result = reply['credential'];
@@ -584,7 +511,6 @@ class Session extends ChangeNotifier {
         active = false;
         sharing = null;
         message = '本机核心中断 · 请重启 VEGA';
-        screen.setHistory('unavailable');
         screen.clear(message);
         notifyListeners();
         return;
@@ -595,7 +521,6 @@ class Session extends ChangeNotifier {
   void visibility(bool show) {
     if (visible == show) return;
     visible = show;
-    if (host != null) screen.setHistory(show ? 'manage' : 'unavailable');
     if (show) {
       if (active) unawaited(_poll(++_generation));
       remote?.resume();

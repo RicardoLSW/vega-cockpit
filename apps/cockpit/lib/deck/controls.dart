@@ -1,275 +1,5 @@
 part of '../deck.dart';
 
-class _DeckToolbar extends StatelessWidget {
-  const _DeckToolbar({
-    super.key,
-    required this.actionsCount,
-    required this.label,
-    required this.counts,
-    required this.selected,
-    required this.query,
-    required this.controller,
-    required this.phone,
-    required this.showCount,
-    required this.editing,
-    required this.canEdit,
-    required this.onCategory,
-    required this.onQuery,
-    required this.onClearQuery,
-    required this.onEdit,
-  });
-
-  final int? actionsCount;
-  final String label;
-  final Map<String, int> counts;
-  final String? selected, query;
-  final TextEditingController controller;
-  final bool phone, showCount, editing, canEdit;
-  final ValueChanged<String?> onCategory;
-  final ValueChanged<String> onQuery;
-  final VoidCallback onClearQuery, onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    final gap = phone ? 6.0 : 12.0;
-    final textMax = phone ? 62.0 : 76.0;
-    final category = PopupMenuButton<String>(
-      key: const Key('deck-category'),
-      tooltip: '按游戏分类',
-      padding: EdgeInsets.zero,
-      position: PopupMenuPosition.under,
-      color: const Color(0xff102027),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      onSelected: (value) => onCategory(value.isEmpty ? null : value),
-      itemBuilder: (_) => [
-        PopupMenuItem<String>(
-          key: const Key('deck-cat-all'),
-          value: '',
-          height: 40,
-          child: Text(
-            '全部分类 · ${counts.values.fold(0, (a, b) => a + b)}',
-            style: type(14, ink),
-          ),
-        ),
-        for (final entry in counts.entries)
-          PopupMenuItem<String>(
-            key: Key('deck-cat-${entry.key}'),
-            value: entry.key,
-            height: 40,
-            child: Text(
-              '${_categoryLabel(entry.key)} · ${entry.value}',
-              style: type(14, ink),
-            ),
-          ),
-      ],
-      child: Container(
-        height: 44,
-        padding: EdgeInsets.symmetric(horizontal: phone ? 10 : 12),
-        decoration: BoxDecoration(
-          color: _toolbarFill,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: textMax),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(label, style: type(15, ink)),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.expand_more, size: phone ? 16 : 18, color: ink),
-          ],
-        ),
-      ),
-    );
-
-    final search = SizedBox(
-      height: 44,
-      child: TextField(
-        key: const Key('deck-search'),
-        controller: controller,
-        onChanged: onQuery,
-        style: type(15, ink),
-        cursorColor: ice,
-        textInputAction: TextInputAction.search,
-        decoration: InputDecoration(
-          hintText: '搜索动作或 ID',
-          hintStyle: type(15, dim),
-          hintMaxLines: 1,
-          filled: true,
-          fillColor: _toolbarFill,
-          isDense: true,
-          contentPadding: EdgeInsets.fromLTRB(
-            phone ? 12 : 16,
-            12,
-            query == null || query!.isEmpty ? (phone ? 12 : 16) : 4,
-            12,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(22),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(22),
-            borderSide: BorderSide.none,
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(22),
-            borderSide: const BorderSide(color: ice, width: 1.5),
-          ),
-          suffixIcon: query == null || query!.isEmpty
-              ? null
-              : IconButton(
-                  key: const Key('deck-search-clear'),
-                  tooltip: '清除搜索',
-                  onPressed: onClearQuery,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 36,
-                    height: 36,
-                  ),
-                  icon: const Icon(Icons.close, size: 18, color: dim),
-                ),
-          suffixIconConstraints: const BoxConstraints(
-            minWidth: 36,
-            minHeight: 36,
-          ),
-        ),
-      ),
-    );
-
-    final edit = SizedBox(
-      height: 44,
-      child: TextButton(
-        key: const Key('deck-edit'),
-        onPressed: canEdit ? onEdit : null,
-        style: TextButton.styleFrom(
-          backgroundColor: editing ? const Color(0xff1e4143) : _toolbarFill,
-          foregroundColor: editing ? ice : ink,
-          disabledForegroundColor: dim,
-          disabledBackgroundColor: _toolbarFill,
-          padding: EdgeInsets.symmetric(horizontal: phone ? 10 : 14),
-          minimumSize: const Size(0, 44),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-        ),
-        child: Text(
-          editing ? '结束排序' : '调整顺序',
-          style: type(15, editing ? ice : ink),
-        ),
-      ),
-    );
-
-    return SizedBox(
-      height: 44,
-      child: Row(
-        children: [
-          category,
-          SizedBox(width: gap),
-          Expanded(child: search),
-          if (showCount) ...[
-            SizedBox(width: gap),
-            Text(
-              actionsCount == null ? '—' : '$actionsCount 项',
-              key: const Key('deck-count'),
-              style: type(14, dim),
-            ),
-          ],
-          SizedBox(width: gap),
-          edit,
-        ],
-      ),
-    );
-  }
-}
-
-class _Pager extends StatelessWidget {
-  const _Pager({
-    required this.page,
-    required this.pages,
-    required this.onPrev,
-    required this.onNext,
-  });
-
-  final int page, pages;
-  final VoidCallback? onPrev, onNext;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget button(Key key, IconData icon, VoidCallback? onTap) => SizedBox(
-      width: 44,
-      height: 36,
-      child: TextButton(
-        key: key,
-        onPressed: onTap,
-        style: TextButton.styleFrom(
-          backgroundColor: _toolbarFill,
-          foregroundColor: ink,
-          disabledForegroundColor: dim,
-          disabledBackgroundColor: const Color(0xff172a31),
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(44, 36),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-        ),
-        child: Icon(icon, size: 20),
-      ),
-    );
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        button(const Key('deck-prev'), Icons.chevron_left, onPrev),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Text(
-            '${page + 1} / $pages 页',
-            key: const Key('deck-page'),
-            style: type(13, dim),
-          ),
-        ),
-        button(const Key('deck-next'), Icons.chevron_right, onNext),
-        const SizedBox(width: 2),
-      ],
-    );
-  }
-}
-
-class _ReadonlyHint extends StatelessWidget {
-  const _ReadonlyHint({required this.compact});
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    height: 36,
-    padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
-    decoration: BoxDecoration(
-      color: const Color(0xff12202c),
-      borderRadius: BorderRadius.circular(18),
-    ),
-    child: Row(
-      children: [
-        glyph('lock', 16, dim),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            '只读浏览 · 当前连接不能发送游戏动作',
-            style: type(13, dim),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
 typedef _HoldHandlers = ({
   void Function(DeckAction, Object, Offset?) start,
   void Function(DeckAction, PointerMoveEvent) move,
@@ -283,343 +13,316 @@ bool _activationKey(KeyEvent event) =>
     event.logicalKey == LogicalKeyboardKey.numpadEnter ||
     event.logicalKey == LogicalKeyboardKey.space;
 
-class _DeckGrid extends StatelessWidget {
-  const _DeckGrid({
-    required this.items,
-    required this.cols,
-    required this.cardHeight,
-    required this.gap,
-    required this.positions,
-    required this.model,
-    required this.viewportHeight,
-    required this.editing,
-    required this.pick,
-    required this.armedName,
-    required this.interactive,
-    required this.onTap,
-    required this.hold,
-  });
-
-  final List<DeckAction> items;
-  final int cols;
-  final double cardHeight, gap, viewportHeight;
-  final Map<String, int> positions;
-  final ScreenModel model;
-  final bool editing, interactive;
-  final String? pick, armedName;
-  final ValueChanged<DeckAction> onTap;
-  final _HoldHandlers hold;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (_, box) {
-      final width = (box.maxWidth - gap * (cols - 1)) / cols;
-      final rows = (items.length / cols).ceil();
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var r = 0; r < rows; r++)
-            Padding(
-              padding: EdgeInsets.only(bottom: r == rows - 1 ? 0 : gap),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var c = 0; c < cols; c++)
-                    Padding(
-                      padding: EdgeInsets.only(right: c == cols - 1 ? 0 : gap),
-                      child: SizedBox(
-                        width: width,
-                        height: cardHeight,
-                        child: r * cols + c < items.length
-                            ? _ActionCard(
-                                key: ValueKey(items[r * cols + c].name),
-                                action: items[r * cols + c],
-                                number:
-                                    (positions[items[r * cols + c].name] ?? 0) +
-                                    1,
-                                viewportHeight: viewportHeight,
-                                editing: editing,
-                                picked: pick == items[r * cols + c].name,
-                                armed: armedName == items[r * cols + c].name,
-                                ready:
-                                    model.deckState == 'ready' &&
-                                    !model.pending,
-                                interactive: interactive,
-                                onTap: onTap,
-                                hold: hold,
-                              )
-                            : null,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
-      );
-    },
-  );
-}
-
-class _ActionCard extends StatefulWidget {
-  const _ActionCard({
+class _DockKey extends StatelessWidget {
+  const _DockKey({
     super.key,
     required this.action,
-    required this.number,
-    required this.viewportHeight,
-    required this.editing,
-    required this.picked,
+    required this.name,
+    required this.label,
+    required this.enabled,
     required this.armed,
-    required this.ready,
-    required this.interactive,
-    required this.onTap,
+    required this.tap,
     required this.hold,
   });
-
-  final DeckAction action;
-  final int number;
-  final double viewportHeight;
-  final bool editing, picked, armed, ready, interactive;
-  final ValueChanged<DeckAction> onTap;
+  final DeckAction? action;
+  final String name, label;
+  final bool enabled, armed;
+  final ValueChanged<DeckAction> tap;
   final _HoldHandlers hold;
-
-  @override
-  State<_ActionCard> createState() => _ActionCardState();
-}
-
-class _ActionCardState extends State<_ActionCard> {
-  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
-    final action = widget.action;
-    final number = widget.number;
-    final viewportHeight = widget.viewportHeight;
-    final editing = widget.editing;
-    final picked = widget.picked;
-    final armed = widget.armed;
-    final ready = widget.ready;
-    final interactive = widget.interactive;
-    final onTap = widget.onTap;
-    final focused =
-        _focused &&
-        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
-    final protected = action.isProtected;
-    final unknown = action.unknown;
-    final live = action.active == true;
-    final showHold = action.holdable && !protected && !editing;
-    final compactHold = showHold && viewportHeight <= 850;
-    final canTap = editing ? ready : ready && interactive && !protected;
-
-    final Color border = armed || picked
-        ? warn
-        : focused
-        ? ice
-        : Colors.transparent;
-    final Decoration decoration = protected
-        ? BoxDecoration(
-            color: _cardLocked,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: border, width: 2),
-          )
-        : BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: border, width: 2),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: live
-                  ? const [_cardTopLive, _cardBottomLive]
-                  : const [_cardTop, _cardBottom],
-              stops: const [0, .7],
-            ),
-            boxShadow: const [
-              BoxShadow(color: Color(0xff03080c), offset: Offset(0, 3)),
-            ],
-          );
-
-    final titleColor = protected ? dim : ink;
-    final statusColor = editing
-        ? (picked ? warn : dim)
-        : protected
+    final a = action;
+    final live = a?.active == true;
+    final status = a == null
+        ? '不可用'
+        : a.holdable && a.known && a.active == null
+        ? '点按一次'
+        : a.status;
+    final color = !enabled
         ? dim
-        : unknown
-        ? warn
-        : live
-        ? _liveText
-        : dim;
-    final statusText = editing
-        ? (picked ? '已选择' : '选中换位')
-        : showHold && !unknown
-        ? (action.active != null ? '轻触一次 · ${action.status}' : '轻触一次')
-        : action.status;
-    final iconColor = protected
-        ? const Color(0xff829ba9)
         : live
         ? good
         : ice;
-
-    final isHoldFace = showHold;
-    final iconSize = isHoldFace ? 24.0 : 38.0;
-    final titleSize = isHoldFace ? 16.0 : 18.0;
-    final face = Column(
-      mainAxisSize: MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(
-          width: iconSize,
-          height: iconSize,
-          child: _ActionIcon(action: action, size: iconSize, color: iconColor),
-        ),
-        SizedBox(
-          height: compactHold
-              ? 4
-              : isHoldFace
-              ? 8
-              : 10,
-        ),
-        SizedBox(
-          height: isHoldFace ? 20 : 22,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              action.label,
-              maxLines: 1,
-              style: type(titleSize, titleColor).copyWith(letterSpacing: .6),
-            ),
-          ),
-        ),
-        SizedBox(
-          height: compactHold
-              ? 4
-              : isHoldFace
-              ? 6
-              : 10,
-        ),
-        SizedBox(height: 16, child: fitted(statusText, 13, statusColor)),
-      ],
-    );
-
-    final cardFace = Focus(
-      canRequestFocus: canTap,
-      onFocusChange: (value) {
-        if (mounted && _focused != value) setState(() => _focused = value);
-      },
-      onKeyEvent: (node, event) {
-        if (!_activationKey(event)) return KeyEventResult.ignored;
-        if (event is KeyDownEvent && !event.synthesized) {
-          if (canTap) onTap(action);
-          return KeyEventResult.handled;
-        }
-        // KeyRepeatEvent and KeyUpEvent are consumed without sending again.
-        return KeyEventResult.handled;
-      },
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: canTap ? () => onTap(action) : null,
-        child: Semantics(
-          button: true,
-          enabled: canTap,
-          selected: picked,
-          label: editing
-              ? '${action.label} · $statusText'
-              : '${action.label} · $statusText · ${action.name}',
-          child: Padding(
-            padding: EdgeInsets.only(top: isHoldFace ? 0 : 6),
-            child: Center(child: face),
-          ),
+    return Material(
+      color: live ? const Color(0xff103337) : _plate,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: armed
+              ? warn
+              : live
+              ? const Color(0xff297269)
+              : _line,
         ),
       ),
-    );
-
-    return Semantics(
-      container: true,
-      child: Container(
-        key: Key('deck-card-${action.name}'),
-        decoration: decoration,
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          children: [
-            Positioned(
-              top: 11,
-              left: 18,
-              child: Text(
-                '${number < 10 ? '0' : ''}$number',
-                style: type(12, dim),
-              ),
-            ),
-            Positioned(
-              top: 17,
-              right: 19,
-              child: Container(
-                key: Key('deck-indicator-${action.name}'),
-                width: protected ? 6 : 16,
-                height: protected ? 6 : 5,
-                decoration: BoxDecoration(
-                  color: protected
-                      ? _cardLockedDot
-                      : live
-                      ? good
-                      : blue,
-                  borderRadius: BorderRadius.circular(protected ? 3 : 2.5),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        children: [
+          Expanded(
+            child: Tooltip(
+              message: '$label · $name',
+              child: TextButton(
+                key: Key('deck-card-$name'),
+                onPressed: enabled && a != null ? () => tap(a) : null,
+                style:
+                    TextButton.styleFrom(
+                      minimumSize: const Size(48, 60),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      shape: const RoundedRectangleBorder(),
+                      foregroundColor: ice,
+                    ).copyWith(
+                      side: WidgetStateProperty.resolveWith(
+                        (states) => states.contains(WidgetState.focused)
+                            ? const BorderSide(color: ice, width: 2)
+                            : BorderSide.none,
+                      ),
+                    ),
+                child: LayoutBuilder(
+                  builder: (context, box) => Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: 8,
+                    children: [
+                      if (box.maxWidth >= 92 && label.length <= 4 ||
+                          box.maxWidth >= 125)
+                        glyph(a?.icon ?? 'lock', 22, color),
+                      Flexible(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          spacing: 3,
+                          children: [
+                            if (label.length <= 6)
+                              fitted(label, 15, enabled ? ink : dim)
+                            else
+                              Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type(14, enabled ? ink : dim),
+                              ),
+                            fitted(
+                              status,
+                              12,
+                              live
+                                  ? _liveText
+                                  : a?.unknown == true
+                                  ? warn
+                                  : dim,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            Column(
-              children: [
-                Expanded(child: cardFace),
-                if (showHold)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
-                    child: SizedBox(
-                      height: 48,
-                      child: _HoldTarget(
-                        action: action,
-                        armed: armed,
-                        enabled: interactive && ready && !picked,
-                        hold: widget.hold,
-                      ),
-                    ),
-                  ),
-              ],
+          ),
+          if (a != null && a.holdable)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: SizedBox(
+                width: 52,
+                height: 50,
+                child: _HoldTarget(
+                  action: a,
+                  armed: armed,
+                  enabled: enabled,
+                  hold: hold,
+                ),
+              ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
 }
 
-class _ActionIcon extends StatelessWidget {
-  const _ActionIcon({
-    required this.action,
-    required this.size,
-    required this.color,
+class _Picker extends StatefulWidget {
+  const _Picker({
+    required this.model,
+    required this.token,
+    required this.actions,
+    required this.initial,
   });
+  final ScreenModel model;
+  final String token;
+  final Map<String, DeckAction> actions;
+  final List<String> initial;
+  @override
+  State<_Picker> createState() => _PickerState();
+}
 
-  final DeckAction action;
-  final double size;
-  final Color color;
+class _PickerState extends State<_Picker> {
+  late final selected = widget.initial.toList();
+  late final names = {...widget.initial, ...widget.actions.keys};
+  String query = '';
+  @override
+  void initState() {
+    super.initState();
+    widget.model.addListener(_check);
+  }
+
+  void _check() {
+    if (_stateToken(widget.model) != widget.token &&
+        ModalRoute.isCurrentOf(context) == true) {
+      Navigator.pop(context);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.model.removeListener(_check);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (action.icon == 'eject') {
-      return SvgPicture.string(
-        _ejectSvg,
-        width: size,
-        height: size,
-        colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-        excludeFromSemantics: true,
-      );
-    }
-    return glyph(action.icon, size, color);
+    final items = names.where((name) {
+      final a = widget.actions[name];
+      return query.isEmpty ||
+          name.toLowerCase().contains(query) ||
+          (a != null &&
+              (a.label.toLowerCase().contains(query) ||
+                  _categoryLabel(a.category).toLowerCase().contains(query)));
+    }).toList();
+    return Dialog(
+      backgroundColor: const Color(0xff0c1b26),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 610),
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.35,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final compact = box.maxHeight < 340;
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Column(
+                  children: [
+                    if (!compact) ...[
+                      Row(
+                        children: [
+                          Expanded(child: Text('自定义操控台', style: type(18))),
+                          Text(
+                            '${selected.length} / $_maxKeys',
+                            style: type(15, ice),
+                          ),
+                          TextButton(
+                            onPressed: selected.isEmpty
+                                ? null
+                                : () => setState(selected.clear),
+                            child: const Text('清空'),
+                          ),
+                        ],
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          selected.length == _maxKeys
+                              ? '已选满，取消一项后可再选 · 编辑时不发送操作'
+                              : '按选择顺序排列 · 仅保存本船布局，不发送操作',
+                          style: type(13, dim),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    TextField(
+                      key: const Key('deck-search'),
+                      onChanged: (text) =>
+                          setState(() => query = text.trim().toLowerCase()),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: '搜索名称、分类或动作 ID',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                    ),
+                    Expanded(
+                      child: items.isEmpty
+                          ? Center(child: Text('没有匹配的动作', style: type(14, dim)))
+                          : ListView.builder(
+                              key: ValueKey(query),
+                              itemCount: items.length,
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              itemBuilder: (context, i) {
+                                final name = items[i],
+                                    action = widget.actions[name];
+                                final index = selected.indexOf(name);
+                                final checked = index >= 0;
+                                final enabled =
+                                    checked ||
+                                    (action != null &&
+                                        selected.length < _maxKeys);
+                                return ListTile(
+                                  key: Key('deck-choice-$name'),
+                                  enabled: enabled,
+                                  selected: checked,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: glyph(
+                                    action?.icon ?? 'lock',
+                                    21,
+                                    checked ? ice : dim,
+                                  ),
+                                  title: Text(
+                                    action?.label ?? name,
+                                    style: type(15, enabled ? ink : dim),
+                                  ),
+                                  subtitle: Text(
+                                    action == null
+                                        ? '当前不可用 · 可移除'
+                                        : '${_categoryLabel(action.category)} · $name',
+                                    style: type(12, dim),
+                                  ),
+                                  trailing: checked
+                                      ? Text(
+                                          '${index + 1}  ✓',
+                                          style: type(15, good),
+                                        )
+                                      : const Icon(Icons.add, size: 18),
+                                  onTap: !enabled
+                                      ? null
+                                      : () => setState(() {
+                                          if (checked) {
+                                            selected.remove(name);
+                                          } else {
+                                            selected.add(name);
+                                          }
+                                        }),
+                                );
+                              },
+                            ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('取消'),
+                        ),
+                        FilledButton(
+                          onPressed: selected.isEmpty
+                              ? null
+                              : () => Navigator.pop(context, selected),
+                          child: const Text('保存布局'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }
-
-const _ejectSvg =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-    'stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" '
-    'stroke-linejoin="round"><path d="M4 15v5h16v-5"/>'
-    '<path d="M12 16V4m-5 5 5-5 5 5"/></svg>';
 
 class _HoldTarget extends StatelessWidget {
   const _HoldTarget({
@@ -635,7 +338,6 @@ class _HoldTarget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = armed ? '松开发送' : '按住 0.8 秒';
     return Focus(
       canRequestFocus: enabled,
       onFocusChange: (focused) {
@@ -690,7 +392,13 @@ class _HoldTarget extends StatelessWidget {
                     border: focused ? Border.all(color: ice, width: 2) : null,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: fitted(text, 14, armed ? warn : ice),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      fitted(armed ? '松开' : '按住', 12, armed ? warn : ice),
+                      fitted(armed ? '发送' : '0.8s', 12, armed ? warn : ice),
+                    ],
+                  ),
                 ),
               ),
             ),

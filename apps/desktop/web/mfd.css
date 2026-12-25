@@ -241,7 +241,7 @@ header {
 }
 nav {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 4px;
   position: relative;
   margin-block: var(--gap);
@@ -1800,14 +1800,6 @@ summary {
   display: block;
   margin-bottom: 4px;
 }
-#cursor {
-  width: 100%;
-  min-height: 40px;
-  cursor: pointer;
-}
-#records {
-  max-width: 50%;
-}
 dialog {
   background: var(--glass);
   color: var(--ink);
@@ -2436,24 +2428,18 @@ main.perf {
 .perf .figure strong {
   font-size: clamp(36px, 4.5vw, 72px);
 }
-.perf dl,
-#stats dl,
-#point dl {
+.perf dl {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.75rem;
 }
-.perf dl > div,
-#stats dl > div,
-#point dl > div {
+.perf dl > div {
   display: block;
   border-bottom: 0;
   border-left: 1px solid var(--line);
   padding: 0 0 0 0.8rem;
 }
-.perf dd,
-#stats dd,
-#point dd {
+.perf dd {
   text-align: left;
   font: 600 1.15rem var(--digits);
 }
@@ -2462,8 +2448,7 @@ main.perf {
   gap: 1.5rem;
   align-items: center;
 }
-.diagnosticPanel h2,
-.logControls h2 {
+.diagnosticPanel h2 {
   flex: none;
   margin: 0;
   padding: 0;
@@ -2471,64 +2456,6 @@ main.perf {
 }
 #diagnostic p {
   margin: 0;
-}
-/* 09: replay and events share a row. The session ledger spans the entire bottom. */
-main.log {
-  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
-  grid-template-rows: auto 1fr auto;
-  grid-template-areas: "controls controls" "replay events" "stats stats";
-}
-.logControls {
-  grid-area: controls;
-}
-.logControls h2 {
-  margin-right: auto;
-}
-.replayPanel {
-  grid-area: replay;
-}
-.log .feed {
-  max-height: clamp(190px, 34vh, 390px);
-}
-.log #trend {
-  min-width: 0;
-}
-@media (min-width: 1101px) {
-  .replayPanel {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(240px, 38%);
-    grid-template-rows: auto 1fr auto;
-    gap: 0 var(--pad);
-    align-items: center;
-  }
-  .replayPanel h2 {
-    grid-column: 1 / -1;
-  }
-  #point {
-    grid-area: 2 / 2 / 4;
-  }
-  .replayPanel #point dl {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
-  }
-  .log .feed {
-    max-height: 32vh;
-  }
-  .log #stats summary {
-    padding-bottom: 0;
-  }
-}
-.statsPanel {
-  grid-area: stats;
-}
-#stats dl {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-#point dl {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-#cursor {
-  margin-bottom: 6px;
 }
 #trend output {
   color: var(--cyan);
@@ -2639,7 +2566,6 @@ main.log {
     margin-bottom: 8px;
     padding-bottom: 6px;
   }
-  .logControls h2,
   .diagnosticPanel h2 {
     margin-bottom: 0;
     padding: 0;
@@ -2702,10 +2628,6 @@ main.log {
     width: 1.38rem;
     height: 1.38rem;
     margin-bottom: 2px;
-  }
-  #point dl,
-  #stats dl {
-    row-gap: 6px;
   }
   #supply button {
     min-height: 68px;
@@ -2930,10 +2852,6 @@ main.log {
   .mission .helmet {
     max-height: 130px;
   }
-  #stats dl,
-  #point dl {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .perf .panel:not(.diagnosticPanel) {
     display: flex;
     align-items: stretch;
@@ -3104,7 +3022,7 @@ main.log {
     left: 0;
     right: 0;
     margin: 0;
-    grid-template-columns: repeat(9, minmax(78px, 1fr));
+    grid-template-columns: repeat(8, minmax(78px, 1fr));
     overflow: auto;
     scrollbar-width: none;
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
@@ -3122,8 +3040,7 @@ main.log {
   main.engineering,
   main.quantum,
   main.mission,
-  main.life,
-  main.log {
+  main.life {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
     grid-auto-rows: auto;
@@ -3142,9 +3059,6 @@ main.log {
   }
   main.mission {
     grid-template-areas: "contract" "location" "actor";
-  }
-  main.log {
-    grid-template-areas: "controls" "replay" "events" "stats";
   }
   #flight {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3357,9 +3271,7 @@ main.log {
   #net {
     grid-template-columns: 1fr;
   }
-  .perf dl,
-  #stats dl,
-  #point dl {
+  .perf dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .diagnosticPanel {
@@ -3368,12 +3280,6 @@ main.log {
   }
   .line {
     flex-wrap: wrap;
-  }
-  .log .line h2 {
-    width: 100%;
-  }
-  #records {
-    max-width: 60%;
   }
   footer {
     align-items: flex-start;

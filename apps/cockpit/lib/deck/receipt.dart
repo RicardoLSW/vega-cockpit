@@ -1,256 +1,42 @@
 part of '../deck.dart';
 
-class _ReceiptCard extends StatelessWidget {
-  const _ReceiptCard({
-    super.key,
-    required this.model,
-    required this.editing,
-    required this.motion,
-    required this.compact,
-    this.sticky = false,
-    this.announce = true,
-  });
-
+class _Receipt extends StatelessWidget {
+  const _Receipt(this.model, {required this.failed});
   final ScreenModel model;
-  final bool editing, motion, compact, sticky, announce;
+  final bool failed;
 
   @override
-  Widget build(BuildContext context) {
-    final pending = model.pending && !editing;
-    final title = editing
-        ? '依次点两键互换'
-        : pending
-        ? '处理中'
-        : model.receipt.isNotEmpty
-        ? model.receipt
-        : '等待手动操作';
-    final subject = editing ? null : model.actionDescription;
-    final note = editing ? '只改本船布局，不触发动作。' : '回执不代表状态改变 · 不自动重试';
-    final indicator = pending
-        ? (motion
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: ice,
-                    backgroundColor: track,
-                  ),
-                )
-              : Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: ice, width: 2),
-                  ),
-                ))
-        : null;
-    return Semantics(
-      key: Key(sticky ? 'deck-sticky-receipt' : 'deck-receipt'),
-      container: true,
-      excludeSemantics: true,
-      liveRegion: announce && subject != null,
-      label: subject == null ? '$title。$note' : '$subject，$title',
-      child: Container(
-        constraints: BoxConstraints(
-          minHeight: compact ? _compactReceiptHeight : 76,
-        ),
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 12 : 14,
-          vertical: compact ? 8 : 14,
-        ),
-        decoration: BoxDecoration(
-          color: _plate,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (subject != null) ...[
-              Text(
-                subject,
-                style: type(13, ice),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              SizedBox(height: compact ? 3 : 6),
-            ],
-            Row(
-              children: [
-                if (indicator != null) ...[indicator, const SizedBox(width: 8)],
-                Expanded(
-                  child: Text(
-                    title,
-                    key: sticky ? null : const Key('deck-receipt-title'),
-                    style: type(compact ? 15 : 16, ink),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        children: [
+          if (failed)
+            Text(
+              '布局未保存 · 仅本次生效',
+              key: const Key('deck-order-error'),
+              style: type(13, warn),
             ),
-            if (subject == null) ...[
-              SizedBox(height: compact ? 3 : 6),
-              Text(note, style: type(13, dim)),
-            ],
+          if (model.actionDescription case final subject?) ...[
+            Text(
+              subject,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type(13, ice),
+            ),
+            Text(
+              model.receipt,
+              key: const Key('deck-receipt-title'),
+              style: type(14),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
           ],
-        ),
+        ],
       ),
-    );
-  }
-}
-
-class _Rail extends StatelessWidget {
-  const _Rail({
-    required this.model,
-    required this.remote,
-    required this.receipt,
-    required this.rows,
-    required this.lastAction,
-  });
-
-  final ScreenModel model;
-  final bool remote;
-  final Widget receipt;
-  final List<DeckAction> rows;
-  final String? lastAction;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _Cap(icon: 'deck', label: '动作回执', trailing: remote ? '远端' : '本机'),
-      const SizedBox(height: 18),
-      receipt,
-      const SizedBox(height: 16),
-      const _Cap(icon: 'flight', label: '遥测反馈', trailing: 'LIVE'),
-      if (rows.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Text('尚无对应遥测', style: type(13, dim)),
-        )
-      else
-        for (final row in rows)
-          SizedBox(
-            height: 44,
-            child: Row(
-              children: [
-                Expanded(
-                  flex: 5,
-                  child: Text(
-                    row.feedbackLabel ?? row.label,
-                    style: type(15, row.name == lastAction ? ice : dim),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 4,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        row.feedbackText ?? '—',
-                        style: type(15, row.name == lastAction ? ice : ink),
-                        maxLines: 1,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      const SizedBox(height: 12),
-      Text(
-        '只显示游戏返回的动作。若游戏拒绝操作，请检查 '
-        'Game Telemetry Actions 和当前座位。',
-        style: type(13, dim).copyWith(height: 1.55),
-      ),
-    ],
-  );
-}
-
-class _Cap extends StatelessWidget {
-  const _Cap({required this.icon, required this.label, required this.trailing});
-
-  final String icon, label, trailing;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 38,
-    child: Stack(
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Row(
-            children: [
-              glyph(icon, 20, ice),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  label,
-                  style: type(16, ink).copyWith(letterSpacing: .7),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              Text(trailing, style: type(12, dim).copyWith(letterSpacing: .8)),
-            ],
-          ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: Container(height: 1, color: _line),
-        ),
-        Positioned(
-          left: 0,
-          bottom: 0,
-          child: Container(width: 24, height: 2, color: ice),
-        ),
-      ],
-    ),
-  );
-}
-
-class _Blank extends StatelessWidget {
-  const _Blank({
-    required this.icon,
-    required this.title,
-    required this.detail,
-    this.action,
-  });
-
-  final String icon, title, detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 12),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        glyph(icon, 34, dim),
-        const SizedBox(height: 14),
-        Text(
-          title,
-          style: type(19, ink),
-          textAlign: TextAlign.center,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 8),
-        Text(detail, style: type(14, dim), textAlign: TextAlign.center),
-        if (action != null) ...[const SizedBox(height: 16), action!],
-      ],
     ),
   );
 }

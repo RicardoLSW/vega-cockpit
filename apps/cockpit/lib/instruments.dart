@@ -15,10 +15,8 @@ class FlightInstrument extends StatefulWidget {
     super.key,
     required this.motion,
     required this.remote,
-    required this.openQuantum,
   });
   final Frame f;
-  final VoidCallback? openQuantum;
   final bool motion, remote;
   @override
   State<FlightInstrument> createState() => _FlightState();
@@ -70,7 +68,7 @@ class _FlightState extends State<FlightInstrument> {
         child: Transform.scale(scale: .98 + v * .02, child: child),
       ),
       child: f.inQuantum
-          ? _Planet(f, widget.openQuantum)
+          ? _Planet(f)
           : Column(
               children: [
                 SizedBox(
@@ -736,9 +734,8 @@ class _Shields extends CustomPainter {
 }
 
 class _Planet extends StatelessWidget {
-  const _Planet(this.f, this.open);
+  const _Planet(this.f);
   final Frame f;
-  final VoidCallback? open;
   @override
   Widget build(BuildContext context) {
     final preparing = f.mode != 'travel';
@@ -757,21 +754,15 @@ class _Planet extends StatelessWidget {
           'align' => '量子对准',
           _ => '量子航行',
         }, style: type(phone ? 17 : 21).copyWith(letterSpacing: 1.5)),
-        if (open != null) Text('   ›', style: type(23)),
       ],
     );
     return Column(
       children: [
         SizedBox(
           height: 44,
-          child: open == null
-              ? Center(
-                  child: FittedBox(fit: BoxFit.scaleDown, child: title),
-                )
-              : TextButton(
-                  onPressed: open,
-                  child: FittedBox(fit: BoxFit.scaleDown, child: title),
-                ),
+          child: Center(
+            child: FittedBox(fit: BoxFit.scaleDown, child: title),
+          ),
         ),
         SizedBox(height: phone ? 2 : 7),
         fitted(

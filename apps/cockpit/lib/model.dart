@@ -20,12 +20,7 @@ const stations = {
   'flight': '驾驶舱',
   'combat': '战斗',
   'engineering': '工程',
-  'quantum': '量子',
-  'mission': '任务',
-  'life': '生命',
-  'deck': '操控台',
   'perf': '性能',
-  'archive': '黑匣子',
 };
 const links = {
   'connecting': '正在连接本机',
@@ -93,7 +88,7 @@ class Frame {
   ({String reason, String station})? get unavailable {
     if (state['game'] == 1) return (reason: '主菜单', station: 'perf');
     if (state['game'] == 2) return (reason: '正在载入', station: 'perf');
-    if (state['down'] == true) return (reason: '倒地', station: 'life');
+    if (state['down'] == true) return (reason: '倒地', station: 'flight');
     if (state['turret'] == true || seated && state['role'] == 2) {
       return (reason: '炮塔', station: 'combat');
     }
@@ -107,21 +102,20 @@ class Frame {
           2 => '舱外活动',
           _ => '离座',
         },
-        station: 'life',
+        station: 'flight',
       );
     }
     return null;
   }
 
-  // A pin is a preference, not proof that the selected scene is available.
-  // Mission and personal data remain useful on foot and in a turret.
+  // On foot, 01 shows personal and mission readings instead of flight instruments.
   ({String reason, String station})? unavailableFor(String station) {
     final scene = unavailable;
     if (scene == null) return null;
     return switch (station) {
-      'flight' || 'engineering' || 'quantum' => scene,
+      'engineering' => scene,
+      'flight' when scene.station != 'flight' => scene,
       'combat' when scene.station != 'combat' => scene,
-      'mission' || 'life' when scene.station == 'perf' => scene,
       _ => null,
     };
   }
@@ -132,8 +126,11 @@ class Frame {
     '导弹来袭，请采取对抗措施' || '舰体受击' || '接近警告' || '诱饵弹余量低' => 'combat',
     final String alert when alert.endsWith('盾过低') => 'combat',
     '武器系统未供电' => unavailable?.station == 'combat' ? 'combat' : 'engineering',
-    '角色失去行动能力' || '血氧过低' || '生命值过低' || '大气不可呼吸' => 'life',
-    '量子航行即将抵达' => 'quantum',
+    '角色失去行动能力' ||
+    '血氧过低' ||
+    '生命值过低' ||
+    '大气不可呼吸' ||
+    '量子航行即将抵达' ||
     '近地下降过快' => 'flight',
     _ => view,
   };
@@ -214,23 +211,12 @@ typedef WindowActions = ({
 class ScreenModel extends ChangeNotifier {
   ScreenModel({this.reminders});
   final Reminders? reminders;
-  // Only an access state and a request channel are shared with the panel.
-  // Record content lives in the keyed 09 widget, never in Frame or the deck.
-  Future<Json> Function(Json)? archive;
-  String history = 'unavailable';
-  int historyGeneration = 0;
-  void setHistory(String access) {
-    history = access;
-    historyGeneration++;
-    notifyListeners();
-  }
-
   Future<Json> Function(Json)? sendAction;
   List<Json> actions = const [];
   String deckState = 'readonly', receipt = '';
   int deckRevision = 0;
   int? _epoch;
-  String? lastAction, actionDescription, _ticket;
+  String? actionDescription, _ticket;
   bool pending = false;
   void _updateDeck(Json? view) {
     final state = view?['state'] as String? ?? 'readonly';
@@ -238,7 +224,6 @@ class ScreenModel extends ChangeNotifier {
       deckRevision++;
       actions = const [];
       pending = false;
-      lastAction = null;
       actionDescription = null;
       receipt = '';
       _epoch = view?['epoch'] as int?;
@@ -251,7 +236,8 @@ class ScreenModel extends ChangeNotifier {
   }
 
   Json? command(String name, int hold) {
-    if (station != 'deck' ||
+    if (station != 'flight' ||
+        frame.unavailable != null ||
         pending ||
         deckState != 'ready' ||
         _ticket == null ||
@@ -277,7 +263,6 @@ class ScreenModel extends ChangeNotifier {
     if (revision != deckRevision || send == null || request == null) return;
     pending = true;
     _ticket = null;
-    lastAction = name;
     // Capture the gesture, not the current filter, page or a later telemetry value.
     actionDescription =
         '${label ?? name} · ${hold == 0 ? '单次' : '保持 ${hold / 1000} 秒'}';
@@ -311,7 +296,6 @@ class ScreenModel extends ChangeNotifier {
   @override
   void dispose() {
     deckRevision++;
-    archive = null;
     sendAction = null;
     reminders?.dispose();
     super.dispose();
@@ -323,31 +307,11 @@ class ScreenModel extends ChangeNotifier {
   final live = LiveReadings();
   Frame frame = const Frame('未连接');
   String? pinned;
-  // R5 follows quantum *inside* station 01. Only the player's selection opens
-  // detail 04. Higher-priority combat/survival recommendations still win.
-  String get station =>
-      pinned ??
-      (frame.view == 'quantum' && frame.inQuantum ? 'flight' : frame.view);
+  String get station => pinned ?? frame.view;
   bool motion = true;
   bool ambient = true;
   // Count distinct displayed samples, not UI repaints or a game frame rate.
   int samples = 0;
-  List<String> slots = const [
-    'gear',
-    'doors',
-    'lock',
-    'lights',
-    'cruise',
-    'coupled',
-    'night',
-    'gsafe',
-  ];
-  void setSlots(List<String> selected) {
-    if (selected.isEmpty || selected.length > 8) return;
-    slots = List.unmodifiable(selected);
-    notifyListeners();
-  }
-
   void setAmbient(bool enabled) {
     ambient = enabled;
     notifyListeners();

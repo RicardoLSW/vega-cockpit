@@ -1,5 +1,6 @@
 import 'package:cockpit/model.dart';
 import 'package:cockpit/panel.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,8 +21,89 @@ Map<String, dynamic> sample([Map<String, dynamic> values = const {}]) => {
 };
 
 void main() {
+  test('retired stations never become a pin or a follow target', () {
+    expect(stations.keys, ['flight', 'combat', 'engineering', 'perf']);
+    final m = ScreenModel();
+    for (final name in ['quantum', 'mission', 'life', 'deck', 'archive']) {
+      m.receive(sample()..['view'] = name);
+      m.select(name);
+      expect(m.pinned, isNull);
+      expect(m.station, 'flight');
+    }
+  });
+
+  testWidgets('server, cockpit circuits and pinned controls survive resize', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()..motion = false;
+    void frame(Json state) => model.receive(
+      sample(state)
+        ..['deck'] = {
+          'state': 'ready',
+          'epoch': 1,
+          'ticket': 'sample',
+          'actions': [
+            {'action_name': 'v_lights'},
+          ],
+        },
+    );
+    frame({
+      'debug': {'shard_name': 'sample-shard-01'},
+      'power': {'shield_generators': true, 'shield_emitters': false},
+      'indicators': {'qdrv': 2},
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sample-shard-01'), findsOneWidget);
+    for (final label in ['武器', '引擎', '护盾', '量子', '雷达', '生命维持', '冷却']) {
+      expect(find.text(label), findsWidgets);
+    }
+    expect(find.text('牵引'), findsNothing);
+    expect(find.text('部分供电'), findsOneWidget);
+    expect(find.text('未供电'), findsOneWidget);
+    expect(find.text('2 / 7 已知'), findsOneWidget);
+    expect(find.text('黑匣子'), findsNothing);
+    expect(find.byTooltip('自定义操控台'), findsOneWidget);
+    for (final size in [const Size(800, 1280), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('deck-card-v_lights')).hitTestable(),
+        findsOneWidget,
+      );
+    }
+    frame({
+      'power': {'tractor': false},
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sample-shard-01'), findsNothing);
+    expect(find.text('牵引'), findsOneWidget);
+    expect(find.text('部分供电'), findsNothing);
+    expect(find.text('1 / 8 已知'), findsOneWidget);
+    frame({
+      'phase': 3,
+      'power': {'sensors': true, 'shield_generators': true},
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('已供电'), findsNWidgets(2));
+    expect(find.text('2 / 7 已知'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
+    await tester.pumpAndSettle();
+    expect(model.station, 'perf');
+    expect(model.command('v_lights', 0), isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit9);
+    expect(model.station, 'perf');
+  });
+
   testWidgets(
-    '01 and 04 scale SDK metres to Km, Mm and Gm including rounded unit boundaries',
+    '01 scales SDK metres to Km, Mm and Gm including rounded unit boundaries',
     (tester) async {
       final screen = ScreenModel()..setMotion(false);
       addTearDown(screen.dispose);
@@ -30,7 +112,7 @@ void main() {
           home: Panel(model: screen, remote: true, onSettings: () {}),
         ),
       );
-      for (final station in ['flight', 'quantum']) {
+      for (final station in [null, 'flight']) {
         screen.select(station);
         for (final (metres, value, unit) in [
           (0, '0', 'Km'),
@@ -94,42 +176,41 @@ void main() {
     left.select(null);
     expect(left.station, 'combat');
   });
-  testWidgets(
-    'drive start uses the same 01 and 04 dial before any target or ETA',
-    (tester) async {
-      final m = ScreenModel()..setMotion(false);
-      addTearDown(m.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Panel(model: m, remote: true, onSettings: () {}),
-        ),
+  testWidgets('drive start uses the cockpit dial before any target or ETA', (
+    tester,
+  ) async {
+    final m = ScreenModel()..setMotion(false);
+    addTearDown(m.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: m, remote: true, onSettings: () {}),
+      ),
+    );
+    for (final pin in [null, 'flight']) {
+      m.select(pin);
+      m.receive(
+        sample({
+          'phase': 2,
+          'mode': 'NAV',
+          'quantumActive': true,
+          'spool': 0,
+          'eta': 20,
+        })..['view'] = 'quantum',
       );
-      for (final pin in [null, 'flight', 'quantum']) {
-        m.select(pin);
-        m.receive(
-          sample({
-            'phase': 2,
-            'mode': 'NAV',
-            'quantumActive': true,
-            'spool': 0,
-            'eta': 20,
-          })..['view'] = 'quantum',
-        );
-        await tester.pump();
-        expect(m.station, pin ?? 'flight');
-        expect(find.text('量子启动'), findsOneWidget);
-        expect(find.text('引擎启动'), findsOneWidget);
-        expect(find.text('距抵达'), findsNothing);
-        expect(find.text('00:00:20'), findsNothing);
-        m.receive(sample({'quantumActive': true, 'spool': 100}));
-        await tester.pump();
-        expect(find.text('量子启动'), findsOneWidget);
-        m.receive(sample({'phase': 2, 'mode': 'SCM', 'quantumActive': false}));
-        await tester.pump();
-        expect(find.text('量子启动'), findsNothing);
-      }
-    },
-  );
+      await tester.pump();
+      expect(m.station, pin ?? 'flight');
+      expect(find.text('量子启动'), findsOneWidget);
+      expect(find.text('引擎启动'), findsOneWidget);
+      expect(find.text('距抵达'), findsNothing);
+      expect(find.text('00:00:20'), findsNothing);
+      m.receive(sample({'quantumActive': true, 'spool': 100}));
+      await tester.pump();
+      expect(find.text('量子启动'), findsOneWidget);
+      m.receive(sample({'phase': 2, 'mode': 'SCM', 'quantumActive': false}));
+      await tester.pump();
+      expect(find.text('量子启动'), findsNothing);
+    }
+  });
   testWidgets('R5 quantum: only genuine completion shows 100%, no early ETA', (
     tester,
   ) async {
@@ -139,7 +220,7 @@ void main() {
         home: Panel(model: m, remote: true, onSettings: () {}),
       ),
     );
-    for (final station in ['flight', 'quantum']) {
+    for (final station in [null, 'flight']) {
       m.select(station);
       for (final (target, drive, progress, note) in [
         (99.67, 100, '99%', '引擎已就绪 · 目标校准中'),
@@ -213,15 +294,21 @@ void main() {
         ),
       );
       for (final (seat, reason, next) in [
-        ({'movement': 1, 'seated': false}, '步行', 'life'),
+        ({'movement': 1, 'seated': false}, '步行', 'flight'),
         ({'seated': true, 'turret': true}, '炮塔', 'combat'),
         ({'seated': true, 'role': 2}, '炮塔', 'combat'),
-        ({'down': true}, '倒地', 'life'),
+        ({'down': true}, '倒地', 'flight'),
       ]) {
         m.select('flight');
         m.receive(sample({'speed': 728, 'pilot': false, ...seat}));
         await tester.pump();
         expect(m.pinned, 'flight');
+        if (next == 'flight') {
+          expect(find.text('个人状态'), findsOneWidget);
+          expect(find.text('推进储备'), findsNothing);
+          expect(find.byTooltip('自定义操控台'), findsNothing);
+          continue;
+        }
         expect(find.text('$reason · 无驾驶仪表'), findsOneWidget);
         expect(find.text('推进储备'), findsNothing);
         expect(find.text('728'), findsNothing);
@@ -302,37 +389,6 @@ void main() {
       model.receive(sample({'approach': true, 'key': 'another'}));
       await tester.pump();
       expect(find.text('查看护盾'), findsOneWidget);
-    },
-  );
-  testWidgets(
-    'R5 strip editing is local, bounded, and never sends a game action',
-    (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1280, 800);
-      addTearDown(tester.view.reset);
-      final left = ScreenModel()
-        ..setMotion(false)
-        ..receive(sample());
-      final other = ScreenModel();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Panel(model: left, remote: false, onSettings: () {}),
-        ),
-      );
-      await tester.tap(find.byTooltip('自定义状态栏'));
-      await tester.pumpAndSettle();
-      final limit = find.widgetWithText(FilterChip, '速度限制');
-      expect(tester.widget<FilterChip>(limit).onSelected, isNull);
-      await tester.tap(find.widgetWithText(FilterChip, '起落架'));
-      await tester.pumpAndSettle();
-      await tester.tap(limit);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('保存布局'));
-      await tester.pumpAndSettle();
-      expect(left.slots.last, 'limit');
-      expect(left.slots, hasLength(8));
-      expect(other.slots.first, 'gear');
-      expect(find.text('速度限制'), findsOneWidget);
     },
   );
   for (final size in [

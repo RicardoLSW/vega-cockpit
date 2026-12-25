@@ -61,7 +61,7 @@ void main() {
   File('assets/sc-notice.txt').writeAsStringSync(license.toString());
   File('../desktop/src-tauri/sdk-5.0.4/LICENSE')
       .copySync('assets/SDK-LICENSE.txt');
-  // Action names, categories and protected ids for 07. This is display help
+  // Action names, categories and protected ids for the cockpit dock. This is display help
   // only; Games Telemetry Actions always remains the source of the roster.
   final catalog = RegExp(
     r'<script id="catalog" type="application/json">([\s\S]*?)</script>',

@@ -1,6 +1,6 @@
 //! SC 5.0.4 session reducer. No timers, window handles, storage or game calls.
 //! Keep optional parent messages optional: a missing ship is not a zero-speed ship.
-use crate::{archive::Recording, telemetry::v1::*};
+use crate::telemetry::v1::*;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -66,6 +66,12 @@ struct State {
 
 fn finite(n: f32) -> Option<f64> {
     n.is_finite().then_some(n.into())
+}
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
 }
 fn altitude(n: f32) -> Option<f64> {
     finite(n).filter(|v| v.abs() < 1_000_000.)
@@ -281,15 +287,6 @@ impl State {
     }
 }
 
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Stats {
-    max_speed: Option<f64>,
-    peak: Option<f64>,
-    missiles: u64,
-    uec: Option<String>,
-}
-
 #[derive(Clone, Serialize)]
 pub struct Notice {
     time: i64,
@@ -306,9 +303,7 @@ pub struct Snapshot {
     alarms: Vec<String>,
     view: &'static str,
     pub status: &'static str,
-    stats: Stats,
-    history: Vec<Value>,
-    incident: Vec<Value>,
+    // Live event tail for the legacy desktop view; never persisted or replayed.
     log: Vec<Value>,
     dropped: usize,
 }
@@ -324,9 +319,6 @@ struct Continuity {
     injury: Option<Injury>,
     cooldown: HashMap<String, i64>,
     last_quantum: Option<i64>,
-    incident_until: Option<i64>,
-    ship_break: bool,
-    heart_break: bool,
     recovered_at: Option<i64>,
 }
 pub struct Session {
@@ -342,9 +334,6 @@ impl Default for Session {
                 notices: vec![],
                 view: "perf",
                 status: "connecting",
-                stats: Stats::default(),
-                history: vec![],
-                incident: vec![],
                 log: vec![],
                 dropped: 0,
             },
@@ -395,23 +384,12 @@ impl Snapshot {
     }
     pub fn record(&mut self, kind: &str, text: &str) {
         let id = self.log.len() + self.dropped + 1;
-        let time = self.state.time.unwrap_or_else(crate::archive::now_ms);
+        let time = self.state.time.unwrap_or_else(now_ms);
         self.log
             .insert(0, json!({"id":id,"kind":kind,"text":text,"time":time}));
         if self.log.len() > 100 {
             self.log.pop();
             self.dropped += 1;
-        }
-    }
-    pub fn recording(&self, id: i64) -> Recording {
-        Recording {
-            id,
-            simulated: false,
-            stats: json!(self.stats),
-            history: self.history.clone(),
-            incident: self.incident.clone(),
-            log: self.log.clone(),
-            dropped: self.dropped,
         }
     }
     pub fn public_input(&self) -> Value {
@@ -433,14 +411,6 @@ pub fn connection(status: &str) -> &'static str {
 }
 
 impl Session {
-    pub fn has_samples(&self) -> bool {
-        !self.snapshot.history.is_empty()
-    }
-    pub fn new_segment(&mut self) {
-        let scene = self.snapshot.state.scene.wrapping_add(1);
-        *self = Self::default();
-        self.snapshot.state.scene = scene;
-    }
     pub fn disconnect(&mut self) {
         self.track = Continuity::default();
         let scene = self.snapshot.state.scene.wrapping_add(1);
@@ -450,7 +420,7 @@ impl Session {
         self.snapshot.notices.clear();
         self.snapshot.view = "perf";
     }
-    // True when a new bounded black-box sample is ready. Never sample a status heartbeat.
+    // True when the frame had a newer sequence and advanced the live state.
     pub fn accept(&mut self, raw: &TelemetryStreamResponse) -> bool {
         self.snapshot.notices.clear();
         let Some(header) = &raw.header else {
@@ -478,14 +448,13 @@ impl Session {
             .time
             .map(|p| time.saturating_sub(p))
             .filter(|dt| !gap && (1..=2000).contains(dt));
-        let was_injured = t.injury.is_some();
         let changed = actor_events(snap, t, raw, elapsed);
         let s = &mut snap.state;
         // Details are sent once per revision, not on every seat/life event.
         if s.revision.is_some() && s.revision == prev.revision && s.contract.is_none() {
             s.contract = prev.contract.clone();
         }
-        // A gap breaks sample continuity, not the scene or its event queue.
+        // A gap breaks continuity, not the scene or its event queue.
         // A local read can coalesce a leave/enter pair with identical seat labels.
         let boundary = changed
             || s.game != prev.game
@@ -500,21 +469,12 @@ impl Session {
         if !same {
             t.last_quantum = None;
         }
-        let defense = snap
-            .stats
-            .update(s, &prev, elapsed.is_some() && !changed, same);
+        let defense = defense_events(&prev, s, same);
         t.update_shield_pause(s, time);
-        if s.missile == Some(true) && (!same || prev.missile != Some(true)) {
-            snap.stats.missiles += 1;
-        }
         let alarms = alerts(s, &prev, same);
         let defend = s.missile == Some(true) || s.faces.iter().any(|f| f.low);
         s.approach = s.landing() && !defend;
         snap.view = s.station(raw.actor.is_some(), defend);
-        t.ship_break |= !same;
-        t.heart_break |= elapsed.is_none() || s.heart.is_none() || prev.heart.is_none();
-        let incident =
-            (s.down && !was_injured) || (same && s.hull == Some(0.) && prev.hull > Some(0.));
         let touchdown = same && s.pilot && prev.landed == Some(false) && s.landed == Some(true);
         for event in defense {
             snap.notify(time, &event, false);
@@ -531,54 +491,29 @@ impl Session {
             t.cooldown.insert(text.clone(), time.saturating_add(8000));
         }
         snap.alarms = alarms;
-        t.sample(snap, time, incident)
+        true
     }
 }
 
-impl Stats {
-    fn update(
-        &mut self,
-        s: &State,
-        prev: &State,
-        continuous_actor: bool,
-        same: bool,
-    ) -> Vec<String> {
-        if continuous_actor {
-            if let (Some(now), Some(before)) = (&s.uec, &prev.uec) {
-                let balance = |n: &str| n.parse::<i128>().unwrap_or_default();
-                self.uec = Some(
-                    (self.uec.as_deref().map_or(0, balance) + balance(now) - balance(before))
-                        .to_string(),
-                );
-            }
-        }
-        if s.pilot && s.landed == Some(false) {
-            if s.speed > self.max_speed {
-                self.max_speed = s.speed;
-            }
-            if s.g > self.peak {
-                self.peak = s.g;
-            }
-        }
-        let mut defense = vec![];
-        if same {
-            for (name, before, now) in [
-                ("诱饵弹", prev.decoy, s.decoy),
-                ("噪声场", prev.noise, s.noise),
-            ] {
-                if let Some((a, b)) = before.zip(now) {
-                    let used = a.saturating_sub(b);
-                    if used > 0 {
-                        defense.push(format!("{name} 减少 {used} · 余 {b}"));
-                    }
+fn defense_events(prev: &State, s: &State, same: bool) -> Vec<String> {
+    let mut defense = vec![];
+    if same {
+        for (name, before, now) in [
+            ("诱饵弹", prev.decoy, s.decoy),
+            ("噪声场", prev.noise, s.noise),
+        ] {
+            if let Some((a, b)) = before.zip(now) {
+                let used = a.saturating_sub(b);
+                if used > 0 {
+                    defense.push(format!("{name} 减少 {used} · 余 {b}"));
                 }
             }
-            if let Some((a, b)) = prev.hull.zip(s.hull).filter(|(a, b)| a > b) {
-                defense.push(format!("舰体下降 {:.1} 个百分点", a - b));
-            }
         }
-        defense
+        if let Some((a, b)) = prev.hull.zip(s.hull).filter(|(a, b)| a > b) {
+            defense.push(format!("舰体下降 {:.1} 个百分点", a - b));
+        }
     }
+    defense
 }
 
 impl Continuity {
@@ -592,48 +527,6 @@ impl Continuity {
                 .last_quantum
                 .is_some_and(|p| time.saturating_sub(p) <= 1000);
         }
-    }
-    fn sample(&mut self, snap: &mut Snapshot, time: i64, incident: bool) -> bool {
-        if incident {
-            snap.incident = snap
-                .history
-                .iter()
-                .filter(|point| {
-                    point["time"]
-                        .as_i64()
-                        .is_some_and(|at| (time.saturating_sub(60000)..time).contains(&at))
-                })
-                .cloned()
-                .collect();
-            self.incident_until = Some(time.saturating_add(10000));
-            snap.record("系统", "事故片段 · 保留此前约 60 秒及随后 10 秒");
-        }
-        if !incident
-            && snap
-                .history
-                .last()
-                .and_then(|p| p["time"].as_i64())
-                .is_some_and(|last| (0..1000).contains(&time.saturating_sub(last)))
-        {
-            return false;
-        }
-        let s = &snap.state;
-        let point = json!({
-            "time": time, "speed": s.speed, "g": s.g, "radar": s.radar, "vertical": s.vertical,
-            "landed": s.landed, "gear": s.gear, "altitude": s.altitude, "shield": s.shield,
-            "hull": s.hull, "heart": s.heart, "faces": s.faces, "alarms": snap.alarms,
-            "break": self.ship_break, "heartBreak": self.heart_break,
-        });
-        self.ship_break = false;
-        self.heart_break = false;
-        if self.incident_until.is_some_and(|until| time <= until) && snap.incident.len() < 72 {
-            snap.incident.push(point.clone());
-        }
-        snap.history.push(point);
-        if snap.history.len() > 61 {
-            snap.history.remove(0);
-        }
-        true
     }
 }
 
@@ -975,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn live_and_archive_omit_sample_estimates() {
+    fn live_packet_omits_archive_and_derived_estimates() {
         let mut session = Session::default();
         for i in 1..=3 {
             session.accept(&sample(i));
@@ -983,14 +876,11 @@ mod tests {
         let packet = session.snapshot.public_input();
         assert!(packet.get("trip").is_none());
         assert!(packet["state"].get("recovery").is_none());
-        let stats = session.snapshot.recording(1).stats;
-        for key in [
-            "distance", "online", "flight", "legs", "hydrogen", "quantum", "decoy", "noise",
-        ] {
-            assert!(stats.get(key).is_none(), "{key}");
+        let full = serde_json::to_value(&session.snapshot).unwrap();
+        for key in ["history", "incident", "stats", "trip", "recovery"] {
+            assert!(full.get(key).is_none(), "{key}");
+            assert!(full["state"].get(key).is_none(), "{key}");
         }
-        assert_eq!(stats["maxSpeed"], 100.);
-        assert_eq!(stats["uec"], "2");
     }
 
     #[test]
@@ -1039,7 +929,9 @@ mod tests {
         let snap = &session.snapshot;
         assert_eq!(snap.alarms, ["近地下降过快", "后盾过低", "诱饵弹余量低"]);
         assert_eq!(snap.view, "combat");
-        assert_eq!(snap.stats.uec.as_deref(), Some("1"));
+        assert!(snap.log.iter().any(|e| e["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("诱饵弹 减少"))));
         assert!(snap.state.altitude.is_none());
         assert_eq!(snap.state.contract.as_ref().unwrap().title, "任务");
         assert_eq!(snap.state.display["switches"]["coupled"], true);
@@ -1059,10 +951,13 @@ mod tests {
         session.accept(&landing);
         assert!(session.snapshot.state.faces[1].low);
         assert!(session.snapshot.log.iter().any(|e| e["kind"] == "着陆"));
-        assert_eq!(session.snapshot.incident.len(), 2);
+        assert!(!session
+            .snapshot
+            .log
+            .iter()
+            .any(|e| e["text"].as_str().is_some_and(|t| t.contains("事故片段"))));
         session.accept(&sample(6));
         assert!(session.snapshot.alarms.is_empty());
-        assert_eq!(session.snapshot.history.last().unwrap()["break"], true);
         let mut menu = sample(7);
         menu.game.as_mut().unwrap().state = 1;
         session.accept(&menu);
@@ -1129,7 +1024,6 @@ mod tests {
             session.accept(&sample(n));
             session.snapshot.record("测试", "合成");
         }
-        assert_eq!(session.snapshot.history.len(), 61);
         assert_eq!(session.snapshot.log.len(), 100);
         assert!(session.snapshot.dropped >= 40);
         assert!(session

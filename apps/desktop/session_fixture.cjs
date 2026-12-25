@@ -126,6 +126,23 @@ function referenceSession(Vega) {
   const delta = (a, b) => (a == null || b == null ? null : Math.max(0, a - b));
   const add = (a, b) => (b == null ? a : (a ?? 0) + b);
   class Session extends Vega.Session {
+    constructor() {
+      super();
+      this.stats = {
+        online: 0,
+        flight: 0,
+        distance: null,
+        maxSpeed: null,
+        peak: null,
+        hydrogen: null,
+        quantum: null,
+        missiles: 0,
+        decoy: null,
+        noise: null,
+        uec: null,
+        legs: [],
+      };
+    }
     disconnect() {
       this.state = normalize({});
       this.injury = null;

@@ -145,7 +145,7 @@ class PipeHost implements LocalHost {
     try {
       if (!_closed) await request('quit').timeout(const Duration(seconds: 5));
     } on Object {
-      // EOF also requests graceful shutdown, including the final recording.
+      // EOF also requests graceful shutdown.
     } finally {
       _closed = true;
       // Do not wait for the child to exit with a paused stdout subscription.

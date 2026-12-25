@@ -130,23 +130,13 @@ void main() {
         in <(Json, List<String>, String, String)>[
           (
             {'movement': 1, 'seated': false},
-            ['combat', 'engineering', 'quantum'],
-            'life',
+            ['combat', 'engineering'],
+            'flight',
             '查看当前场景',
           ),
-          (
-            {'down': true},
-            ['combat', 'engineering', 'quantum'],
-            'life',
-            '查看当前场景',
-          ),
-          ({'role': 2}, ['engineering', 'quantum'], 'combat', '查看当前场景'),
-          (
-            {'game': 1},
-            ['combat', 'engineering', 'quantum', 'mission', 'life'],
-            'perf',
-            '查看性能',
-          ),
+          ({'down': true}, ['combat', 'engineering'], 'flight', '查看当前场景'),
+          ({'role': 2}, ['engineering'], 'combat', '查看当前场景'),
+          ({'game': 1}, ['combat', 'engineering', 'flight'], 'perf', '查看性能'),
         ]) {
       for (final id in ids) {
         m.select(id);
@@ -173,17 +163,17 @@ void main() {
       for (final (alarm, station, visible) in [
         ('诱饵弹余量低', 'combat', '诱饵弹'),
         ('武器系统未供电', 'engineering', '03  武器'),
-        ('血氧过低', 'life', '血氧'),
-        ('量子航行即将抵达', 'quantum', '距抵达'),
+        ('血氧过低', 'flight', '血氧'),
+        ('量子航行即将抵达', 'flight', '距抵达'),
         ('近地下降过快', 'flight', '进近辅助'),
         ('后盾过低', 'combat', '舰体与护盾'),
         ('导弹来袭，请采取对抗措施', 'combat', '来袭导弹'),
       ]) {
-        m.select('mission');
+        m.select('perf');
         m.receive(
           packet(1, {
-              'phase': station == 'quantum' ? 4 : 2,
-              'approach': station == 'flight',
+              'phase': alarm == '量子航行即将抵达' ? 4 : 2,
+              'approach': alarm == '近地下降过快',
               'decoy': 3,
               'power': {'weapons': false},
             })
@@ -191,7 +181,7 @@ void main() {
             ..['alarms'] = [alarm],
         );
         await tester.pumpAndSettle();
-        expect(m.station, 'mission');
+        expect(m.station, 'perf');
         await open(tester, '查看 ›');
         expect(m.station, station, reason: alarm);
         expect(find.text(visible), findsWidgets);
@@ -209,7 +199,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await open(tester, '查看 ›');
-      expect(m.station, 'life');
+      expect(m.station, 'flight');
     },
   );
   for (final size in const [Size(390, 844), Size(800, 680), Size(1280, 800)]) {
@@ -223,7 +213,7 @@ void main() {
         {'role': 1, 'pilot': true},
       ]) {
         final pilot = seat['pilot'] == true;
-        m.select(seat['turret'] == true ? 'combat' : 'mission');
+        m.select(seat['turret'] == true ? 'combat' : 'perf');
         m.receive(
           packet(2, {
             ...seat,
@@ -271,7 +261,7 @@ void main() {
     expect(find.text('武器编组').hitTestable(), findsOneWidget);
   });
   testWidgets(
-    'R5 C: stock shares the first row, zero is not missing, 07 is navigation only',
+    'R5 C: stock shares the first row, zero is not missing, cockpit shortcut only navigates',
     (tester) async {
       final m = await cockpit(tester, size: const Size(390, 844));
       m.receive(packet(0)..['alarms'] = ['诱饵弹余量低']);
@@ -285,8 +275,8 @@ void main() {
       expect(find.text('0').hitTestable(), findsWidgets);
       expect(find.text('—').hitTestable(), findsWidgets);
       expect(find.text('余量低'), findsOneWidget);
-      await open(tester, '查看动作清单');
-      expect(m.station, 'deck');
+      await open(tester, '前往驾驶舱操控');
+      expect(m.station, 'flight');
       expect(m.pending, isFalse);
     },
   );
@@ -322,25 +312,30 @@ void main() {
     },
   );
   testWidgets(
-    'R5 E: contract survives travel, clears on revision, and links out of 04/06',
+    'contract survives travel and stays visible on foot until revision changes',
     (tester) async {
       final m = await cockpit(tester);
-      for (final station in ['quantum', 'life']) {
-        m.select(station);
+      m.select('flight');
+      for (final seated in [true, false]) {
         for (final phase in [3, 4, 5]) {
           m.receive(
             packet(phase, {
               'phase': phase,
               'eta': 18,
-              'seated': station == 'quantum',
-              'movement': station == 'life' ? 1 : 3,
+              'seated': seated,
+              'movement': seated ? 3 : 1,
             }),
           );
           await tester.pumpAndSettle();
-          for (final text in ['合成运输', '收集样本', '已完成 0 / 3', '测试辖区']) {
+          for (final text in [
+            '合成运输',
+            '收集样本',
+            '已完成 0 / 3',
+            if (!seated) '测试辖区',
+          ]) {
             expect(find.text(text), findsOneWidget);
           }
-          if (station == 'life') {
+          if (!seated) {
             expect(find.text('禁火区'), findsOneWidget);
             expect(
               tester.getTopLeft(find.textContaining('不可呼吸').first).dy,
@@ -352,13 +347,7 @@ void main() {
         await tester.pump();
         expect(find.text('合成运输'), findsNothing);
         expect(find.text('等待任务详情'), findsOneWidget);
-        await open(tester, '追踪任务');
-        expect(m.station, 'mission');
       }
-      m.select('quantum');
-      m.receive(packet(7));
-      await tester.pump();
-      await open(tester, '回到综合驾驶舱');
       expect(m.station, 'flight');
     },
   );
@@ -366,20 +355,15 @@ void main() {
     'R5 P2: separate visible completion, sampled BPM and game ping from the link',
     (tester) async {
       final m = await cockpit(tester);
-      final p = packet(0, {
-        'seat': 'Pilot',
-        'movement': 3,
-        'player': 'private-test',
-      });
+      final p = packet(0, {});
       p['state']['contract'].remove('ends_at_unix_ms');
-      m.select('mission');
+      m.select('flight');
       m.receive(p);
       await tester.pump();
-      for (final text in ['已完成 0 / 3', '当前目标', '无时限', 'Pilot', '驾驶员']) {
+      for (final text in ['已完成 0 / 3', '当前目标', '无时限']) {
         expect(find.text(text), findsWidgets);
       }
-      expect(find.text('private-test'), findsOneWidget);
-      m.select('life');
+      m.receive(packet(1, {'seated': false, 'movement': 1}));
       await tester.pump();
       expect(find.textContaining('最近采样'), findsOneWidget);
       m.select('perf');
@@ -496,7 +480,7 @@ void main() {
     },
   );
   test('two screens share only incoming state, samples bound memory and preserve gaps', () {
-    final a = ScreenModel()..select('life'), b = ScreenModel();
+    final a = ScreenModel()..select('flight'), b = ScreenModel();
     addTearDown(a.dispose);
     addTearDown(b.dispose);
     for (int i = 0; i < 80; i++) {
@@ -507,7 +491,7 @@ void main() {
       a.receive(p);
       b.receive(p);
     }
-    expect(a.station, 'life');
+    expect(a.station, 'flight');
     expect(b.station, 'combat');
     expect(a.live.pulse.length, 60);
     expect(a.live.pulse.elementAt(58).bpm, isNull);
@@ -541,15 +525,15 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('circuit-1')));
       await tester.pump();
       expect(find.textContaining('02  引擎'), findsOneWidget);
-      m.select('life');
-      m.receive(packet(1));
-      m.receive(packet(2));
+      m.select('flight');
+      m.receive(packet(1, {'seated': false}));
+      m.receive(packet(2, {'seated': false}));
       await tester.pumpAndSettle();
       await tester.tap(find.text('样本表'));
       await tester.pump();
       tester.widget<Slider>(find.byType(Slider)).onChanged!(0);
       await tester.pump();
-      m.receive(packet(3));
+      m.receive(packet(3, {'seated': false}));
       await tester.pump();
       expect(find.textContaining('检查　'), findsOneWidget);
       expect(find.textContaining('›  '), findsWidgets);
@@ -558,7 +542,7 @@ void main() {
       await tester.tap(find.text('回到实时'));
       await tester.pump();
       expect(find.textContaining('   83 BPM'), findsWidgets);
-      m.receive(packet(4, {'seated': false, 'heart': null}));
+      m.receive(packet(4, {'seated': false, 'heart': null, 'scene': 2}));
       await tester.pump();
       expect(find.textContaining('等待心率样本'), findsOneWidget);
     },
@@ -577,14 +561,7 @@ void main() {
         ),
       );
       int i = 0;
-      for (final station in [
-        'combat',
-        'engineering',
-        'quantum',
-        'mission',
-        'life',
-        'perf',
-      ]) {
+      for (final station in stations.keys) {
         m.select(station);
         final samples = <int>[];
         for (int j = 0; j < 110; j++, i++) {
@@ -636,9 +613,7 @@ void main() {
               '低盾判断已暂停',
             ],
             'engineering': ['已供电 / 已知', '严重 · 闪烁', '阻力 / 阻尼'],
-            'quantum': ['目标校准', '引擎启动', '边界星', '量子燃料'],
-            'mission': ['测试委托方', '收集样本', '测试辖区', '本地截止'],
-            'life': ['心率趋势', '不可呼吸', '0.00 atm', '-12.0 °C'],
+            'flight': ['目标校准', '引擎启动', '边界星', '量子燃料', '收集样本', '本地截止', '血氧'],
             'perf': [
               '2.5 ms',
               '0.00%',
@@ -662,7 +637,7 @@ void main() {
             expect(find.textContaining('距截止'), findsNothing);
             expect(find.textContaining('推算'), findsNothing);
             expect(find.textContaining('估算'), findsNothing);
-            if (entry.key == 'life' || entry.key == 'mission') {
+            if (entry.key == 'flight') {
               expect(
                 find.textContaining('9,007,199,254,740,993'),
                 findsWidgets,
@@ -691,7 +666,7 @@ void main() {
       m.receive(packet(2, {'key': 'B', 'weapons': [], 'faces': []}));
       await tester.pump();
       expect(find.textContaining('诱饵弹 减少'), findsNothing);
-      m.select('quantum');
+      m.select('flight');
       m.receive(
         packet(3, {'phase': 4, 'eta': 0, 'remaining': 0})..['trip'] = 0,
       );
@@ -703,12 +678,12 @@ void main() {
       m.receive(packet(3, {'shieldPaused': false, 'recovery': 1.5}));
       await tester.pump();
       expect(find.textContaining('总盾变化'), findsNothing);
-      m.select('quantum');
+      m.select('flight');
       m.receive(packet(4, {'phase': 5, 'eta': 102}));
       await tester.pump();
       expect(find.text('00:01:42'), findsNothing);
       expect(find.textContaining('冷却'), findsWidgets);
-      m.select('mission');
+      m.select('flight');
       m.receive(packet(5, {'contract': null, 'tracking': true}));
       await tester.pump();
       expect(find.textContaining('等待任务详情'), findsOneWidget);

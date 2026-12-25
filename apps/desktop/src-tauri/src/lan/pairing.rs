@@ -46,8 +46,6 @@ pub(super) struct Device {
     #[serde(skip)]
     digest: Option<String>,
     #[serde(skip)]
-    pub history_slots: std::sync::Arc<tokio::sync::Semaphore>,
-    #[serde(skip)]
     pub screen: String,
     #[serde(skip)]
     pub stream: std::sync::Weak<Deck>,
@@ -185,7 +183,6 @@ impl Book {
             manual: false,
             remember: digest.is_some(),
             digest,
-            history_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
             screen: screen.unwrap_or_default().to_owned(),
             stream: Default::default(),
             label,
@@ -307,21 +304,12 @@ impl Book {
         let d = &mut self.devices[idx];
         let grant = action == "grant" && d.capable && !d.approved;
         let legacy = action == "approve" && !d.capable && !d.approved && !d.remember;
-        if !(grant || legacy || action == "assign" && d.approved)
-            || !(d.v3 && matches!(panel, "deck" | "archive")
-                || matches!(
-                    panel,
-                    "resume"
-                        | "follow"
-                        | "flight"
-                        | "combat"
-                        | "engineering"
-                        | "quantum"
-                        | "mission"
-                        | "life"
-                        | "perf"
-                ))
-        {
+        // Resume/follow are targeting modes, not additional stations.
+        let panel_ok = matches!(
+            panel,
+            "resume" | "follow" | "flight" | "combat" | "engineering" | "perf"
+        ) || (!d.v3 && matches!(panel, "quantum" | "mission" | "life"));
+        if !(grant || legacy || action == "assign" && d.approved) || !panel_ok {
             return Err("不可用的面板或操作");
         }
         // Explicit desktop confirmation binds all V3 stations to one device
@@ -367,7 +355,23 @@ mod tests {
         assert!(book.resume(&trust, "second", now).is_err());
         let id = book.cockpit(&key, now).unwrap().id;
         book.devices[0].capable = true;
+        for panel in ["archive", "deck", "quantum", "mission", "life"] {
+            assert!(book.change(&id, "grant", panel, now).is_err());
+        }
         book.change(&id, "grant", "resume", now).unwrap();
+        for panel in [
+            "flight",
+            "combat",
+            "engineering",
+            "perf",
+            "follow",
+            "resume",
+        ] {
+            book.change(&id, "assign", panel, now).unwrap();
+        }
+        for panel in ["archive", "deck", "quantum", "mission", "life"] {
+            assert!(book.change(&id, "assign", panel, now).is_err());
+        }
         let file = std::fs::read_dir(&dir)
             .unwrap()
             .next()

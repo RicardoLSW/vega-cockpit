@@ -153,68 +153,74 @@ class Wings {
   );
   Widget get power {
     final data = s['power'];
-    final powered = circuits.keys.where((k) => data?[k] == true).length;
-    final known = circuits.keys.where((k) => data?[k] is bool).length;
+    final generator = data?['shield_generators'];
+    final emitter = data?['shield_emitters'];
+    String state(Object? value) => switch (value) {
+      true => '已供电',
+      false => '未供电',
+      _ => '—',
+    };
+    // VehiclePowerState has two shield feeds but no quantum or tractor feed.
+    // Do not infer supply from shield %, fuel, an action ID or seat mode.
+    final shield = generator is bool && emitter is bool
+        ? (generator == emitter ? state(generator) : '部分供电')
+        : '—';
+    final quantum = switch ((s['phase'], s['indicators']?['qdrv'])) {
+      (1, _) || (_, 2) => '未供电',
+      (2 || 3 || 4 || 5, _) || (_, 1) => '已供电',
+      _ => '—',
+    };
+    final feeds = [
+      ('武器', 'weapons', state(data?['weapons'])),
+      ('引擎', 'engines', state(data?['engines'])),
+      ('护盾', 'combat', shield),
+      ('量子', 'drive', quantum),
+      ('雷达', 'ping', state(data?['sensors'])),
+      if (data?['tractor'] is bool) ('牵引', 'target', state(data['tractor'])),
+      ('生命维持', 'health', state(data?['life_support'])),
+      ('冷却', 'cool', state(data?['coolers'])),
+    ];
+    final known = feeds.where((f) => f.$3 != '—').length;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        cap(
-          'power',
-          '供电回路',
-          'engineering',
-          known == 9 ? '$powered 项供电' : '$known 项已知',
-        ),
+        cap('power', '供电回路', 'engineering', '$known / ${feeds.length} 已知'),
         SizedBox(height: gap),
-        for (int i = 0; i < 9; i += 3)
-          Row(
-            children: [
-              for (final entry in circuits.entries.skip(i).take(3))
-                Expanded(
-                  child: SizedBox(
-                    height: compact ? 53 : 68,
-                    child: Stack(
-                      alignment: Alignment.topCenter,
-                      children: [
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            glyph(entry.value.$2, compact ? 22 : 24, pale),
-                            SizedBox(height: compact ? 5 : 8),
-                            Flexible(child: fitted(entry.value.$1, 13, dim)),
-                          ],
-                        ),
-                        Positioned(
-                          right: 8,
-                          child: Semantics(
-                            label: switch (data?[entry.key]) {
-                              true => '已供电',
-                              false => '未供电',
-                              _ => '未知',
-                            },
-                            child: Text(
-                              switch (data?[entry.key]) {
-                                true => '✓',
-                                false => '!',
-                                _ => '—',
-                              },
-                              style: type(11, switch (data?[entry.key]) {
-                                true => good,
-                                false => danger,
-                                _ => dim,
-                              }),
-                            ),
-                          ),
-                        ),
-                      ],
+        for (final (label, icon, status) in feeds)
+          Tooltip(
+            message: switch (label) {
+              '护盾' => '发生器：${state(generator)} · 发射器：${state(emitter)}',
+              '量子' => '依据量子引擎阶段和指示灯判断',
+              '雷达' => '雷达与传感器阵列',
+              _ => '$label · $status',
+            },
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: compact ? 26 : 32),
+              child: Row(
+                spacing: 8,
+                children: [
+                  glyph(icon, compact ? 17 : 19, pale),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: fitted(label, 14),
                     ),
                   ),
-                ),
-            ],
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: fitted(status, 13, switch (status) {
+                        '已供电' => good,
+                        '未供电' => danger,
+                        '部分供电' => warn,
+                        _ => dim,
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        Text(
-          known == 9 && powered == 9 ? '✓ 已供电' : '✓ 已供电   ! 未供电   — 未知',
-          style: type(13, dim),
-        ),
       ],
     );
   }
@@ -235,11 +241,10 @@ class Wings {
       life,
     ],
   );
-  Widget get life => personal();
-  Widget personal({bool detail = false}) => Column(
+  Widget get life => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      cap('helmet', '个人状态', detail ? null : 'life'),
+      cap('helmet', '个人状态'),
       SizedBox(height: gap),
       for (final pair in [
         [('health', '生命', 'health'), ('oxygen', '血氧', 'oxygen')],
@@ -316,8 +321,8 @@ class Wings {
         ),
     ],
   );
-  Widget get mission => contract(showPath: true);
-  Widget contract({bool detail = false, bool showPath = false}) {
+  Widget get mission {
+    final detail = model.frame.unavailable != null;
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
@@ -351,33 +356,25 @@ class Wings {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        cap('navigate', '追踪任务', detail ? null : 'mission'),
+        cap('navigate', '追踪任务'),
         SizedBox(height: compact ? 4 : 9),
-        if (showPath)
-          Row(
-            children: [
-              glyph('location', 17),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  location == null || location.isEmpty ? '—' : location,
-                  style: type(14, dim),
-                  overflow: TextOverflow.ellipsis,
-                ),
+        Row(
+          children: [
+            glyph('location', 17),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                location == null || location.isEmpty ? '—' : location,
+                style: type(14, dim),
+                overflow: TextOverflow.ellipsis,
               ),
-            ],
-          ),
-        SizedBox(height: gap),
-        if (detail || showPath)
-          name
-        else
-          InkWell(
-            onTap: () => model.select('mission'),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Align(alignment: Alignment.centerLeft, child: name),
             ),
-          ),
+          ],
+        ),
+        SizedBox(height: gap),
+        name,
+        if (detail && task?['giver_name'] is String)
+          Text('委托方  ${task['giver_name']}', style: type(14, dim)),
         if (task != null) ...[
           SizedBox(height: compact ? 7 : 15),
           Text('已完成 $count', style: type(13, dim)),

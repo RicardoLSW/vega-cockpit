@@ -1,6 +1,6 @@
 //! Real mock gRPC → headless host → admitted HTTPS SSE client. No WebView or game.
 use super::*;
-use crate::{archive, host::Host as Cockpit, Selection};
+use crate::{host::Host as Cockpit, Selection};
 use sc_telemetry_mock::MockServer;
 use sc_telemetry_proto::v1::*;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -60,9 +60,8 @@ fn frame(sequence: u64, end: u64) -> TelemetryStreamResponse {
 
 async fn journey(seconds: u64) {
     let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    let host = Cockpit::new(None, Some(dir.clone()));
+    let host = Cockpit::new(None);
     assert!(host.lan.0.lock().unwrap().server.is_none());
-    assert!(host.record(true).is_err());
     let credentials = tls::prepare(Ipv4Addr::LOCALHOST, &dir).unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(credentials.public_root.clone().into()).unwrap();
@@ -99,7 +98,9 @@ async fn journey(seconds: u64) {
     .unwrap();
     assert_eq!(first["action_state"], "readonly");
     assert!(first.get("frames").is_none());
-    host.record(true).unwrap();
+    assert!(first.get("recording").is_none());
+    assert!(first["snapshot"].get("history").is_none());
+    assert!(first["snapshot"].get("stats").is_none());
     let server = start(Network::local(), credentials).await.unwrap();
     let addr = server.origin.strip_prefix("https://").unwrap().to_string();
     let hub = server.hub.clone();
@@ -170,8 +171,9 @@ async fn journey(seconds: u64) {
             for _ in 0..3 {
                 let restored = host.frames().await.unwrap();
                 assert_eq!(restored["received"], end);
-                assert_eq!(restored["snapshot"]["stats"]["missiles"], 1);
-                assert_eq!(restored["recording"], true);
+                assert!(restored.get("recording").is_none());
+                assert!(restored["snapshot"].get("stats").is_none());
+                assert!(restored["snapshot"].get("history").is_none());
             }
             assert_eq!(mock.counters().stream_opens, 1);
         }
@@ -203,32 +205,13 @@ async fn journey(seconds: u64) {
     .unwrap();
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
     assert!(host.frames().await.is_err());
-    let rows = serde_json::to_value(archive::access(&dir, "read", None).unwrap()).unwrap();
-    // The mock restarts its clock: the second subscription must not append
-    // to the first session's timeline, incident window or totals.
-    assert_eq!(rows.as_array().unwrap().len(), 2);
-    assert_eq!(rows[0]["stats"]["missiles"], 0);
-    assert_eq!(rows[0]["history"][0]["break"], true);
-    let history = rows[1]["history"].as_array().unwrap();
-    assert!(history.len() >= seconds as usize);
-    for pair in history.windows(2) {
-        assert_eq!(
-            pair[1]["time"].as_i64().unwrap() - pair[0]["time"].as_i64().unwrap(),
-            1000
-        );
-    }
-    let events: Vec<_> = rows[1]["log"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .rev()
-        .filter(|e| e["kind"] == "角色")
-        .map(|e| e["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(events, ["离开座位", "进入座位"]);
-    assert_eq!(rows[1]["stats"]["missiles"], 1);
+    // No black box exists: nothing may create or write a local SQLite file.
+    assert!(!dir.join("vega.sqlite3").exists());
+    assert!(!host.summary().contains("记录"));
     mock.shutdown().await;
-    std::fs::remove_dir_all(dir).unwrap();
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[tokio::test]

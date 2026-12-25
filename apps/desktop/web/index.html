@@ -98,7 +98,7 @@
       </div>
       <p class="linkNote">
         仅连接本机。确认游戏版本与 SDK
-        条款后再连接。切换连接会结束当前记录与共享。性能数据需单独开启 Game Telemetry Debug Info。
+        条款后再连接。切换连接会结束当前共享。性能数据需单独开启 Game Telemetry Debug Info。
       </p>
     </dialog>
     <dialog id="preferences" aria-labelledby="settingsTitle">
@@ -117,25 +117,18 @@
         </select></label
       >
       <button id="customizeFlight" aria-haspopup="dialog">自定义操控台状态栏</button>
-      <p>数字键 1 – 9 切换本屏，0 恢复跟随。可绑定到实体按键，仅在本窗口聚焦时生效。</p>
+      <p>数字键 1 – 8 切换本屏，0 恢复跟随。可绑定到实体按键，仅在本窗口聚焦时生效。</p>
       <section id="native" hidden>
         <h3>游戏遥测</h3>
         <button id="linkSettings">连接与诊断</button>
-        <p id="waiting">收到游戏遥测后才能开启副屏和记录。</p>
+        <p id="waiting">收到游戏遥测后才能开启副屏。</p>
         <h3>手机与平板</h3>
         <button id="manageDevices" aria-haspopup="dialog">设备管理 · 局域网副屏</button>
         <h3>本机浏览器副屏</h3>
         <p>仅回环地址。链接持有者可查看本会话的仪表和时间轴，不含口令。只在自己的设备和私有隧道内使用。</p>
         <button id="share">开启只读共享</button><input readonly id="url" aria-label="临时只读地址" hidden />
-        <h3>本机黑匣子</h3>
-        <p>
-          开启后每秒保存本次会话的统计和最近数据（包括开启前的缓冲）。最多 10 次，每次保留末尾 61 个采样点、100
-          个事件和最近一个事故片段。关闭不会删除已有记录。
-        </p>
-        <label><input type="checkbox" id="record" /> 开始记录至本机 SQLite</label>
-        <button id="purge">清空已保存记录…</button>
         <h3>后台运行</h3>
-        <p>Windows 关闭窗口后继续运行。退出会结束记录、断开遥测并撤销全部副屏授权。</p>
+        <p>Windows 关闭窗口后继续运行。退出会断开遥测并撤销全部副屏授权。</p>
         <button id="quit">退出 VEGA</button>
       </section>
       <details id="scNotice">
