@@ -32,7 +32,54 @@ void main() {
     }
   });
 
-  testWidgets('server, cockpit circuits and pinned controls survive resize', (
+  testWidgets('flight header uses only the current shard display name', (
+    tester,
+  ) async {
+    final screen = ScreenModel()..setMotion(false);
+    addTearDown(screen.dispose);
+    final longName = 'DEMO-' * 22;
+    void receive(String? name, {String status = 'connected'}) {
+      screen.receive(
+        sample({
+          'debug': {'shard_id': 'not-a-name', 'shard_name': name},
+        })..['status'] = status,
+      );
+    }
+
+    receive('  $longName  ');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: screen, remote: true, onSettings: () {}),
+      ),
+    );
+    expect(find.textContaining('片区'), findsOneWidget);
+    expect(find.textContaining('服务器'), findsNothing);
+    expect(find.byTooltip(longName), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text(longName)).overflow,
+      TextOverflow.ellipsis,
+    );
+    for (final value in [null, '', '   ']) {
+      receive(value);
+      await tester.pumpAndSettle();
+      final hint = find.byTooltip('未收到片区名称，请检查游戏 Debug Info');
+      expect(
+        find.descendant(of: hint, matching: find.text('—')),
+        findsOneWidget,
+      );
+      expect(find.text('not-a-name'), findsNothing);
+      expect(find.byTooltip(longName), findsNothing);
+    }
+    receive('  DEMO-07  ');
+    await tester.pumpAndSettle();
+    expect(find.text('DEMO-07'), findsOneWidget);
+    receive('DEMO-07', status: 'reconnecting');
+    await tester.pumpAndSettle();
+    expect(find.text('DEMO-07'), findsNothing);
+    expect(find.byTooltip('DEMO-07'), findsNothing);
+  });
+
+  testWidgets('shard, cockpit circuits and pinned controls survive resize', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
