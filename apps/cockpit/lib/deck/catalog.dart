@@ -62,8 +62,6 @@ const _actionMarks = {
   'v_invoke_ping': 'ping',
 };
 
-const _ejectName = 'v_eject';
-
 // Display hints only. Unknown categories keep the game's own text.
 const _categoryStyle = {
   'spaceship_movement': ('飞行操纵', 'flight'),
@@ -129,13 +127,14 @@ class MemoryDeckOrderStore implements DeckOrderStore {
 }
 
 class PrefsDeckOrderStore implements DeckOrderStore {
-  static const _prefix = 'vega.deck.order.v1.';
+  static const _prefix = 'vega.deck.keys.v2.';
 
   @override
   Future<List<String>?> read(String key) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return prefs.getStringList('$_prefix$key');
+      return prefs.getStringList('$_prefix$key') ??
+          prefs.getStringList('vega.deck.order.v1.$key');
     } catch (_) {
       return null;
     }
@@ -248,14 +247,11 @@ class DeckAction {
     required this.icon,
     required this.status,
     required this.active,
-    required this.feedbackLabel,
-    required this.feedbackText,
   });
 
   final String name, category, label, icon, status;
   final bool holdable, known, isProtected;
   final bool? active;
-  final String? feedbackLabel, feedbackText;
 
   bool get unknown => !known && !isProtected;
 
@@ -277,7 +273,6 @@ class DeckAction {
     final circuit = circuits.containsKey(field);
     final labels = switches[field];
     bool? active;
-    String? feedbackText;
     String status;
     if (isProtected) {
       status = '锁定 · 仅游戏内';
@@ -285,7 +280,6 @@ class DeckAction {
       status = '需核对';
     } else if (field == 'ping') {
       status = '单次';
-      feedbackText = '— 无对应状态';
     } else if (circuit || labels != null) {
       final values = state[circuit ? 'power' : 'switches'];
       final value = values is Json ? values[field] : null;
@@ -299,7 +293,6 @@ class DeckAction {
             ? (value ? '已供电' : '未供电')
             : (value ? labels!.$2 : labels!.$3);
       }
-      feedbackText = status;
     } else {
       status = holdable ? '轻触 / 保持' : '单次';
     }
@@ -313,21 +306,10 @@ class DeckAction {
       icon: icon,
       status: status,
       active: active,
-      feedbackLabel: feedbackLabel,
-      feedbackText: feedbackText,
     );
   }
 
   static String _iconFor(String name, String? field, String category) {
-    if (name == _ejectName) return 'eject';
-    if (_fallbackProtected.contains(name.toLowerCase())) {
-      return switch (name.toLowerCase()) {
-        'v_self_destruct' => 'warn',
-        'v_jettison_volatile_cargo' => 'ship',
-        'v_emergency_exit' => 'doors',
-        _ => 'lock',
-      };
-    }
     return _actionMarks[name] ??
         circuits[field]?.$2 ??
         (field != null && switches.containsKey(field)
@@ -351,7 +333,7 @@ class _DeckOrder {
     } catch (_) {
       saved = null;
     }
-    // Never overwrite a swap made while preferences were being read.
+    // Never overwrite a selection made while preferences were being read.
     _cache[key] ??= saved ?? [];
   }
 

@@ -123,8 +123,6 @@ void main() {
         id = device['id'];
         await local.manage('grant', id, 'flight');
         await waitFor(() => tablet.screen.frame.number('speed') != null);
-        await waitFor(() => tablet.screen.history == 'manage');
-        await local.screen.archive!({'mode': 'start'});
         local.visibility(false);
       });
       expect(tester.takeException(), isNull);
@@ -202,10 +200,8 @@ void main() {
           expect(find.textContaining('PROX'), findsOneWidget);
           expect(find.textContaining('阻力 / 阻尼'), findsOneWidget);
         }
-        if (name == 'combat' || name == 'life') {
-          tester.view.physicalSize = name == 'combat'
-              ? const Size(390, 844)
-              : const Size(800, 1280);
+        if (name == 'combat') {
+          tester.view.physicalSize = const Size(390, 844);
           await tester.pumpAndSettle();
           expect(tablet.screen.station, name);
           expect(find.textContaining(expected), findsWidgets);
@@ -217,7 +213,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await station('mission', '新巴贝奇物流中心');
+      expect(find.text('private-test-shard'), findsOneWidget);
       await station('perf', '6144 MiB');
       await scene((f) => f.mode == 'startup');
       expect(tablet.screen.station, 'flight');
@@ -235,7 +231,7 @@ void main() {
       expect(find.text('100%'), findsOneWidget);
       await capture('align');
       expect(tablet.screen.frame.state['shieldPaused'], isTrue);
-      await station('quantum', '弧光星');
+      expect(find.textContaining('弧光星'), findsOneWidget);
       await scene(
         (f) => f.mode == 'align' && f.progress('calibration') == null,
       );
@@ -248,23 +244,23 @@ void main() {
       expect(find.text('00:01:48'), findsOneWidget);
       await capture('travel');
       expect(tablet.screen.frame.state.containsKey('trip'), isFalse);
-      await station('life', '心率趋势');
+
       await scene((f) => f.state['phase'] == 5);
       expect(find.text('量子冷却'), findsOneWidget);
       await capture('cooldown');
-      await tester.tap(find.text('任务').last);
+      await tester.tap(find.text('性能').last);
       await tester.pumpAndSettle();
       expect(tablet.screen.frame.alarms, ['诱饵弹余量低']);
       expect(tablet.screen.frame.view, 'flight');
-      expect(tablet.screen.pinned, 'mission');
-      await capture('alert-on-05');
+      expect(tablet.screen.pinned, 'perf');
+      await capture('alert-on-perf');
       await tester.tap(find.text('查看 ›'));
       await tester.pumpAndSettle();
       expect(tablet.screen.station, 'combat');
       expect(find.text('余量低').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('查看动作清单'));
+      await tester.tap(find.text('前往驾驶舱操控'));
       await tester.pumpAndSettle();
-      expect(tablet.screen.station, 'deck');
+      expect(tablet.screen.station, 'flight');
       await tester.runAsync(() async {
         mock.stdin.writeln('counts');
         expect(await output.moveNext(), isTrue);
@@ -281,7 +277,7 @@ void main() {
       await tester.tap(find.text('驾驶舱'));
       await tester.pumpAndSettle();
       for (final (reason, station, file) in [
-        ('步行', 'life', 'foot'),
+        ('步行', 'flight', 'foot'),
         ('炮塔', 'combat', 'turret'),
       ]) {
         await scene((f) => f.unavailable?.reason == reason);
@@ -289,8 +285,12 @@ void main() {
         expect(tablet.screen.pinned, 'flight');
         expect(find.text('推进储备'), findsNothing);
         await capture(file);
-        await tester.tap(find.text('查看当前场景'));
-        await tester.pumpAndSettle();
+        if (station == 'flight') {
+          expect(find.text('心率趋势'), findsOneWidget);
+        } else {
+          await tester.tap(find.text('查看当前场景'));
+          await tester.pumpAndSettle();
+        }
         expect(tablet.screen.station, station);
         if (station == 'combat') expect(find.text('脉冲炮 · 左舷'), findsOneWidget);
         await tester.tap(find.text('工程').last);
@@ -306,18 +306,12 @@ void main() {
       }
       await scene((f) => f.state['game'] == 1);
       expect(find.text('查看性能'), findsOneWidget);
-      await tester.tap(find.text('生命').last);
-      await tester.pumpAndSettle();
-      expect(tablet.screen.pinned, 'life');
-      await capture('life-menu');
       await tester.tap(find.text('查看性能'));
       await tester.pumpAndSettle();
       expect(tablet.screen.station, 'perf');
-      await tester.tap(find.text('操控台').last);
+      await tester.tap(find.text('驾驶舱').last);
       await tester.pumpAndSettle();
       expect(tablet.screen.actions, isEmpty);
-      // The catalog loads independently of telemetry. The status strip can
-      // already say 外部灯光 while the actual key is still an unknown action.
       await tester.runAsync(DeckCatalog.load);
       await scene(
         (_) =>
@@ -339,73 +333,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tablet.screen.frame.state['switches']['lights'], isFalse);
       await capture('deck-receipt');
-      await tester.runAsync(() async {
-        final saved = await tablet.screen.archive!({'mode': 'stop'});
-        expect(saved['recording'], false);
-        expect(
-          (await tablet.screen.archive!({'mode': 'index'}))['ids'],
-          hasLength(1),
-        );
-        // Four visible journeys in this isolated test DB: check the exact
-        // deletion preview, cancel and prove no records were removed.
-        for (var i = 0; i < 3; i++) {
-          await tablet.screen.archive!({'mode': 'start'});
-          await tablet.screen.archive!({'mode': 'stop'});
-        }
-        // Route requests started during a fake-time widget build onto the
-        // same real IO zone as the SSE stream, without mocking responses.
-        final transport = tablet.screen.archive!;
-        final io = Zone.current;
-        tablet.screen.archive = (query) => io.run(() => transport(query));
-      });
-      // Pump the shipping station against the real TLS client. Fake frame time
-      // and the socket event loop run separately under the widget binding.
-      Future<void> see(String label) async {
-        final started = Stopwatch()..start();
-        while (find.text(label).evaluate().isEmpty &&
-            started.elapsed.inSeconds < 4) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 25)),
-          );
-          await tester.pump();
-        }
-        expect(find.text(label), findsWidgets);
-      }
-
-      await tester.tap(find.text('黑匣子').last);
-      await tester.pump();
-      await see('冻结回放');
-      await tester.tap(find.text('保留最近 3 条'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('保留 3 条可见航程，删除 1 条'), findsOneWidget);
-      await capture('archive-cleanup');
-      await tester.tap(find.text('取消'));
-      await tester.pump();
-      final picker = find.widgetWithText(TextButton, '查看存档');
-      final wait = Stopwatch()..start();
-      while (tester.widget<TextButton>(picker).onPressed == null &&
-          wait.elapsed.inSeconds < 4) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-        await tester.pump();
-      }
-      await tester.tap(picker);
-      await see('回放 4');
-      await tester.tap(find.text('回放 1'));
-      await see('历史回放');
-      await tester.pumpAndSettle();
-      await capture('archive-replay');
-      tester.view.physicalSize = const Size(800, 1280);
-      await tester.pumpAndSettle();
-      await capture('archive-portrait');
-      tester.view.physicalSize = const Size(360, 740);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('存档事件'));
-      await tester.pumpAndSettle();
-      expect(find.text('历史回放').hitTestable(), findsOneWidget);
-      expect(find.text('返回实时').hitTestable(), findsOneWidget);
-      await capture('archive-scrolled');
+      expect(find.text('黑匣子'), findsNothing);
       await tester.runAsync(() async {
         await local.manage('remove', id);
         await waitFor(() => tablet.remote!.ended);

@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import 'archive.dart';
 import 'deck.dart';
 import 'instruments.dart';
 import 'model.dart';
@@ -12,28 +11,8 @@ import 'status_strip.dart';
 import 'stations.dart';
 import 'wings.dart';
 
-const _icons = [
-  'flight',
-  'combat',
-  'power',
-  'quantum',
-  'navigate',
-  'health',
-  'deck',
-  'perf',
-  'log',
-];
-const _titles = [
-  '综合驾驶舱',
-  '战斗防御',
-  '舰船工程',
-  '量子航行',
-  '任务导航',
-  '生命维持',
-  '操控台',
-  '性能监控',
-  '航行日志',
-];
+const _icons = ['flight', 'combat', 'power', 'perf'];
+const _titles = ['综合驾驶舱', '战斗防御', '舰船工程', '性能监控'];
 
 bool _typing() {
   final focus = FocusManager.instance.primaryFocus;
@@ -58,15 +37,12 @@ class Panel extends StatelessWidget {
   final WindowActions? window;
   final DeckOrderStore? deckStore;
   @override
-  Widget build(BuildContext context) => _layout(
-    MediaQuery.sizeOf(context).height -
-        MediaQuery.viewPaddingOf(context).vertical,
-  );
-
-  Widget _layout(double safeHeight) => Scaffold(
+  Widget build(BuildContext context) => Scaffold(
+    // Only the editor dialog resizes for its keyboard, not the dock beneath.
+    resizeToAvoidBottomInset: false,
     body: CallbackShortcuts(
       bindings: {
-        for (int i = 0; i < 9; i++)
+        for (int i = 0; i < stations.length; i++)
           SingleActivator(
             LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
           ): () {
@@ -86,17 +62,15 @@ class Panel extends StatelessWidget {
                 model.motion && !MediaQuery.disableAnimationsOf(context);
             final alarm = frame.alarms.isNotEmpty;
             final id = model.station;
-            final bright = id == 'flight' || id == 'quantum';
+            final flying =
+                id == 'flight' &&
+                frame.state.isNotEmpty &&
+                frame.unavailable == null;
             return Stack(
               children: [
                 Sky(
-                  active: bright,
-                  moving:
-                      bright &&
-                      motion &&
-                      model.ambient &&
-                      !alarm &&
-                      frame.state.isNotEmpty,
+                  active: flying,
+                  moving: flying && motion && model.ambient && !alarm,
                   warp: frame.mode == 'travel',
                 ),
                 SafeArea(
@@ -140,10 +114,7 @@ class Panel extends StatelessWidget {
                                     tween: Tween(begin: 0, end: 1),
                                     builder: (_, v, child) =>
                                         Transform.translate(
-                                          offset: Offset(
-                                            id == 'deck' ? 0 : (1 - v) * 14,
-                                            0,
-                                          ),
+                                          offset: Offset((1 - v) * 14, 0),
                                           child: child,
                                         ),
                                     child: _Station(
@@ -151,15 +122,8 @@ class Panel extends StatelessWidget {
                                       remote,
                                       motion,
                                       constraints.maxHeight,
-                                      deckStore,
                                     ),
                                   );
-                                  // Station-owned scrolling keeps 07 receipts and the
-                                  // 09 replay bar outside the scrollable content.
-                                  if (id == 'archive' ||
-                                      id == 'deck' && frame.state.isNotEmpty) {
-                                    return content;
-                                  }
                                   return SingleChildScrollView(
                                     key: ValueKey((id, model.alarmVisit)),
                                     child: content,
@@ -168,16 +132,20 @@ class Panel extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (flying)
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(pad, 4, pad, 5),
+                              child: CockpitDeck(
+                                model: model,
+                                remote: remote,
+                                store: deckStore,
+                              ),
+                            ),
                           _Navigation(model, onSettings, pad),
                         ],
                       );
-                      // Keep 07's layout stable while the IME resizes the scroll
-                      // viewport. Only the real window / safe area sets breakpoints.
-                      final size = id == 'deck'
-                          ? Size(w, safeHeight)
-                          : box.biggest;
                       return MediaQuery(
-                        data: MediaQuery.of(safe).copyWith(size: size),
+                        data: MediaQuery.of(safe).copyWith(size: box.biggest),
                         child: content,
                       );
                     },
@@ -224,6 +192,28 @@ class _Header extends StatelessWidget {
         : w >= 1200
         ? w * .0145
         : 8.0;
+    final rawServer = s['debug']?['shard_name'];
+    final server = rawServer is String && rawServer.trim().isNotEmpty
+        ? rawServer.trim()
+        : '—';
+    final showServer = model.station == 'flight' && active;
+    final shard = Tooltip(
+      message: server == '—' ? '未收到服务器名称，请检查游戏 Debug Info' : server,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('服务器  ', style: type(phone ? 11 : 13, dim)),
+          Flexible(
+            child: Text(
+              server,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type(phone ? 12 : 14),
+            ),
+          ),
+        ],
+      ),
+    );
     final caption = Row(
       mainAxisSize: MainAxisSize.min,
       spacing: gap,
@@ -292,12 +282,35 @@ class _Header extends StatelessWidget {
                 builder: (_, box) {
                   final titleWidth = MediaQuery.textScalerOf(context)
                       .scale(w >= 816 ? 470 : 300);
-                  if (!phone && box.maxWidth >= titleWidth) {
-                    return caption;
-                  }
-                  return Align(
+                  final stacked = phone || box.maxWidth * .66 < titleWidth;
+                  final title = Align(
                     alignment: Alignment.centerLeft,
-                    child: FittedBox(fit: BoxFit.scaleDown, child: caption),
+                    child: !phone && box.maxWidth >= titleWidth
+                        ? caption
+                        : FittedBox(fit: BoxFit.scaleDown, child: caption),
+                  );
+                  if (!showServer) return title;
+                  if (stacked) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 3, child: title),
+                        Expanded(
+                          flex: 2,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: SizedBox(width: box.maxWidth, child: shard),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: title),
+                      SizedBox(width: box.maxWidth * .34, child: shard),
+                    ],
                   );
                 },
               ),
@@ -416,7 +429,7 @@ class _Navigation extends StatelessWidget {
     final size = MediaQuery.sizeOf(context), w = size.width;
     final phone = w <= 680, tablet = w > 680 && w < 1020;
     final compact = w >= 1020 && size.height < 850;
-    final columns = phone ? (w >= 600 && size.height <= 520 ? 10 : 5) : 9;
+    final columns = stations.length + (phone ? 1 : 0);
     return Material(
       color: const Color(0xf507111b),
       child: Padding(
@@ -451,7 +464,7 @@ class _Navigation extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           spacing: phone ? 2 : 5,
                           children: [
-                            if (i < 9)
+                            if (!phone)
                               Text(
                                 '0${i + 1}',
                                 style: type(
@@ -469,8 +482,9 @@ class _Navigation extends StatelessWidget {
                         return Semantics(
                           selected: active,
                           child: TextButton(
-                            onPressed: () =>
-                                i == 9 ? settings() : model.select(item.key),
+                            onPressed: () => item.key == 'settings'
+                                ? settings()
+                                : model.select(item.key),
                             style: TextButton.styleFrom(
                               padding: EdgeInsets.symmetric(
                                 horizontal: phone ? 0 : 3,
@@ -526,17 +540,10 @@ class _Navigation extends StatelessWidget {
 }
 
 class _Station extends StatelessWidget {
-  const _Station(
-    this.model,
-    this.remote,
-    this.motion,
-    this.height,
-    this.deckStore,
-  );
+  const _Station(this.model, this.remote, this.motion, this.height);
   final ScreenModel model;
   final bool remote, motion;
   final double height;
-  final DeckOrderStore? deckStore;
   @override
   Widget build(BuildContext context) {
     final f = model.frame;
@@ -545,17 +552,7 @@ class _Station extends StatelessWidget {
     final alarm = f.alarms.isNotEmpty && !phone;
     final compact = !phone && (tablet || size.height <= 850 || alarm);
     final wings = Wings(model, compact: compact, phone: phone);
-    final core = FlightInstrument(
-      f,
-      motion: motion,
-      remote: remote,
-      openQuantum: model.station == 'quantum'
-          ? null
-          : () => model.select('quantum'),
-    );
-    if (model.station == 'archive') {
-      return ArchiveStation(model, key: ValueKey(model.historyGeneration));
-    }
+    final core = FlightInstrument(f, motion: motion, remote: remote);
     if (f.state.isEmpty) {
       return ConstrainedBox(
         constraints: BoxConstraints(minHeight: height),
@@ -571,15 +568,6 @@ class _Station extends StatelessWidget {
             ],
           ),
         ),
-      );
-    }
-    if (model.station == 'deck') {
-      return DeckStation(
-        model: model,
-        remote: remote,
-        motion: motion,
-        height: height,
-        store: deckStore,
       );
     }
     if (f.unavailableFor(model.station) case final scene?) {
@@ -616,8 +604,8 @@ class _Station extends StatelessWidget {
         ),
       );
     }
-    if (model.station != 'flight') {
-      return LiveStation(wings, core, height, motion);
+    if (model.station != 'flight' || f.unavailable != null) {
+      return LiveStation(wings, motion);
     }
     final vertical = phone
         ? 7.0
@@ -635,7 +623,7 @@ class _Station extends StatelessWidget {
         : compact
         ? 10.0
         : (size.height * .019).clamp(12.0, 24.0);
-    final available = height - vertical * 2 - gap * 2 - 20 - (alarm ? 50 : 62);
+    final available = height - vertical * 2 - gap - 20;
     final coreMin = phone
         ? (f.mode == 'align' || f.mode == 'travel' ? 415.0 : 382.0)
         : 405.0;
@@ -695,7 +683,6 @@ class _Station extends StatelessWidget {
               },
             ),
           SizedBox(height: phone ? null : 20, child: Brief(f)),
-          StatusStrip(model),
         ],
       ),
     );

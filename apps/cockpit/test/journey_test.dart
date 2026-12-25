@@ -175,7 +175,8 @@ void main() {
       expect(find.textContaining('/v3/'), findsOneWidget);
       expect(find.textContaining('平板'), findsWidgets);
       expect(pipe.calls, isNot(contains('devices')));
-      expect(find.textContaining('管理黑匣子（含删除电脑存档）'), findsOneWidget);
+      expect(find.textContaining('可查看个人数据并手动操控'), findsOneWidget);
+      expect(find.textContaining('黑匣子'), findsNothing);
       await tap('确认配对');
       expect(pipe.decision, 'grant');
       pipe.capable = false;

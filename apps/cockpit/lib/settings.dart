@@ -5,12 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'archive.dart';
 import 'model.dart';
 import 'panel.dart';
 import 'remote.dart';
 import 'skyline.dart';
-import 'status_strip.dart';
 import 'update/sheet.dart';
 
 class Settings extends StatefulWidget {
@@ -125,30 +123,6 @@ class _SettingsState extends State<Settings> {
         });
       }, primary: true),
       if (link.saved) action('使用已保存的口令', () => link.connect()),
-      if (link.host != null)
-        _button(
-          '09 · 本机存档',
-          () => showDialog<void>(
-            context: context,
-            builder: (ctx) => Dialog.fullscreen(
-              child: Scaffold(
-                appBar: AppBar(title: const Text('09 · 本机存档')),
-                body: SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: ListenableBuilder(
-                      listenable: link.screen,
-                      builder: (_, _) => ArchiveStation(
-                        link.screen,
-                        key: ValueKey(link.screen.historyGeneration),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
     ] else ...[
       ListenableBuilder(
         listenable: link.screen,
@@ -165,9 +139,6 @@ class _SettingsState extends State<Settings> {
             Text('Local Only', style: type(13, dim).copyWith(letterSpacing: 1)),
           ],
         ),
-      ),
-      Wrap(
-        children: [_button('自定义状态栏', () => editStrip(context, link.screen))],
       ),
       Row(
         spacing: 8,
@@ -217,7 +188,7 @@ class _SettingsState extends State<Settings> {
         ),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('只连接我在可信网络的设备。新版配对后可查看身份、余额、犯罪等级和分片，手动操控并管理黑匣子。'),
+          title: const Text('只连接我在可信网络的设备。新版配对后可查看身份、余额、犯罪等级和分片，手动操控。'),
           value: confirmed,
           onChanged: (v) => setState(() => confirmed = v!),
         ),
@@ -374,7 +345,6 @@ class _SettingsState extends State<Settings> {
             ),
             if (link.remembered) Text('已记住 · 下次打开自动连接', style: type(14, good)),
           ]),
-          _button('自定义状态栏', () => editStrip(context, link.screen)),
         ] else if (remote.restoring || link.remembered)
           Text('正在自动连接 ${remote.origin.host}', style: type(16, dim))
         else ...[
@@ -571,7 +541,7 @@ class _SettingsState extends State<Settings> {
                         ),
                       ),
                     Text(
-                      '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。新版配对后可手动操控并管理黑匣子。',
+                      '— 表示缺失；百分比由主机归一，进近、告警与跟随为应用判断。新版配对后可手动操控。',
                       style: type(13, dim),
                     ),
                     Align(
@@ -721,7 +691,7 @@ class ReviewDevice extends StatelessWidget {
     _proof(proof, 3),
     Text(
       capable
-          ? '确认后可查看个人数据、手动操控和管理黑匣子（含删除电脑存档）。${remember ? '将记住本屏，开启共享后可自动连接，直到移除。' : '仅本次连接有效。'}'
+          ? '确认后可查看个人数据并手动操控。${remember ? '将记住本屏，开启共享后可自动连接，直到移除。' : '仅本次连接有效。'}'
           : '旧版设备仅可查看实时仪表。',
       style: type(14, dim),
     ),

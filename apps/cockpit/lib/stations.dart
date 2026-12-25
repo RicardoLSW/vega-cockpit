@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import 'circuit_map.dart';
@@ -21,16 +19,8 @@ String _power(Object? value) => _flag(value, '已供电', '未供电');
 /// The outer panel owns scrolling, alarms, safe areas and station navigation.
 /// Columns collapse in reading order. No secondary subscriptions per station.
 class LiveStation extends StatefulWidget {
-  const LiveStation(
-    this.wings,
-    this.core,
-    this.height,
-    this.motion, {
-    super.key,
-  });
+  const LiveStation(this.wings, this.motion, {super.key});
   final Wings wings;
-  final Widget core;
-  final double height;
   final bool motion;
   @override
   State<LiveStation> createState() => _LiveStationState();
@@ -151,9 +141,7 @@ class _LiveStationState extends State<LiveStation> {
       child: switch (model.station) {
         'combat' => combat(),
         'engineering' => engineering(),
-        'quantum' => quantum(),
-        'mission' => mission(),
-        'life' => life(),
+        'flight' => onFoot(),
         'perf' => performance(),
         _ => const SizedBox.shrink(),
       },
@@ -283,7 +271,7 @@ class _LiveStationState extends State<LiveStation> {
         ),
       if (s['turret'] == true)
         line('炮塔夜视', _flag(s['turretNight'], '开启', '关闭')),
-      jump('查看动作清单', 'deck'),
+      if (model.frame.unavailable == null) jump('前往驾驶舱操控', 'flight'),
     ]);
     if (MediaQuery.sizeOf(context).width < 1020) {
       return group([
@@ -465,109 +453,7 @@ class _LiveStationState extends State<LiveStation> {
     return line('${key.toUpperCase()}  $label', text, color: color);
   }
 
-  Widget quantum() {
-    final active = model.frame.inQuantum;
-    final fuel = group([
-      title('drive', '燃料与航线'),
-      w.percent('drive', '量子燃料', 'quantum'),
-      if (s['shieldPaused'] == true) note('低盾判断已暂停 · 仍接收威胁告警', warn),
-      jurisdiction,
-      w.contract(),
-      jump('回到综合驾驶舱', 'flight'),
-    ], gap: 10);
-    final center = active
-        ? SizedBox(
-            height: (widget.height - 48).clamp(415.0, 625.0),
-            child: widget.core,
-          )
-        : group([
-            title('quantum', '量子引擎'),
-            line('阶段', switch (s['phase']) {
-              1 => '关闭',
-              2 => '待机',
-              5 => '冷却',
-              _ => '—',
-            }),
-            line('当前位置', _name((s['path'] as List?)?.lastOrNull)),
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 32),
-                child: glyph('quantum', 84),
-              ),
-            ),
-            for (final (k, label) in [
-              ('calibration', '目标校准'),
-              ('spool', '引擎启动'),
-            ])
-              line(label, reading(model.frame.progress(k)?.floor(), unit: '%')),
-            note('仅在航行中显示剩余距离和抵达倒计时。'),
-          ]);
-    return columns([center, fuel]);
-  }
-
-  Widget identity() => group([
-    title('person', '角色与辖区'),
-    jurisdiction,
-    safeZone,
-    line('身份', _name(s['player'])),
-    line('活动', movement),
-    line('座位', model.frame.seated ? _name(s['seat']) : '—'),
-    line(
-      '职责',
-      model.frame.seated
-          ? switch (s['role']) {
-              1 => '驾驶员',
-              2 => '炮手',
-              3 => '其他船员',
-              _ => '—',
-            }
-          : '—',
-    ),
-    line('犯罪等级', reading(s['crime']), icon: 'crime'),
-    line('余额', w.balance, icon: 'credit'),
-  ]);
-  Widget mission() {
-    final task = s['contract'];
-    final path = (s['path'] as List? ?? const []).whereType<String>();
-    return columns([
-      group([
-        w.contract(detail: true),
-        if (task != null) ...[
-          line('委托方', _name(task['giver_name'])),
-          if (task['objectives_total'] == 0) note('可见目标 0 项'),
-        ],
-        note('只显示游戏内当前追踪的任务。在游戏任务列表切换追踪。'),
-      ], gap: 14),
-      group([
-        title('location', '位置层级'),
-        if (path.isEmpty) note('暂无位置数据'),
-        for (final (index, name) in path.indexed)
-          Padding(
-            padding: EdgeInsets.only(
-              left: math.min(4, index) * 12.0,
-              top: 6,
-              bottom: 6,
-            ),
-            child: Row(
-              spacing: 12,
-              children: [
-                glyph(index == path.length - 1 ? 'location' : 'target', 20),
-                Expanded(
-                  child: Text(
-                    name,
-                    style: type(index == path.length - 1 ? 22 : 17),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 20),
-        identity(),
-      ]),
-    ]);
-  }
-
-  Widget life() {
+  Widget onFoot() {
     final status = switch (s['aid']) {
       'dead' => '角色死亡 · 等待角色出现或重生',
       'downed' => '角色倒地 · 等待救援',
@@ -575,7 +461,7 @@ class _LiveStationState extends State<LiveStation> {
       _ => s['down'] == true ? '失去行动能力 · 等待救援' : null,
     };
     final vitals = group([
-      w.personal(detail: true),
+      w.life,
       line('药物影响', switch (s['intoxication']) {
         0 => '清醒',
         1 => '轻微',
@@ -609,7 +495,7 @@ class _LiveStationState extends State<LiveStation> {
       safeZone,
       note('辐射率为环境原值，不表示累计剂量。'),
     ]);
-    final task = w.contract();
+    final task = w.mission;
     return group([
       if (status != null)
         Text(status, style: type(21, s['down'] == true ? danger : ice)),

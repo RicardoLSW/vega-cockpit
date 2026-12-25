@@ -34,6 +34,10 @@ class _DemoState extends State<Demo> {
   @override
   void initState() {
     super.initState();
+    model.sendAction = (_) async {
+      scheduleMicrotask(sample);
+      return {'error': '合成演示 · 未连接游戏'};
+    };
     sample();
   }
 
@@ -56,6 +60,30 @@ class _DemoState extends State<Demo> {
     final now = DateTime(2026, 1, 1, 14, 26, 8).millisecondsSinceEpoch;
     model.receive({
       'status': 'connected',
+      'deck': {
+        'state': missing ? 'readonly' : 'ready',
+        'epoch': scene,
+        'ticket': 'preview',
+        'actions': [
+          for (final name in [
+            'v_toggle_landing_system',
+            'v_lights',
+            'v_invoke_ping',
+            'v_toggle_all_doors',
+            'v_ifcs_vector_decoupling_toggle',
+            'v_ifcs_speed_limiter_toggle',
+            'v_ifcs_toggle_gforce_safety',
+            'v_light_amplification_toggle',
+            'v_power_toggle_thrusters',
+            'v_power_toggle_weapons',
+          ])
+            {
+              'action_name': name,
+              'holdable': name == 'v_invoke_ping',
+              'category': 'spaceship_general',
+            },
+        ],
+      },
       'view': scene == 5 ? 'combat' : 'flight',
       if (scene == 5 && tick == 0)
         'notices': [
@@ -189,6 +217,7 @@ class _DemoState extends State<Demo> {
         },
         if (!missing)
           'debug': {
+            'shard_name': 'DEMO-AP-042',
             'fps': 68 + tick ~/ 20 % 5,
             'frame_time_ms': 14.7,
             'main_thread_ms': 8.3,
@@ -335,7 +364,7 @@ class _DemoState extends State<Demo> {
       window: remote || w <= 680
           ? null
           : (drag: () {}, minimize: hide, close: hide),
-      onSettings: () => editStrip(context, model),
+      onSettings: () => setState(() => model.setMotion(!model.motion)),
     );
   }
 }
