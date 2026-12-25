@@ -185,6 +185,48 @@ void main() {
       }
     },
   );
+  test('403 API message can identify a secondary limit without exhausting the primary quota', () async {
+    for (final (body, wait) in [
+      (
+        '{"message":"You have exceeded a secondary rate limit. Please wait."}',
+        60,
+      ),
+      ('{"message":"API rate limit exceeded for example"}', 60),
+      ('{"message":"Resource not accessible"}', 0),
+      ('<html>403</html>', 0),
+      (
+        '{"message":"You have exceeded a secondary rate limit.${'x' * 5000}"}',
+        0,
+      ),
+    ]) {
+      final source = GitHub(
+        MockClient(
+          (_) async => http.Response(
+            body,
+            403,
+            headers: {
+              'x-ratelimit-remaining': '20',
+              'x-ratelimit-reset':
+                  '${DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3000}',
+            },
+          ),
+        ),
+      );
+      await expectLater(
+        source.details(Release.parse(metadata)),
+        throwsA(
+          isA<UpdateFailure>()
+              .having(
+                (e) => e.title,
+                'title',
+                wait > 0 ? '检查过于频繁' : 'GitHub 拒绝访问',
+              )
+              .having((e) => e.wait, 'wait', wait),
+        ),
+      );
+      source.close();
+    }
+  });
   test('repeated checks use one request; expiry and network failures force refresh', () async {
     final session = Session();
     addTearDown(session.dispose);
