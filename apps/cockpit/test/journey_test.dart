@@ -60,18 +60,19 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
   testWidgets(
-    'mobile does not expose a game passphrase or enable submit without trust',
+    'mobile directly accepts a game endpoint and optional secure restore',
     (tester) async {
       await tester.pumpWidget(MainApp(session: Peripheral()));
       await tester.pumpAndSettle();
-      expect(find.text('连接游戏'), findsNothing);
-      expect(find.text('导入电脑连接文件'), findsOneWidget);
-      expect(find.text('记住本屏，下次自动连接'), findsOneWidget);
-      expect(find.text('8 位邀请码'), findsNothing);
+      expect(find.text('游戏电脑 IPv4'), findsOneWidget);
+      expect(find.text('2942'), findsOneWidget);
+      expect(find.text('导入电脑连接文件'), findsNothing);
+      expect(find.text('记住遥测口令，下次自动连接'), findsOneWidget);
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull,
+        tester.widget<TextField>(find.byType(TextField).last).obscureText,
+        isTrue,
       );
+      expect(find.widgetWithText(FilledButton, '连接游戏'), findsOneWidget);
       final motion = find.byKey(const ValueKey('instrument-motion'));
       await tester.ensureVisible(motion);
       await tester.tap(motion);
