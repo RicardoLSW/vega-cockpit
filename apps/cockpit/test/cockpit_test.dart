@@ -1,5 +1,6 @@
 import 'package:cockpit/model.dart';
 import 'package:cockpit/panel.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,6 +21,75 @@ Map<String, dynamic> sample([Map<String, dynamic> values = const {}]) => {
 };
 
 void main() {
+  test('retired stations never become a pin or a follow target', () {
+    expect(stations.keys, ['flight', 'combat', 'engineering', 'perf']);
+    final m = ScreenModel();
+    for (final name in ['quantum', 'mission', 'life', 'deck', 'archive']) {
+      m.receive(sample()..['view'] = name);
+      m.select(name);
+      expect(m.pinned, isNull);
+      expect(m.station, 'flight');
+    }
+  });
+
+  testWidgets('server, cockpit circuits and pinned controls survive resize', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()..motion = false;
+    void frame(Json state) => model.receive(
+      sample(state)
+        ..['deck'] = {
+          'state': 'ready',
+          'epoch': 1,
+          'ticket': 'sample',
+          'actions': [
+            {'action_name': 'v_lights'},
+          ],
+        },
+    );
+    frame({
+      'debug': {'shard_name': 'sample-shard-01'},
+      'power': {'shield_generators': true, 'shield_emitters': false},
+      'indicators': {'qdrv': 2},
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sample-shard-01'), findsOneWidget);
+    for (final label in ['武器', '引擎', '护盾', '量子', '雷达', '生命维持', '冷却']) {
+      expect(find.text(label), findsWidgets);
+    }
+    expect(find.text('牵引'), findsNothing);
+    expect(find.text('黑匣子'), findsNothing);
+    expect(find.byTooltip('自定义操控台'), findsOneWidget);
+    for (final size in [const Size(800, 1280), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('deck-card-v_lights')).hitTestable(),
+        findsOneWidget,
+      );
+    }
+    frame({
+      'power': {'tractor': false},
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sample-shard-01'), findsNothing);
+    expect(find.text('牵引'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
+    await tester.pumpAndSettle();
+    expect(model.station, 'perf');
+    expect(model.command('v_lights', 0), isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit9);
+    expect(model.station, 'perf');
+  });
+
   testWidgets(
     '01 and 04 scale SDK metres to Km, Mm and Gm including rounded unit boundaries',
     (tester) async {
