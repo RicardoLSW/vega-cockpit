@@ -638,7 +638,9 @@ class _Station extends StatelessWidget {
       phone: phone,
       room: extra.clamp(0.0, 1.8),
     );
-    if (!flying) return LiveStation(wings, motion, tablet: tablet);
+    if (!flying) {
+      return LiveStation(wings, motion, tablet: tablet, height: height);
+    }
     final core = FlightInstrument(f, motion: motion, remote: remote);
     final vertical = phone
         ? 7.0

@@ -10,7 +10,13 @@ import 'skyline.dart';
 /// The plot and its table share a frozen snapshot. The current BPM above
 /// them remains live. A scene change replaces the widget, including selection.
 class HeartTrend extends StatefulWidget {
-  const HeartTrend({super.key, required this.samples, required this.now});
+  const HeartTrend({
+    super.key,
+    required this.samples,
+    required this.now,
+    this.plotHeight = 126,
+  });
+  final double plotHeight;
   final int? now;
   final List<Sample> samples;
   @override
@@ -54,20 +60,29 @@ class _HeartTrendState extends State<HeartTrend> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          '${cursor == null ? '最近采样' : '检查'}　${label(rows[index])}',
-          style: type(15),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            Text(
+              '${cursor == null ? '最近采样' : '检查'}　${label(rows[index])}',
+              style: type(15),
+            ),
+            if (age != null && age >= 0)
+              Text(
+                '${frozen == null ? '距当前帧' : '距冻结末帧'} ${reading(age, digits: 1)} 秒',
+                style: type(13, dim),
+              ),
+          ],
         ),
-        if (age != null && age >= 0)
-          Text(
-            '${frozen == null ? '距当前帧' : '距冻结末帧'} ${reading(age, digits: 1)} 秒',
-            style: type(13, dim),
-          ),
+        const SizedBox(height: 12),
         Row(
           spacing: 8,
           children: [
             SizedBox(
-              height: 126,
+              height: widget.plotHeight,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -93,7 +108,7 @@ class _HeartTrendState extends State<HeartTrend> {
                       onTapDown: (d) => seek(d.localPosition.dx),
                       onHorizontalDragUpdate: (d) => seek(d.localPosition.dx),
                       child: SizedBox(
-                        height: 126,
+                        height: widget.plotHeight,
                         child: CustomPaint(
                           painter: SamplePlot(
                             rows.map((s) => s.bpm).toList(),

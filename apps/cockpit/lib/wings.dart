@@ -307,8 +307,12 @@ class Wings {
   Widget get life => lifeColumn(0);
 
   // Use the instrument as a minimum, not a fixed height: enlarged text can
-  // still grow into the station scroll view. Phones and on-foot stay compact.
-  Widget lifeColumn(double height, {bool stacked = false}) {
+  // still grow into the station scroll view. Phones stay compact.
+  Widget lifeColumn(
+    double height, {
+    bool stacked = false,
+    bool onFoot = false,
+  }) {
     const pairs = [
       [('health', '生命', 'health'), ('oxygen', '血氧', 'oxygen')],
       [('food', '饱食度', 'food'), ('water', '水分', 'water')],
@@ -354,7 +358,20 @@ class Wings {
               '体温',
               reading(s['temperature'], digits: 1, unit: ' °C'),
             ),
-            ('radiation', '环境辐射率', reading(s['radiation'], digits: 3)),
+            if (onFoot)
+              (
+                'medication',
+                '药物影响',
+                switch (s['intoxication']) {
+                  0 => '清醒',
+                  1 => '轻微',
+                  2 => '中毒',
+                  3 => '过量',
+                  _ => '—',
+                },
+              )
+            else
+              ('radiation', '环境辐射率', reading(s['radiation'], digits: 3)),
             ('crime', '犯罪等级', reading(s['crime'])),
             ('credit', '余额', balance),
           ]) ...[
@@ -370,7 +387,13 @@ class Wings {
               ),
               child: Row(
                 children: [
-                  if (stacked)
+                  if (icon == 'medication')
+                    Icon(
+                      Icons.medication_outlined,
+                      size: stacked ? 24 : 17,
+                      color: ice,
+                    )
+                  else if (stacked)
                     SizedBox.square(dimension: 24, child: glyph(icon, 24))
                   else
                     glyph(icon, 17),
@@ -412,21 +435,24 @@ class Wings {
     );
   }
 
+  String get location {
+    final path = (s['path'] as List?)?.join(' / ');
+    return path == null || path.isEmpty ? '—' : path;
+  }
+
   Widget get mission {
     final detail = model.frame.unavailable != null;
-    // Leave full lines to the objective rather than a permanent label gutter.
-    final dedicated = !detail && !phone;
-    final taskGap = dedicated
-        ? (compact ? 12.0 : 16.0)
-        : phone
+    final taskGap = phone
         ? 10.0
-        : 6.0;
+        : compact
+        ? 12.0
+        : 16.0;
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
         done = task?['objectives_completed'];
-    final location = (s['path'] as List?)?.join(' / ');
-    final place = location == null || location.isEmpty ? '—' : location;
+    final place = location;
+    final dedicated = !phone;
     final heading = cap('navigate', '追踪任务');
     final position = Tooltip(
       message: place,
@@ -473,10 +499,9 @@ class Wings {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (detail) ...[
-          heading,
-          position,
-        ] else
+        if (detail)
+          heading
+        else
           Row(
             spacing: 8,
             children: [
