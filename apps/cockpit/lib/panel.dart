@@ -660,6 +660,8 @@ class _Station extends StatelessWidget {
     final coreMin = phone
         ? (f.mode == 'align' || f.mode == 'travel' ? 415.0 : 382.0)
         : 405.0;
+    // On portrait tablets leave space for the strip and both columns below.
+    final tabletCenter = math.max(coreMin + 48, available - 320);
     // Keep the strip outside the animated flight/quantum replacement.
     Widget center(double h) => SizedBox(
       height: h,
@@ -675,29 +677,29 @@ class _Station extends StatelessWidget {
       child: Column(
         spacing: gap,
         children: [
-          if (phone)
+          if (phone) ...[
             Column(
-              spacing: 24,
               children: [
-                Column(
-                  children: [
-                    SizedBox(height: coreMin, child: core),
-                    wings.systems,
-                  ],
-                ),
-                wings.mission,
-                wings.life,
+                SizedBox(height: coreMin, child: core),
+                wings.systems,
               ],
-            )
-          else if (tablet) ...[
-            center(math.max(coreMin + 48, available - 320)),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: w * .07,
-              children: [
-                Expanded(child: wings.life),
-                Expanded(child: wings.mission),
-              ],
+            ),
+            wings.mission,
+            wings.life,
+          ] else if (tablet) ...[
+            center(tabletCenter),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: math.max(0, available - tabletCenter - gap),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: w * .07,
+                children: [
+                  Expanded(child: wings.life),
+                  Expanded(child: wings.mission),
+                ],
+              ),
             ),
           ] else
             LayoutBuilder(

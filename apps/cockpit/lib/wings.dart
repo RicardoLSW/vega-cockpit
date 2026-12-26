@@ -146,6 +146,14 @@ class Wings {
     child: Tooltip(
       message: detail == null ? label : '$label\n$detail',
       excludeFromSemantics: true,
+      preferBelow: false,
+      verticalOffset: 26,
+      textStyle: type(14).copyWith(height: 1.4),
+      decoration: BoxDecoration(
+        color: const Color(0xff102332),
+        border: Border.all(color: track),
+        borderRadius: BorderRadius.circular(6),
+      ),
       child: Builder(
         builder: (context) => TextButton(
           onPressed: () => context
@@ -375,7 +383,12 @@ class Wings {
   Widget get mission {
     final detail = model.frame.unavailable != null;
     // Leave full lines to the objective rather than a permanent label gutter.
-    final taskGap = compact || (detail && !phone) ? 6.0 : 10.0;
+    final dedicated = !detail && !phone;
+    final taskGap = dedicated
+        ? (compact ? 12.0 : 16.0)
+        : phone
+        ? 10.0
+        : 6.0;
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
@@ -404,6 +417,11 @@ class Wings {
         total is int && total > 0 && done is int && done >= 0 && done <= total;
     final count = valid ? '$done / $total' : '—';
     final title = task?['title'] as String?;
+    final titleSize = switch ((title?.length ?? 0) > 12) {
+      true => dedicated ? 19 + room : 17.0,
+      false when compact && detail => 18.0,
+      false => compact || phone ? 20.0 : 23.0,
+    };
     final name = Text(
       title == null || title.isEmpty
           ? (task != null
@@ -412,15 +430,11 @@ class Wings {
                 ? '等待任务详情'
                 : '未收到追踪任务')
           : title,
-      style: type(
-        (title?.length ?? 0) > 12
-            ? 17
-            : compact
-            ? 18
-            : phone
-            ? 20
-            : 23,
-      ).copyWith(letterSpacing: .7),
+      style: type(titleSize).copyWith(
+        letterSpacing: .7,
+        height: detail ? null : 1.32,
+        shadows: phone ? shadows : null,
+      ),
       softWrap: true,
     );
     return Column(
@@ -455,10 +469,13 @@ class Wings {
               Text('已完成 $count', style: type(13, dim)),
             ],
           ),
-          const SizedBox(height: 4),
+          SizedBox(height: dedicated ? 8 : 4),
           Text(
             task['current_objective']?['text'] ?? '—',
-            style: type(15).copyWith(height: 1.35),
+            style: type(dedicated ? 17 + room : 15).copyWith(
+              height: dedicated ? 1.45 : 1.35,
+              shadows: phone ? shadows : null,
+            ),
           ),
           SizedBox(height: taskGap),
           if (valid)
