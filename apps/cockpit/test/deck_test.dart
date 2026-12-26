@@ -703,6 +703,18 @@ void main() {
     },
   );
 
+  ScreenModel silentDeck() {
+    final calls = <Json>[];
+    // trigger() handles transport exceptions, so assert outside that catch.
+    addTearDown(() => expect(calls, isEmpty));
+    return _model(
+      send: (command) async {
+        calls.add(command);
+        return {'status': 1};
+      },
+    );
+  }
+
   final toCommon = find.byTooltip('切换到通用方案');
   final toShip = find.byTooltip('切换到本船方案');
 
@@ -712,7 +724,7 @@ void main() {
     final store = MemoryDeckOrderStore();
     await store.write('Test', [_lights]);
     await store.write('B', [_gear]);
-    final model = _model(send: (_) => fail('layout change sent a command'));
+    final model = silentDeck();
     await _pump(tester, model, store: store);
     expect(_card(_gear), findsNothing);
     await press(tester, toCommon);
@@ -789,7 +801,7 @@ void main() {
   testWidgets('switch disarms held and pressed keys and resets narrow pages', (
     tester,
   ) async {
-    final model = _model(send: (_) => fail('stale gesture sent a command'));
+    final model = silentDeck();
     await _pump(tester, model);
     final hold = await tester.startGesture(tester.getCenter(_hold(_ping)));
     await tester.pump(const Duration(milliseconds: 850));
@@ -804,8 +816,11 @@ void main() {
     await tester.pumpAndSettle();
     tester.view.physicalSize = const Size(320, 568);
     await tester.pumpAndSettle();
+    final oldKey = await tester.startGesture(tester.getCenter(_card(_gear)));
     await press(tester, find.byKey(const Key('deck-next')));
     expect(_card(_gear), findsNothing);
+    await oldKey.up();
+    await tester.pumpAndSettle();
     await press(tester, toCommon);
     expect(_card(_gear).hitTestable(), findsOneWidget);
     expect(toShip.hitTestable(), findsOneWidget);
