@@ -122,6 +122,7 @@ class Panel extends StatelessWidget {
                                       remote,
                                       motion,
                                       constraints.maxHeight,
+                                      onSettings,
                                     ),
                                   );
                                   return SingleChildScrollView(
@@ -538,10 +539,57 @@ class _Navigation extends StatelessWidget {
 }
 
 class _Station extends StatelessWidget {
-  const _Station(this.model, this.remote, this.motion, this.height);
+  const _Station(
+    this.model,
+    this.remote,
+    this.motion,
+    this.height,
+    this.settings,
+  );
   final ScreenModel model;
   final bool remote, motion;
   final double height;
+  final VoidCallback settings;
+
+  Widget notice({
+    required String icon,
+    required String title,
+    required String detail,
+    required String action,
+    required VoidCallback onPressed,
+    Color color = ice,
+  }) => ConstrainedBox(
+    constraints: BoxConstraints(minHeight: height),
+    child: Center(
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 540),
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 16,
+          children: [
+            glyph(icon, 44, color),
+            Text(title, style: type(23), textAlign: TextAlign.center),
+            Text(
+              detail,
+              style: type(16, dim).copyWith(height: 1.5),
+              textAlign: TextAlign.center,
+            ),
+            FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                backgroundColor: track,
+                foregroundColor: ink,
+                minimumSize: const Size(148, 48),
+              ),
+              onPressed: onPressed,
+              child: Text(action),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final f = model.frame;
@@ -552,24 +600,13 @@ class _Station extends StatelessWidget {
     final wings = Wings(model, compact: compact, phone: phone);
     final core = FlightInstrument(f, motion: motion, remote: remote);
     if (f.state.isEmpty) {
-      return ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              glyph('warn', 42, warn),
-              const SizedBox(height: 16),
-              Text(f.message, style: type(20), textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              Text(
-                f.linkHint ?? '实时读数已清除 · 请检查游戏或等待新帧',
-                style: type(14, dim),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
+      return notice(
+        icon: 'link',
+        color: warn,
+        title: f.message,
+        detail: f.linkHint ?? '实时读数已清除 · 请检查游戏或等待新帧',
+        action: '连接设置',
+        onPressed: settings,
       );
     }
     if (f.unavailableFor(model.station) case final scene?) {
@@ -579,35 +616,16 @@ class _Station extends StatelessWidget {
           : menu
           ? '暂无角色或舰船'
           : '${_titles[stations.keys.toList().indexOf(model.station)]}暂不可用';
-      return ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 14,
-            children: [
-              glyph(menu ? 'cpu' : 'lock', 32, dim),
-              Text('${scene.reason} · $explanation', style: type(20)),
-              Text(
-                menu ? '进入游戏后等待有效数据。' : '已保留本屏固定选择，场景恢复后自动显示。',
-                textAlign: TextAlign.center,
-                style: type(15, dim),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xff21383e),
-                  foregroundColor: ink,
-                ),
-                onPressed: () => model.select(scene.station),
-                child: Text(menu ? '查看性能' : '查看当前场景'),
-              ),
-            ],
-          ),
-        ),
+      return notice(
+        icon: menu ? 'cpu' : 'lock',
+        title: '${scene.reason} · $explanation',
+        detail: menu ? '进入游戏后等待有效数据。' : '已保留本屏固定选择，场景恢复后自动显示。',
+        action: menu ? '查看性能' : '查看当前场景',
+        onPressed: () => model.select(scene.station),
       );
     }
     if (model.station != 'flight' || f.unavailable != null) {
-      return LiveStation(wings, motion);
+      return LiveStation(wings, motion, height: height, tablet: tablet);
     }
     final vertical = phone
         ? 7.0

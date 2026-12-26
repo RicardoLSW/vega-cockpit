@@ -19,9 +19,16 @@ String _power(Object? value) => _flag(value, '已供电', '未供电');
 /// The outer panel owns scrolling, alarms, safe areas and station navigation.
 /// Columns collapse in reading order. No secondary subscriptions per station.
 class LiveStation extends StatefulWidget {
-  const LiveStation(this.wings, this.motion, {super.key});
+  const LiveStation(
+    this.wings,
+    this.motion, {
+    required this.height,
+    required this.tablet,
+    super.key,
+  });
   final Wings wings;
-  final bool motion;
+  final bool motion, tablet;
+  final double height;
   @override
   State<LiveStation> createState() => _LiveStationState();
 }
@@ -68,22 +75,36 @@ class _LiveStationState extends State<LiveStation> {
   Widget get jurisdiction => line('管辖区域', _name(s['jurisdiction']));
   Widget get safeZone => line('禁火区', _flag(s['safe'], '是', '否'), icon: 'safe');
 
+  // Use the viewport left by the header, alarm and navigation. Tablet pages
+  // have two tiers. Grow readings before gaps, never constrain variable lists.
+  double get room {
+    if (w.phone) return 0;
+    final extra = widget.tablet
+        ? (widget.height - 820) / 340
+        : (widget.height - 520) / 220;
+    return extra.clamp(0.0, 1.6);
+  }
+
+  double get sectionGap => 16 + 12 * room;
   Widget note(String text, [Color color = dim]) =>
-      Text(text, style: type(14, color));
+      Text(text, style: type(14 + room, color));
   Widget line(String label, String value, {Color color = ink, String? icon}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
+      Container(
+        constraints: BoxConstraints(minHeight: 32 + 16 * room),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Color(0x552b465e))),
+        ),
         child: Row(
           spacing: 9,
           children: [
-            if (icon != null) glyph(icon, 18),
+            if (icon != null) glyph(icon, 18 + 3 * room),
             Expanded(flex: 4, child: note(label)),
             Expanded(
               flex: 6,
               child: Text(
                 value,
                 textAlign: TextAlign.end,
-                style: type(16, color),
+                style: type(16 + 2 * room, color),
               ),
             ),
           ],
@@ -98,46 +119,48 @@ class _LiveStationState extends State<LiveStation> {
   Widget title(String icon, String text, [String? hint]) =>
       w.cap(icon, text, null, hint);
   Widget feature(String text, {String? hint, Color color = ink}) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
+    padding: EdgeInsets.symmetric(vertical: 8 + 9 * room),
     child: Row(
       spacing: 12,
       children: [
         Expanded(
           child: Align(
             alignment: Alignment.centerLeft,
-            child: fitted(text, w.phone ? 32 : 38, color),
+            child: fitted(text, w.phone ? 32 : 38 + 16 * room, color),
           ),
         ),
-        if (hint != null) note(hint),
+        if (hint != null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120),
+            child: note(hint),
+          ),
       ],
     ),
   );
-  Widget columns(List<Widget> children, {int hero = 0}) => LayoutBuilder(
-    builder: (_, box) {
-      final gap = (box.maxWidth * .04).clamp(18.0, 64.0);
-      if (box.maxWidth < 630) return group(children, gap: 24);
-      Widget row(List<Widget> items) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: gap,
-        children: [
-          for (final item in items)
-            Expanded(flex: item == children[hero] ? 12 : 10, child: item),
-        ],
-      );
-      if (children.length == 3 && box.maxWidth < 960) {
-        return group([
-          children[hero],
-          row([...children]..removeAt(hero)),
-        ], gap: 24);
-      }
-      return row(children);
-    },
+  Widget columns(List<Widget> children, {int? hero}) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: widget.tablet ? 28 : 32 + 12 * room,
+    children: [
+      for (final (index, child) in children.indexed)
+        Expanded(flex: index == hero ? 12 : 10, child: child),
+    ],
   );
+
+  Widget pairs(Widget first, Widget second, Widget third, Widget fourth) =>
+      group(
+        w.phone
+            ? [first, second, third, fourth]
+            : [
+                columns([first, second]),
+                columns([third, fourth]),
+              ],
+        gap: sectionGap,
+      );
   @override
   Widget build(BuildContext context) => Center(
     child: Container(
-      constraints: const BoxConstraints(maxWidth: 1580),
-      padding: EdgeInsets.symmetric(vertical: w.compact ? 10 : 22),
+      constraints: const BoxConstraints(maxWidth: 1800),
+      padding: EdgeInsets.symmetric(vertical: 8 + 12 * room),
       child: switch (model.station) {
         'combat' => combat(),
         'engineering' => engineering(),
@@ -165,7 +188,7 @@ class _LiveStationState extends State<LiveStation> {
         mainAxisAlignment: MainAxisAlignment.center,
         spacing: 8,
         children: [
-          glyph(icon, w.phone ? 22 : 28, low ? danger : ice),
+          glyph(icon, w.phone ? 22 : 28 + 6 * room, low ? danger : ice),
           Flexible(
             child: FittedBox(
               fit: BoxFit.scaleDown,
@@ -178,7 +201,11 @@ class _LiveStationState extends State<LiveStation> {
                   ),
                   Text(
                     reading(amount),
-                    style: type(w.phone ? 29 : 40, color, FontWeight.bold),
+                    style: type(
+                      w.phone ? 29 : 40 + 18 * room,
+                      color,
+                      FontWeight.bold,
+                    ),
                   ),
                 ],
               ),
@@ -195,7 +222,11 @@ class _LiveStationState extends State<LiveStation> {
     final shield = group([
       title('combat', '舰体与护盾', s['turret'] == true ? '炮塔' : null),
       SizedBox(
-        height: w.phone ? 204 : 305,
+        height: w.phone
+            ? 204
+            : widget.tablet
+            ? 266 + 60 * room
+            : 305 + 136 * room,
         child: ShipInstrument(model.frame, false),
       ),
       if ((s['faces'] as List?)?.isEmpty ?? true) note('未收到可识别的盾面布局'),
@@ -206,12 +237,15 @@ class _LiveStationState extends State<LiveStation> {
     ]);
     final defense = group([
       title('missile', '威胁与对抗措施'),
-      Row(
-        spacing: 8,
-        children: [
-          stock('decoy', '诱饵弹', 'decoy'),
-          stock('noise', '噪声场', 'signal'),
-        ],
+      Padding(
+        padding: EdgeInsets.symmetric(vertical: 14 * room),
+        child: Row(
+          spacing: 8,
+          children: [
+            stock('decoy', '诱饵弹', 'decoy'),
+            stock('noise', '噪声场', 'signal'),
+          ],
+        ),
       ),
       for (final (key, label, icon) in [
         ('missile', '来袭导弹', 'missile'),
@@ -246,13 +280,15 @@ class _LiveStationState extends State<LiveStation> {
       if (weapons.isEmpty) note('未收到武器清单 · 请核对座位和武器模式'),
       for (final gun in weapons)
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: EdgeInsets.symmetric(vertical: 10 + 12 * room),
           child: group([
             Row(
               spacing: 10,
               children: [
-                glyph('weapons'),
-                Expanded(child: Text(_name(gun['name']), style: type(18))),
+                glyph('weapons', 20 + 4 * room),
+                Expanded(
+                  child: Text(_name(gun['name']), style: type(18 + 3 * room)),
+                ),
               ],
             ),
             Wrap(
@@ -273,18 +309,12 @@ class _LiveStationState extends State<LiveStation> {
         line('炮塔夜视', _flag(s['turretNight'], '开启', '关闭')),
       if (model.frame.unavailable == null) jump('前往驾驶舱操控', 'flight'),
     ]);
-    if (MediaQuery.sizeOf(context).width < 1020) {
-      return group([
-        defense,
-        shield,
-        KeyedSubtree(key: loadoutAnchor, child: loadout),
-        timeline,
-      ], gap: w.phone ? 10 : 16);
-    }
+    final guns = KeyedSubtree(key: loadoutAnchor, child: loadout);
+    if (w.phone || widget.tablet) return pairs(defense, shield, guns, timeline);
     return columns([
-      group([defense, timeline], gap: 12),
+      group([defense, timeline], gap: sectionGap),
       shield,
-      KeyedSubtree(key: loadoutAnchor, child: loadout),
+      guns,
     ], hero: 1);
   }
 
@@ -318,20 +348,27 @@ class _LiveStationState extends State<LiveStation> {
                           backgroundColor: selected == j
                               ? track
                               : const Color(0xff102332),
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 12,
+                          padding: EdgeInsets.symmetric(
+                            vertical: 12 + 12 * room,
                             horizontal: 2,
                           ),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(20),
+                            borderRadius: BorderRadius.circular(10),
                           ),
+                          side: selected == j
+                              ? const BorderSide(color: ice)
+                              : null,
                         ),
                         child: Column(
                           spacing: 6,
                           children: [
-                            glyph(icon, 26, selected == j ? ink : ice),
-                            fitted(label, 15),
-                            fitted(supply(value), 13, switch (value) {
+                            glyph(
+                              icon,
+                              26 + 5 * room,
+                              selected == j ? ink : ice,
+                            ),
+                            fitted(label, 15 + room),
+                            fitted(supply(value), 13 + room, switch (value) {
                               true => good,
                               false => danger,
                               _ => dim,
@@ -426,16 +463,11 @@ class _LiveStationState extends State<LiveStation> {
         ),
       if (ff == null) note('未收到力反馈帧'),
     ]);
-    if (MediaQuery.sizeOf(context).width < 1020) {
-      return group([
-        columns([bus, diagram]),
-        columns([lamps, axes]),
-      ], gap: 20);
-    }
+    if (w.phone || widget.tablet) return pairs(bus, diagram, lamps, axes);
     return columns([
       bus,
       diagram,
-      group([lamps, axes], gap: 12),
+      group([lamps, axes], gap: sectionGap),
     ], hero: 1);
   }
 
@@ -500,15 +532,12 @@ class _LiveStationState extends State<LiveStation> {
       if (status != null)
         Text(status, style: type(21, s['down'] == true ? danger : ice)),
       if (s['breathable'] == false) Text('! 大气不可呼吸', style: type(19, danger)),
-      if (w.phone) ...[
-        vitals,
-        environment,
-        pulse,
-        task,
-      ] else
+      if (w.phone || widget.tablet)
+        pairs(vitals, environment, pulse, task)
+      else
         columns([
           vitals,
-          group([pulse, task], gap: 12),
+          group([pulse, task], gap: sectionGap),
           environment,
         ], hero: 1),
     ], gap: 12);
@@ -534,62 +563,65 @@ class _LiveStationState extends State<LiveStation> {
       );
     }
 
+    final client = group([
+      title('cpu', '客户端'),
+      metric('fps', d?['fps'], ' FPS'),
+      for (final (key, label) in [
+        ('frame_time_ms', '帧时间'),
+        ('main_thread_ms', '主线程'),
+        ('render_thread_ms', '渲染线程'),
+        ('gpu_ms', 'GPU'),
+      ])
+        line(label, ms(d?[key])),
+      line('显存占用', reading(used, unit: ' MiB')),
+      line('显存预算', reading(budget, unit: ' MiB')),
+      if (used != null && budget != null && budget > 0)
+        w.progress(used / budget * 100, 6),
+      if (d != null && (memory == null || d['gpu_ms'] == null))
+        note('渲染器可能未报告 GPU 或显存统计。'),
+    ]);
+    final host = group([
+      title('signal', '服务器'),
+      metric('server', server?['fps'], ' FPS'),
+      line('最短帧', ms(server?['min_frame_time_ms'])),
+      line('最长帧', ms(server?['max_frame_time_ms'])),
+      line('卡顿次数', reading(server?['hitch_count'])),
+      line('分片', _name(d?['shard_name'] ?? d?['shard_id'])),
+      line('场景', switch (s['game']) {
+        1 => '主菜单',
+        2 => '载入中',
+        3 => '游戏中',
+        _ => '—',
+      }),
+      if (d != null && server == null) note('等待服务器报告统计。'),
+    ]);
+    final network = group([
+      title('ping', '游戏网络延迟'),
+      metric('ping', net?['ping_ms'], ' ms'),
+      line('丢包率', reading(net?['packet_loss_percent'], digits: 2, unit: '%')),
+      line('上行', reading(net?['bits_per_second_out'], unit: ' bit/s')),
+      line('下行', reading(net?['bits_per_second_in'], unit: ' bit/s')),
+      if (d != null && net == null) note('连接游戏服务器后才可能收到网络统计。'),
+    ]);
+    final local = [
+      line('遥测链路', model.frame.message),
+      line('本屏样本数', '#${model.samples}'),
+      note('仅计本屏收到的不同时间样本，不是游戏序号或 FPS。未测量链路延迟。'),
+    ];
+    final stacked = w.phone || widget.tablet;
+    final receiver = group([
+      title('link', '本屏接收'),
+      if (stacked) ...local else columns(local),
+    ]);
     return group([
-      columns([
-        group([
-          title('cpu', '客户端'),
-          metric('fps', d?['fps'], ' FPS'),
-          for (final (key, label) in [
-            ('frame_time_ms', '帧时间'),
-            ('main_thread_ms', '主线程'),
-            ('render_thread_ms', '渲染线程'),
-            ('gpu_ms', 'GPU'),
-          ])
-            line(label, ms(d?[key])),
-          line('显存占用', reading(used, unit: ' MiB')),
-          line('显存预算', reading(budget, unit: ' MiB')),
-          if (used != null && budget != null && budget > 0)
-            w.progress(used / budget * 100, 6),
-          if (d != null && (memory == null || d['gpu_ms'] == null))
-            note('渲染器可能未报告 GPU 或显存统计。'),
-        ]),
-        group([
-          title('signal', '服务器'),
-          metric('server', server?['fps'], ' FPS'),
-          line('最短帧', ms(server?['min_frame_time_ms'])),
-          line('最长帧', ms(server?['max_frame_time_ms'])),
-          line('卡顿次数', reading(server?['hitch_count'])),
-          line('分片', _name(d?['shard_name'] ?? d?['shard_id'])),
-          line('场景', switch (s['game']) {
-            1 => '主菜单',
-            2 => '载入中',
-            3 => '游戏中',
-            _ => '—',
-          }),
-          if (d != null && server == null) note('等待服务器报告统计。'),
-        ]),
-        group([
-          title('ping', '游戏网络延迟'),
-          metric('ping', net?['ping_ms'], ' ms'),
-          line(
-            '丢包率',
-            reading(net?['packet_loss_percent'], digits: 2, unit: '%'),
-          ),
-          line('上行', reading(net?['bits_per_second_out'], unit: ' bit/s')),
-          line('下行', reading(net?['bits_per_second_in'], unit: ' bit/s')),
-          if (d != null && net == null) note('连接游戏服务器后才可能收到网络统计。'),
-          title('link', '本屏接收'),
-          line('遥测链路', model.frame.message),
-          line('本屏样本数', '#${model.samples}'),
-          note('仅计本屏收到的不同时间样本，不是游戏序号或 FPS。未测量链路延迟。'),
-        ]),
-      ]),
-      note(
-        d == null
-            ? '未收到调试字段 · 请在游戏检查 Game Telemetry Debug Info'
-            : '调试数据约每秒更新 · 箭头为相对上一秒的变化量，不代表好坏。— 表示游戏未提供。',
-        d == null ? warn : dim,
-      ),
-    ], gap: 24);
+      if (d == null) note('未收到调试字段 · 请在游戏检查 Game Telemetry Debug Info', warn),
+      if (stacked)
+        pairs(client, host, network, receiver)
+      else ...[
+        columns([client, host, network]),
+        receiver,
+      ],
+      if (d != null) note('调试数据约每秒更新 · 箭头为相对上一秒的变化量，不代表好坏。— 表示游戏未提供。'),
+    ], gap: sectionGap);
   }
 }
