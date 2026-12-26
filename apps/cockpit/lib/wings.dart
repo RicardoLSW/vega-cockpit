@@ -140,31 +140,87 @@ class Wings {
           );
   }
 
-  Widget get stores => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      cap('engines', '推进储备'),
-      SizedBox(height: compact ? 5 : 16),
-      for (final (icon, label, key) in [
-        ('hydrogen', '氢燃料', 'hydrogen'),
-        ('drive', '量子燃料', 'quantum'),
-        ('boost', '加力余量', 'boost'),
-      ])
-        Padding(
-          padding: EdgeInsets.only(
-            bottom: key == 'boost'
-                ? 0
-                : compact
-                ? 5
-                : phone
-                ? 16
-                : 22,
+  // Use the same explanation for pointer hover, touch and keyboard activation.
+  // Inspecting an indicator is local; only the chevron changes stations.
+  Widget _inspect(String label, Widget child, {String? detail}) => Expanded(
+    child: Tooltip(
+      message: detail == null ? label : '$label\n$detail',
+      excludeFromSemantics: true,
+      child: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => context
+              .findAncestorStateOfType<TooltipState>()
+              ?.ensureTooltipVisible(),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            padding: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(6),
+            ),
           ),
-          child: percent(icon, label, key),
+          child: Semantics(label: label, excludeSemantics: true, child: child),
         ),
-    ],
+      ),
+    ),
   );
-  Widget get power {
+
+  Widget get _reserves {
+    Widget reserve(String icon, String label, String key) {
+      final value = model.frame.progress(key);
+      final text = reading(value, unit: '%');
+      return _inspect(
+        '$label · ${value == null ? '未知' : text}',
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              glyph(icon, 20 + 2 * room),
+              Text(text, style: type(21 + 3 * room, value == null ? dim : ink)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        reserve('hydrogen', '氢燃料', 'hydrogen'),
+        reserve('drive', '量子燃料', 'quantum'),
+        reserve('boost', '加力余量', 'boost'),
+      ],
+    );
+  }
+
+  Widget _indicator(String icon, String status) {
+    final (color, mark) = switch (status) {
+      '已供电' => (good, null),
+      '未供电' => (danger, Icons.close),
+      '部分供电' => (warn, Icons.contrast),
+      _ => (dim, Icons.question_mark),
+    };
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        glyph(icon, 21 + 2 * room, color),
+        if (mark != null)
+          Positioned(
+            right: -5,
+            bottom: -5,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                color: night,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(mark, color: color, size: 14),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget get _power {
     final data = s['power'];
     final generator = data?['shield_generators'];
     final emitter = data?['shield_emitters'];
@@ -194,68 +250,47 @@ class Wings {
       ('冷却', 'cool', state(data?['coolers'])),
     ];
     final known = feeds.where((f) => f.$3 != '—').length;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Row(
       children: [
-        cap('power', '供电回路', 'engineering', '$known / ${feeds.length} 已知'),
-        SizedBox(height: gap),
         for (final (label, icon, status) in feeds)
-          Tooltip(
-            message: switch (label) {
+          _inspect(
+            '$label · ${status == '—' ? '未知' : status}',
+            _indicator(icon, status),
+            detail: switch (label) {
               '护盾' => '发生器：${state(generator)} · 发射器：${state(emitter)}',
               '量子' => '依据量子引擎阶段和指示灯判断',
               '雷达' => '雷达与传感器阵列',
-              _ => '$label · $status',
+              _ => null,
             },
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: compact ? 26 : 32 + 14 * room,
-              ),
-              child: Row(
-                spacing: 8,
-                children: [
-                  glyph(icon, compact ? 17 : 19 + 3 * room, pale),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: fitted(label, 14 + 2 * room),
-                    ),
-                  ),
-                  Flexible(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: fitted(status, 13 + 2 * room, switch (status) {
-                        '已供电' => good,
-                        '未供电' => danger,
-                        '部分供电' => warn,
-                        _ => dim,
-                      }),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
+        IconButton(
+          tooltip: '查看供电回路 · $known / ${feeds.length} 已知',
+          onPressed: () => model.select('engineering'),
+          icon: const Icon(Icons.chevron_right, color: ice),
+        ),
       ],
     );
   }
 
-  Widget get port => Column(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-    children: [
-      stores,
-      SizedBox(height: compact ? 6 : 16),
-      power,
-    ],
+  Widget get systems => DecoratedBox(
+    key: const Key('flight-systems'),
+    decoration: const BoxDecoration(
+      border: Border(top: BorderSide(color: track)),
+    ),
+    child: phone
+        ? Column(mainAxisSize: MainAxisSize.min, children: [_reserves, _power])
+        : Row(
+            children: [
+              Expanded(flex: 2, child: _reserves),
+              const SizedBox(
+                height: 24,
+                child: VerticalDivider(color: track, width: 24),
+              ),
+              Expanded(flex: 3, child: _power),
+            ],
+          ),
   );
-  Widget get starboard => Column(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-    children: [
-      mission,
-      SizedBox(height: compact ? 6 : 16),
-      life,
-    ],
-  );
+
   Widget get life => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
