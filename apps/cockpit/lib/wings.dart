@@ -334,8 +334,8 @@ class Wings {
   );
   Widget get mission {
     final detail = model.frame.unavailable != null;
-    // On foot, the mission shares a column with the live heart trend.
-    final taskGap = detail && !compact && !phone ? 6.0 : gap;
+    // Leave full lines to the objective rather than a permanent label gutter.
+    final taskGap = compact || (detail && !phone) ? 6.0 : 10.0;
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
@@ -362,8 +362,7 @@ class Wings {
             ? 20
             : 23,
       ).copyWith(letterSpacing: .7),
-      maxLines: detail ? null : 2,
-      overflow: detail ? null : TextOverflow.ellipsis,
+      softWrap: true,
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -389,23 +388,19 @@ class Wings {
         if (detail && task?['giver_name'] is String)
           Text('委托方  ${task['giver_name']}', style: type(14, dim)),
         if (task != null) ...[
-          SizedBox(height: compact ? 7 : 15),
-          Text('已完成 $count', style: type(13, dim)),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          SizedBox(height: taskGap),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
             spacing: 8,
             children: [
               Text('当前目标', style: type(13, dim)),
-              Expanded(
-                child: Text(
-                  task['current_objective']?['text'] ?? '—',
-                  style: type(15),
-                  maxLines: detail ? null : 2,
-                  overflow: detail ? null : TextOverflow.ellipsis,
-                ),
-              ),
+              Text('已完成 $count', style: type(13, dim)),
             ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            task['current_objective']?['text'] ?? '—',
+            style: type(15).copyWith(height: 1.35),
           ),
           SizedBox(height: taskGap),
           if (valid)

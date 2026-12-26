@@ -675,8 +675,8 @@ class _Station extends StatelessWidget {
               children: [
                 SizedBox(height: coreMin, child: core),
                 wings.life,
-                wings.port,
                 wings.mission,
+                wings.port,
               ],
             )
           else if (tablet) ...[

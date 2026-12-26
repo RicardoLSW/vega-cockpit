@@ -39,6 +39,7 @@ String _stateToken(ScreenModel model) {
   final s = frame.state;
   return [
     model.station,
+    model.commonDeck,
     model.deckRevision,
     model.deckState,
     model.pending,
@@ -72,7 +73,7 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
   late final _DeckOrder _order;
   DeckCatalog _catalog = DeckCatalog.empty;
   int _page = 0;
-  late String _shipKey;
+  late String _layoutKey;
   late String _token;
   // One dwell at a time, owned by a pointer ID or a physical key. The timer
   // only changes the prompt; a matching release is required to submit.
@@ -84,7 +85,8 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
   int _holdRevision = 0;
   String _holdToken = '';
   bool _confirmOpen = false;
-  bool _saveFailed = false;
+  final _unsaved = <String>{};
+  bool get _saveFailed => _unsaved.contains(_layoutKey);
 
   void _loadOrder(String key) {
     unawaited(
@@ -100,9 +102,9 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _order = _DeckOrder(widget.store ?? _defaultStore());
-    _shipKey = _shipKeyOf(widget.model);
+    _layoutKey = _layoutKeyOf(widget.model);
     _token = _stateToken(widget.model);
-    _loadOrder(_shipKey);
+    _loadOrder(_layoutKey);
     final cached = DeckCatalog.cached;
     if (cached != null) {
       _catalog = cached;
@@ -125,14 +127,13 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     final model = widget.model;
     final nextToken = _stateToken(model);
-    final nextKey = _shipKeyOf(model);
+    final nextKey = _layoutKeyOf(model);
     if (nextToken != _token) {
       _token = nextToken;
       _cancelHold(rebuild: false);
-      if (nextKey != _shipKey) {
+      if (nextKey != _layoutKey) {
         _page = 0;
-        _shipKey = nextKey;
-        _saveFailed = false;
+        _layoutKey = nextKey;
         _loadOrder(nextKey);
       }
     }
@@ -196,7 +197,7 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
   }
 
   List<String> _selection(Map<String, DeckAction> actions) {
-    final saved = _order.get(_shipKey) ?? const [];
+    final saved = _order.get(_layoutKey) ?? const [];
     // A missing favorite stays in its original slot. Never silently replace
     // a pilot's key with a different command when the live roster changes.
     if (saved.isNotEmpty) {
@@ -219,7 +220,7 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
     List<String> selected,
   ) async {
     _cancelHold();
-    final token = _token, key = _shipKey;
+    final token = _token, key = _layoutKey;
     final result = await showDialog<List<String>>(
       context: context,
       builder: (_) => _Picker(
@@ -235,10 +236,10 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
     final saved = _order.save(key, result);
     setState(() {
       _page = 0;
-      _saveFailed = false;
+      _unsaved.remove(key);
     });
     final ok = await saved;
-    if (mounted && key == _shipKey) setState(() => _saveFailed = !ok);
+    if (mounted && !ok) setState(() => _unsaved.add(key));
   }
 
   void _onCardTap(DeckAction action, String renderedToken) {
@@ -385,7 +386,8 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
       'failed' => '清单读取失败 · 请检查 Game Telemetry Actions',
       'readonly' => '等待游戏提供操控信息',
       'ready' when model.frame.state['pilot'] != true => '已锁定 · 请回到驾驶席',
-      'ready' when _order.get(_shipKey) == null => '正在读取本船布局…',
+      'ready' when _order.get(_layoutKey) == null =>
+        model.commonDeck ? '正在读取通用方案…' : '正在读取本船方案…',
       'ready' when actions.isNotEmpty => null,
       'empty' || 'ready' => '没有可用动作 · 请检查座位与游戏设置',
       _ => '操控已锁定 · 请检查驾驶席和连接',
@@ -424,23 +426,26 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
                     ],
                   );
                 }
-                final space = box.maxWidth - 56;
-                final minWidth =
-                    keys.any((name) => actions[name]?.holdable == true)
-                    ? 120
-                    : 108;
-                final count =
-                    (space >= minWidth * keys.length
-                            ? keys.length
-                            : ((space - 56) / minWidth).floor())
-                        .clamp(1, _maxKeys);
+                final phone = box.maxWidth < 660;
+                final gap = phone ? 4.0 : 8.0;
+                final tool = phone ? 44.0 : 48.0;
+                final scopeWidth = phone ? 48.0 : 80.0;
+                final space = box.maxWidth - tool - scopeWidth - 2 * gap;
+                // Keep two keys at 390 px, including the separate hold target
+                // (52 + 4 px) and a tap face of at least 48 px.
+                final minWidth = phone ? 104.0 : 112.0;
+                final paginate = space + gap < (minWidth + gap) * keys.length;
+                final room = space - (paginate ? tool + gap : 0);
+                final count = ((room + gap) / (minWidth + gap)).floor().clamp(
+                  1,
+                  keys.length,
+                );
                 final pages = (keys.length / count).ceil();
                 final page = _page.clamp(0, pages - 1);
                 final visible = keys.skip(page * count).take(count);
-                final room = space - (pages > 1 ? 56 : 0);
-                final width = ((room + 8) / count - 8).clamp(0.0, 235.0);
+                final width = ((room + gap) / count - gap).clamp(0.0, 235.0);
                 return Row(
-                  spacing: 8,
+                  spacing: gap,
                   children: [
                     for (final name in visible)
                       SizedBox(
@@ -460,12 +465,11 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
                           hold: hold,
                         ),
                       ),
-                    if (visible.length < count ||
-                        width * count + 8 * count <= room)
+                    if (visible.length < count || (width + gap) * count <= room)
                       const Spacer(),
                     if (pages > 1)
                       SizedBox(
-                        width: 48,
+                        width: tool,
                         child: TextButton(
                           key: const Key('deck-next'),
                           style: TextButton.styleFrom(
@@ -483,7 +487,43 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
                         ),
                       ),
                     SizedBox(
-                      width: 48,
+                      width: scopeWidth,
+                      height: 56,
+                      child: Tooltip(
+                        message: model.commonDeck ? '切换到本船方案' : '切换到通用方案',
+                        child: TextButton(
+                          onPressed: !_interactive
+                              ? null
+                              : () {
+                                  _cancelHold();
+                                  model.switchDeck();
+                                },
+                          style: TextButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            foregroundColor: ice,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            spacing: 3,
+                            children: [
+                              const Icon(Icons.swap_horiz, size: 22),
+                              fitted(
+                                model.commonDeck
+                                    ? (phone ? '通用' : '通用方案')
+                                    : (phone ? '本船' : '本船方案'),
+                                14,
+                                _interactive ? ice : dim,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: tool,
                       child: IconButton(
                         tooltip: '自定义操控台',
                         onPressed: _interactive

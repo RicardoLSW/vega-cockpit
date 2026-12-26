@@ -252,6 +252,16 @@ class ScreenModel extends ChangeNotifier {
   int? _epoch;
   String? actionDescription, _ticket;
   bool pending = false;
+
+  // Local to this screen, like the pinned station. Changing stations or ships
+  // must not silently switch the pilot back to a different set of keys.
+  bool _commonDeck = false;
+  bool get commonDeck => _commonDeck;
+  void switchDeck() {
+    _commonDeck = !_commonDeck;
+    notifyListeners();
+  }
+
   void _updateDeck(Json? view) {
     final state = view?['state'] as String? ?? 'readonly';
     if (_epoch != view?['epoch'] || deckState != state) {
