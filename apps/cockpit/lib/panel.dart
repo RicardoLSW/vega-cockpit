@@ -688,18 +688,17 @@ class _Station extends StatelessWidget {
             wings.life,
           ] else if (tablet) ...[
             center(tabletCenter),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: math.max(0, available - tabletCenter - gap),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: w * .07,
-                children: [
-                  Expanded(child: wings.life),
-                  Expanded(child: wings.mission),
-                ],
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: w * .07,
+              children: [
+                Expanded(
+                  child: wings.lifeColumn(
+                    math.max(0, available - tabletCenter - gap),
+                  ),
+                ),
+                Expanded(child: wings.mission),
+              ],
             ),
           ] else
             LayoutBuilder(
@@ -718,7 +717,7 @@ class _Station extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: gutter,
                   children: [
-                    rack(wings.life),
+                    rack(wings.lifeColumn(h, stacked: true)),
                     Expanded(child: center(h)),
                     rack(wings.mission),
                   ],

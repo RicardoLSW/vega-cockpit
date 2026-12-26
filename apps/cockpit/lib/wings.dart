@@ -304,82 +304,111 @@ class Wings {
           ),
   );
 
-  Widget get life => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      cap('helmet', '个人状态'),
-      SizedBox(height: gap),
-      for (final pair in [
-        [('health', '生命', 'health'), ('oxygen', '血氧', 'oxygen')],
-        [('food', '饱食度', 'food'), ('water', '水分', 'water')],
-      ]) ...[
-        Row(
-          children: [
-            for (final (icon, label, key) in pair) ...[
-              if (icon == pair.last.$1)
-                SizedBox(
-                  width: phone
-                      ? 26
-                      : compact
-                      ? 13
-                      : 24,
-                ),
-              Expanded(child: percent(icon, label, key, small: true)),
+  Widget get life => lifeColumn(0);
+
+  // Use the instrument as a minimum, not a fixed height: enlarged text can
+  // still grow into the station scroll view. Phones and on-foot stay compact.
+  Widget lifeColumn(double height, {bool stacked = false}) {
+    const pairs = [
+      [('health', '生命', 'health'), ('oxygen', '血氧', 'oxygen')],
+      [('food', '饱食度', 'food'), ('water', '水分', 'water')],
+    ];
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: height),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          cap('helmet', '个人状态'),
+          if (stacked) ...[
+            for (final pair in pairs)
+              for (final (icon, label, key) in pair) percent(icon, label, key),
+            const Divider(height: 1, color: track),
+          ] else ...[
+            SizedBox(height: gap),
+            for (final pair in pairs) ...[
+              Row(
+                spacing: phone
+                    ? 26
+                    : compact
+                    ? 13
+                    : 24,
+                children: [
+                  for (final (icon, label, key) in pair)
+                    Expanded(child: percent(icon, label, key, small: true)),
+                ],
+              ),
+              SizedBox(
+                height: compact
+                    ? 6
+                    : phone
+                    ? 8
+                    : 14,
+              ),
             ],
           ],
-        ),
-        SizedBox(
-          height: compact
-              ? 6
-              : phone
-              ? 8
-              : 14,
-        ),
-      ],
-      for (final (icon, label, value) in [
-        ('pulse', '心率', reading(s['heart'], unit: ' BPM')),
-        (
-          'temperature',
-          '体温',
-          reading(s['temperature'], digits: 1, unit: ' °C'),
-        ),
-        ('radiation', '环境辐射率', reading(s['radiation'], digits: 3)),
-        ('crime', '犯罪等级', reading(s['crime'])),
-        ('credit', '余额', balance),
-      ])
-        ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: phone ? 31 : (compact ? 23 : 29) + 18 * room,
-          ),
-          child: Row(
-            children: [
-              glyph(icon, 17),
-              const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 144),
-                child: Text.rich(
-                  TextSpan(
-                    style: type(14 + room, const Color(0xffc8dbdb)),
-                    text: label,
-                    children: [
-                      if (icon == 'radiation')
-                        TextSpan(text: '  原值', style: type(12, dim)),
-                    ],
+          for (final (icon, label, value) in [
+            ('pulse', '心率', reading(s['heart'], unit: ' BPM')),
+            (
+              'temperature',
+              '体温',
+              reading(s['temperature'], digits: 1, unit: ' °C'),
+            ),
+            ('radiation', '环境辐射率', reading(s['radiation'], digits: 3)),
+            ('crime', '犯罪等级', reading(s['crime'])),
+            ('credit', '余额', balance),
+          ]) ...[
+            if (stacked && icon == 'crime')
+              const Divider(height: 1, color: track),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: stacked
+                    ? (icon == 'credit' ? 48 : 32 + 8 * room)
+                    : phone
+                    ? 31
+                    : (compact ? 23 : 29) + 18 * room,
+              ),
+              child: Row(
+                children: [
+                  glyph(icon, stacked ? 24 : 17),
+                  SizedBox(width: stacked ? 10 : 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 144),
+                    child: Text.rich(
+                      TextSpan(
+                        style: type(
+                          stacked ? 15 + 2 * room : 14 + room,
+                          const Color(0xffc8dbdb),
+                        ),
+                        text: label,
+                        children: [
+                          if (icon == 'radiation')
+                            TextSpan(text: '  原值', style: type(12, dim)),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: fitted(
+                        value,
+                        stacked
+                            ? 19 + 3 * room
+                            : (compact ? 14 : 15) + 2 * room,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: fitted(value, (compact ? 14 : 15) + 2 * room),
-                ),
-              ),
-            ],
-          ),
-        ),
-    ],
-  );
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget get mission {
     final detail = model.frame.unavailable != null;
     // Leave full lines to the objective rather than a permanent label gutter.
