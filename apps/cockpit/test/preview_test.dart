@@ -21,20 +21,49 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    for (final (family, asset) in [
+      ('VegaMono', 'assets/Inconsolata.ttf'),
+      ('VegaMonoCJK', 'assets/NotoSansMonoCJKsc-Bold.otf'),
+      ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
+    ]) {
+      await (FontLoader(family)..addFont(rootBundle.load(asset))).load();
+    }
+  });
+
+  test('theme and instruments share a fixed Latin/CJK grid', () {
+    final theme = cockpitTheme().textTheme;
+    for (final style in [type(20), theme.bodyMedium!, theme.labelLarge!]) {
+      expect(style.fontFamily, 'VegaMono');
+      double width(String text) {
+        final painter = TextPainter(
+          text: TextSpan(
+            text: text,
+            style: style.copyWith(fontSize: 20, letterSpacing: 0),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final result = painter.width;
+        painter.dispose();
+        return result;
+      }
+
+      final cell = width('1');
+      for (final glyph in 'iW0:.é°³·×–—…›↑→↓−◆✓'.split('')) {
+        expect(width(glyph), closeTo(cell, .01), reason: glyph);
+      }
+      for (final glyph in ['飞', '，', '▶']) {
+        expect(width(glyph), closeTo(cell * 2, .01), reason: glyph);
+      }
+    }
+  });
+
   if (const bool.fromEnvironment('VEGA_R5_PROOF')) {
     testWidgets('render the cockpit with bundled fonts and synthetic data', (
       tester,
     ) async {
-      await tester.runAsync(() async {
-        for (final (family, asset) in [
-          ('Vega', 'assets/NotoSansCJKsc-Bold.otf'),
-          ('Arimo', 'assets/Arimo.ttf'),
-          ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
-        ]) {
-          await (FontLoader(family)..addFont(rootBundle.load(asset))).load();
-        }
-        await DeckCatalog.load();
-      });
+      await tester.runAsync(DeckCatalog.load);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1440, 900);
       addTearDown(tester.view.reset);
@@ -75,6 +104,20 @@ void main() {
       }
 
       await shot('cockpit');
+      for (final (device, size) in [
+        ('desktop', const Size(1440, 900)),
+        ('tablet', const Size(800, 1280)),
+        ('phone', const Size(390, 844)),
+      ]) {
+        tester.view.physicalSize = size;
+        for (final station in ['combat', 'engineering', 'perf']) {
+          model.select(station);
+          await shot('$device-$station');
+        }
+      }
+      tester.view.physicalSize = const Size(1440, 900);
+      model.select(null);
+      await tester.pumpAndSettle();
       await press(tester, find.byTooltip('自定义操控台'));
       await shot('choices');
       await press(tester, find.text('取消'));
@@ -126,6 +169,43 @@ void main() {
           await shot(status);
         }
       }
+      await press(tester, find.text('飞行'));
+      tester.view.physicalSize = const Size(1920, 1080);
+      for (final station in ['flight', 'combat', 'engineering', 'perf']) {
+        model.select(station);
+        await shot('wide-$station');
+      }
+      model.select('flight');
+      for (var i = 0; i < 30; i++) {
+        model.receive({
+          'status': 'connected',
+          'state': {
+            ...state,
+            'time': (state['time'] as int) + i * 1000,
+            'heart': 80 + (i * 5 % 13),
+            'pilot': false,
+            'seated': false,
+            'movement': 1,
+          },
+        });
+      }
+      for (final (device, size) in [
+        ('desktop', const Size(1440, 900)),
+        ('tablet', const Size(800, 1280)),
+        ('phone', const Size(390, 844)),
+      ]) {
+        tester.view.physicalSize = size;
+        await shot('$device-on-foot');
+        if (device != 'phone') {
+          expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+        }
+      }
+      model.select('engineering');
+      await shot('pinned');
+      model.receive({'status': 'connecting', 'linkDetail': 'waiting_frame'});
+      await shot('waiting');
+      model.receive({'status': 'disconnected', 'linkDetail': 'permission'});
+      await shot('permission');
     });
   }
 }

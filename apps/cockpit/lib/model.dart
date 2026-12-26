@@ -39,18 +39,17 @@ String reading(Object? value, {int digits = 0, String unit = ''}) =>
     : '—';
 (String, String) travelDistance(num? metres) {
   if (metres == null || !metres.isFinite || metres < 0) return ('—', '');
-  final (scale, unit) = switch (metres) {
-    >= 1e9 => (1e9, 'Gm'),
-    >= 1e6 => (1e6, 'Mm'),
-    _ => (1e3, 'Km'),
+  // Round in tenths before promoting the unit (1,150 m → 1.2 Km).
+  final (metresPerTenth, unit) = switch (metres) {
+    >= 1e9 => (1e8, 'Gm'),
+    >= 1e6 => (1e5, 'Mm'),
+    _ => (1e2, 'Km'),
   };
-  final value = (metres / scale)
-      .toStringAsFixed(3)
-      .replaceFirst(RegExp(r'\.?0+$'), '');
-  if (value == '1000' && unit != 'Gm') {
-    return ('1', unit == 'Km' ? 'Mm' : 'Gm');
+  final tenths = (metres / metresPerTenth).round();
+  if (tenths == 10000 && unit != 'Gm') {
+    return ('1.0', unit == 'Km' ? 'Mm' : 'Gm');
   }
-  return (value, unit);
+  return ((tenths / 10).toStringAsFixed(1), unit);
 }
 
 String clock(num? seconds) {

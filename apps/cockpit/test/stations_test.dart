@@ -122,6 +122,125 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('portrait tablet keeps related readings side by side', (
+    tester,
+  ) async {
+    final m = await cockpit(tester, size: const Size(800, 1280));
+    for (final (station, left, right) in [
+      ('combat', '威胁与对抗措施', '舰体与护盾'),
+      ('engineering', '供电回路', '回路索引'),
+      ('perf', '客户端', '服务器'),
+      ('flight', '个人状态', '外部环境'),
+    ]) {
+      m.select(station);
+      m.receive(
+        packet(0, {'seated': station != 'flight', 'movement': 1})
+          ..['alarms'] = [],
+      );
+      await tester.pumpAndSettle();
+      final a = tester.getCenter(find.text(left));
+      final b = tester.getCenter(find.text(right));
+      expect(a.dx, lessThan(b.dx), reason: station);
+      expect(a.dy, closeTo(b.dy, 2), reason: station);
+      if (station == 'combat') {
+        final weapon = tester.getCenter(find.text('粒子测试炮'));
+        final ready = tester.getCenter(find.text('不可开火'));
+        expect(weapon.dy, closeTo(ready.dy, 2));
+        expect(ready.dx, greaterThan(400));
+      }
+    }
+  });
+
+  testWidgets(
+    'wide stations use the available height without hiding lower readings',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(1440, 900));
+      m.receive(packet(0)..['alarms'] = []);
+      for (final (station, last) in [
+        ('combat', '总盾'),
+        ('engineering', '失速振动'),
+        ('perf', '本屏样本数'),
+      ]) {
+        m.select(station);
+        await tester.pumpAndSettle();
+        final label = find.text(last);
+        expect(label.hitTestable(), findsOneWidget, reason: station);
+        final top = tester.getBottomLeft(find.text('已固定')).dy;
+        final bottom = tester.getTopLeft(find.text('驾驶舱')).dy;
+        expect(
+          tester.getCenter(label).dy,
+          greaterThan(top + (bottom - top) * .73),
+          reason: station,
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'a cleared station offers connection settings without stale readings',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(360, 640));
+      m.receive(packet(0));
+      await tester.pump();
+      m.receive({'status': 'disconnected', 'linkDetail': 'permission'});
+      await tester.pumpAndSettle();
+      expect(find.text('粒子测试炮'), findsNothing);
+      expect(find.textContaining('本地网络'), findsOneWidget);
+      await tester.tap(find.text('连接设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('本屏 · 连接设置'), findsOneWidget);
+    },
+  );
+
+  testWidgets('large cockpit gives the spare height to readable power rows', (
+    tester,
+  ) async {
+    final m = await cockpit(tester, size: const Size(1920, 1080));
+    m.select('flight');
+    m.receive(packet(0)..['alarms'] = []);
+    await tester.pumpAndSettle();
+    final pitch =
+        tester.getCenter(find.text('引擎')).dy -
+        tester.getCenter(find.text('武器')).dy;
+    expect(pitch, greaterThan(40));
+    expect(find.text('冷却').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets(
+    'phone compares both FPS readings and game latency above details',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(320, 620));
+      m.select('perf');
+      m.receive(packet(0));
+      m.receive(packet(1));
+      await tester.pumpAndSettle();
+      for (final value in ['61.0 FPS', '25.0 FPS', '19.0 ms']) {
+        final reading = find.text(value);
+        expect(reading.hitTestable(), findsOneWidget);
+        expect(
+          tester.getCenter(reading).dy,
+          lessThan(tester.getCenter(find.text('帧时间')).dy),
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'tablet exposes lamps beside feedback and respects manual collapse',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(800, 1280));
+      m.select('engineering');
+      m.receive(packet(0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('PWR  电源'), findsOneWidget);
+      await open(tester, '收起其余指示灯');
+      m.receive(packet(1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('PWR  电源'), findsNothing);
+      expect(find.textContaining('THR  推进'), findsOneWidget);
+    },
+  );
+
   testWidgets('R5 A: pinned station stays put until the scene link is tapped', (
     tester,
   ) async {

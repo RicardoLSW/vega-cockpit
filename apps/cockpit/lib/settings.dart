@@ -127,7 +127,7 @@ class _SettingsState extends State<Settings> {
         'SDK-LICENSE.txt',
         'sc-notice.txt',
         'OFL.txt',
-        'Arimo-OFL.txt',
+        'Inconsolata-OFL.txt',
       ].map((name) => rootBundle.loadString('assets/$name')),
     );
     if (mounted) {

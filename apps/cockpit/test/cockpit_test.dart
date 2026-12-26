@@ -32,7 +32,54 @@ void main() {
     }
   });
 
-  testWidgets('server, cockpit circuits and pinned controls survive resize', (
+  testWidgets('flight header uses only the current shard display name', (
+    tester,
+  ) async {
+    final screen = ScreenModel()..setMotion(false);
+    addTearDown(screen.dispose);
+    final longName = 'DEMO-' * 22;
+    void receive(String? name, {String status = 'connected'}) {
+      screen.receive(
+        sample({
+          'debug': {'shard_id': 'not-a-name', 'shard_name': name},
+        })..['status'] = status,
+      );
+    }
+
+    receive('  $longName  ');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: screen, remote: true, onSettings: () {}),
+      ),
+    );
+    expect(find.textContaining('片区'), findsOneWidget);
+    expect(find.textContaining('服务器'), findsNothing);
+    expect(find.byTooltip(longName), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text(longName)).overflow,
+      TextOverflow.ellipsis,
+    );
+    for (final value in [null, '', '   ']) {
+      receive(value);
+      await tester.pumpAndSettle();
+      final hint = find.byTooltip('未收到片区名称，请检查游戏 Debug Info');
+      expect(
+        find.descendant(of: hint, matching: find.text('—')),
+        findsOneWidget,
+      );
+      expect(find.text('not-a-name'), findsNothing);
+      expect(find.byTooltip(longName), findsNothing);
+    }
+    receive('  DEMO-07  ');
+    await tester.pumpAndSettle();
+    expect(find.text('DEMO-07'), findsOneWidget);
+    receive('DEMO-07', status: 'reconnecting');
+    await tester.pumpAndSettle();
+    expect(find.text('DEMO-07'), findsNothing);
+    expect(find.byTooltip('DEMO-07'), findsNothing);
+  });
+
+  testWidgets('shard, cockpit circuits and pinned controls survive resize', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -115,24 +162,30 @@ void main() {
       for (final station in [null, 'flight']) {
         screen.select(station);
         for (final (metres, value, unit) in [
-          (0, '0', 'Km'),
-          (1250, '1.25', 'Km'),
-          (999999, '999.999', 'Km'),
-          (999999.9, '1', 'Mm'),
-          (1000000, '1', 'Mm'),
-          (7142000, '7.142', 'Mm'),
-          (999999999, '1', 'Gm'),
-          (1000000000, '1', 'Gm'),
-          (12345000000, '12.345', 'Gm'),
+          (0, '0.0', 'Km'),
+          (1000, '1.0', 'Km'),
+          (1150, '1.2', 'Km'),
+          (1250, '1.3', 'Km'),
+          (999949, '999.9', 'Km'),
+          (999950, '1.0', 'Mm'),
+          (1000000, '1.0', 'Mm'),
+          (7142000, '7.1', 'Mm'),
+          (999949999, '999.9', 'Mm'),
+          (999950000, '1.0', 'Gm'),
+          (1000000000, '1.0', 'Gm'),
+          (999950000000, '1000.0', 'Gm'),
+          (12345000000, '12.3', 'Gm'),
         ]) {
           screen.receive(sample({'phase': 4, 'remaining': metres}));
           await tester.pump();
           expect(find.text(value), findsWidgets, reason: '$metres m');
           expect(find.text(' $unit'), findsOneWidget);
         }
-        for (final absent in [null, -1, double.nan]) {
+        for (final absent in [null, -1, double.nan, double.infinity]) {
+          expect(travelDistance(absent), ('—', ''));
           screen.receive(sample({'phase': 4, 'remaining': absent}));
           await tester.pump();
+          expect(find.text('12.3'), findsNothing);
           for (final unit in ['Km', 'Mm', 'Gm']) {
             expect(find.text(' $unit'), findsNothing);
           }

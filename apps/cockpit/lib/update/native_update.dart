@@ -22,10 +22,41 @@ Target get target => Platform.isWindows
     ? Target.android
     : Target.ios;
 
+// Shared across dialogs, never persisted. Installing a newer version always
+// requires a fresh Latest redirect and a matching asset list.
+class _LatestCache {
+  _LatestCache(this.now);
+  final DateTime Function() now;
+  Release? value;
+  DateTime? checkedAt;
+
+  Release? get fresh {
+    if (checkedAt == null) return null;
+    final age = now().difference(checkedAt!);
+    return age.isNegative || age >= const Duration(minutes: 1) ? null : value;
+  }
+
+  void save(Release release) {
+    value = release;
+    checkedAt = now();
+  }
+}
+
 class UpdateJob {
-  UpdateJob(this.session, this.current) : platform = target, _pin = releaseKey;
+  UpdateJob(this.session, this.current)
+    : platform = target,
+      _pin = releaseKey,
+      _cache = _shared;
   @visibleForTesting
-  UpdateJob.forTest(this.session, this.current, this.platform, this._pin);
+  UpdateJob.forTest(
+    this.session,
+    this.current,
+    this.platform,
+    this._pin, {
+    DateTime Function() now = DateTime.now,
+  }) : _cache = _LatestCache(now);
+  static final _shared = _LatestCache(DateTime.now);
+  final _LatestCache _cache;
   final Target platform;
   final String _pin;
   final Session session;
@@ -52,16 +83,30 @@ class UpdateJob {
         ticket = await host.request('update_ticket') as String;
       }
       source.check();
-      final release = await source.latest();
+      final cached = _cache.fresh;
+      if (cached != null && (!update || cached.compare(current) <= 0)) {
+        _checked = cached;
+        return cached;
+      }
+      _cache.value = null;
+      final tag = await source.latest();
       source.check();
-      final comparison = release.compare(current);
       // A withdrawn or superseded version needs a new, explicit decision.
-      final changed = _checked != null && _checked!.version != release.version;
-      _checked = release;
-      if (update && changed) return release;
-      if (!update || comparison <= 0 || !platform.automatic) return release;
-      if (_pin.isEmpty) {
+      final changed = _checked != null && _checked!.version != tag.version;
+      _checked = tag;
+      if (tag.compare(current) <= 0) {
+        _cache.save(tag);
+        return tag;
+      }
+      final install = update && !changed && platform.automatic;
+      if (install && _pin.isEmpty) {
         throw const UpdateFailure('未配置信任公钥', '此构建只能检查版本。安装已阻止，请使用已固定发布公钥的构建。');
+      }
+      final release = await source.details(tag);
+      source.check();
+      if (!install) {
+        _cache.save(release);
+        return release;
       }
       final name = platform.windows ? release.zip : release.apk;
       final manifest = await source.manifest(release, name, _pin);

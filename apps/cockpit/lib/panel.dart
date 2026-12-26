@@ -122,6 +122,7 @@ class Panel extends StatelessWidget {
                                       remote,
                                       motion,
                                       constraints.maxHeight,
+                                      onSettings,
                                     ),
                                   );
                                   return SingleChildScrollView(
@@ -192,20 +193,18 @@ class _Header extends StatelessWidget {
         : w >= 1200
         ? w * .0145
         : 8.0;
-    final rawServer = s['debug']?['shard_name'];
-    final server = rawServer is String && rawServer.trim().isNotEmpty
-        ? rawServer.trim()
-        : '—';
-    final showServer = model.station == 'flight' && active;
+    final rawName = s['debug']?['shard_name'];
+    final shardName = rawName is String ? rawName.trim() : '';
+    final showShard = model.station == 'flight' && active;
     final shard = Tooltip(
-      message: server == '—' ? '未收到服务器名称，请检查游戏 Debug Info' : server,
+      message: shardName.isEmpty ? '未收到片区名称，请检查游戏 Debug Info' : shardName,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('服务器  ', style: type(phone ? 11 : 13, dim)),
+          Text('片区  ', style: type(phone ? 11 : 13, dim)),
           Flexible(
             child: Text(
-              server,
+              shardName.isEmpty ? '—' : shardName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: type(phone ? 12 : 14),
@@ -289,7 +288,7 @@ class _Header extends StatelessWidget {
                         ? caption
                         : FittedBox(fit: BoxFit.scaleDown, child: caption),
                   );
-                  if (!showServer) return title;
+                  if (!showShard) return title;
                   if (stacked) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -540,38 +539,73 @@ class _Navigation extends StatelessWidget {
 }
 
 class _Station extends StatelessWidget {
-  const _Station(this.model, this.remote, this.motion, this.height);
+  const _Station(
+    this.model,
+    this.remote,
+    this.motion,
+    this.height,
+    this.settings,
+  );
   final ScreenModel model;
   final bool remote, motion;
   final double height;
+  final VoidCallback settings;
+
+  Widget notice({
+    required String icon,
+    required String title,
+    required String detail,
+    required String action,
+    required VoidCallback onPressed,
+    Color color = ice,
+  }) => ConstrainedBox(
+    constraints: BoxConstraints(minHeight: height),
+    child: Center(
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 540),
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 16,
+          children: [
+            glyph(icon, 44, color),
+            Text(title, style: type(23), textAlign: TextAlign.center),
+            Text(
+              detail,
+              style: type(16, dim).copyWith(height: 1.5),
+              textAlign: TextAlign.center,
+            ),
+            FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                backgroundColor: track,
+                foregroundColor: ink,
+                minimumSize: const Size(148, 48),
+              ),
+              onPressed: onPressed,
+              child: Text(action),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final f = model.frame;
     final size = MediaQuery.sizeOf(context), w = size.width;
     final phone = w <= 680, tablet = w > 680 && w < 1020;
     final alarm = f.alarms.isNotEmpty && !phone;
-    final compact = !phone && (tablet || size.height <= 850 || alarm);
-    final wings = Wings(model, compact: compact, phone: phone);
-    final core = FlightInstrument(f, motion: motion, remote: remote);
+    final compact =
+        !phone && (tablet || size.height <= 850 || (alarm && height < 600));
     if (f.state.isEmpty) {
-      return ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              glyph('warn', 42, warn),
-              const SizedBox(height: 16),
-              Text(f.message, style: type(20), textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              Text(
-                f.linkHint ?? '实时读数已清除 · 请检查游戏或等待新帧',
-                style: type(14, dim),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
+      return notice(
+        icon: 'link',
+        color: warn,
+        title: f.message,
+        detail: f.linkHint ?? '实时读数已清除 · 请检查游戏或等待新帧',
+        action: '连接设置',
+        onPressed: settings,
       );
     }
     if (f.unavailableFor(model.station) case final scene?) {
@@ -581,36 +615,31 @@ class _Station extends StatelessWidget {
           : menu
           ? '暂无角色或舰船'
           : '${_titles[stations.keys.toList().indexOf(model.station)]}暂不可用';
-      return ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 14,
-            children: [
-              glyph(menu ? 'cpu' : 'lock', 32, dim),
-              Text('${scene.reason} · $explanation', style: type(20)),
-              Text(
-                menu ? '进入游戏后等待有效数据。' : '已保留本屏固定选择，场景恢复后自动显示。',
-                textAlign: TextAlign.center,
-                style: type(15, dim),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xff21383e),
-                  foregroundColor: ink,
-                ),
-                onPressed: () => model.select(scene.station),
-                child: Text(menu ? '查看性能' : '查看当前场景'),
-              ),
-            ],
-          ),
-        ),
+      return notice(
+        icon: menu ? 'cpu' : 'lock',
+        title: '${scene.reason} · $explanation',
+        detail: menu ? '进入游戏后等待有效数据。' : '已保留本屏固定选择，场景恢复后自动显示。',
+        action: menu ? '查看性能' : '查看当前场景',
+        onPressed: () => model.select(scene.station),
       );
     }
-    if (model.station != 'flight' || f.unavailable != null) {
-      return LiveStation(wings, motion);
-    }
+    final flying = model.station == 'flight' && f.unavailable == null;
+    // Only spend spare height below the header and alarm. The portrait flight
+    // layout reserves that space for the central instrument, not the wings.
+    final extra = switch ((phone, tablet, flying)) {
+      (true, _, _) || (_, true, true) => 0.0,
+      (_, _, true) => math.min((height - 630) / 165, (w - 1160) / 500),
+      (_, true, _) => (height - 820) / 340,
+      _ => (height - 520) / 220,
+    };
+    final wings = Wings(
+      model,
+      compact: compact,
+      phone: phone,
+      room: extra.clamp(0.0, 1.8),
+    );
+    if (!flying) return LiveStation(wings, motion, tablet: tablet);
+    final core = FlightInstrument(f, motion: motion, remote: remote);
     final vertical = phone
         ? 7.0
         : alarm

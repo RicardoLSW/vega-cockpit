@@ -1,7 +1,7 @@
 name: cockpit
 description: "VEGA 3.0 · 本人本地使用的多屏座舱"
 publish_to: 'none'
-version: 3.0.2+30002
+version: 3.0.3+30003
 
 environment:
   sdk: ^3.14.4
@@ -22,6 +22,7 @@ dependencies:
   path: ^1.9.1
   shared_preferences: ^2.5.6
   tray_manager: 0.5.2
+  url_launcher: 6.3.3
   window_manager: 0.5.1
 
 dev_dependencies:
@@ -35,9 +36,10 @@ flutter:
     - assets/
     - art/
   fonts:
-    - family: Arimo
+    - family: VegaMono
       fonts:
-        - asset: assets/Arimo.ttf
-    - family: Vega
+        - asset: assets/Inconsolata.ttf
+    - family: VegaMonoCJK
       fonts:
-        - asset: assets/NotoSansCJKsc-Bold.otf
+        - asset: assets/NotoSansMonoCJKsc-Bold.otf
+          weight: 700

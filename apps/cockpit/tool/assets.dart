@@ -77,23 +77,23 @@ void main() {
     '${const JsonEncoder.withIndent(' ').convert(decoded)}\n',
   );
   File('../desktop/src-tauri/icons/icon.ico').copySync('assets/icon.ico');
-  // Metric-compatible with the prototype's Arial readouts on all targets.
+  // Half-em Latin and symbols, full-em CJK. Both available offline.
   pinned(
-    'Arimo.ttf',
-    '428b8cb4539e4910832f64384b53ae73de91e423',
-    'e43898b143ec826ac8cb4034816458a7047fbe0836558de2a1f8c6223ae3e0ca',
+    'Inconsolata.ttf',
+    '94747bd08d6314fa643f0bfbdf2ab70fd02f7aec',
+    '23ded25b447074d00659392bf9b1123d89df55cb07b0ad9bfef3366d199b5fcb',
     repo: 'google/fonts',
   );
   pinned(
-    'Arimo-OFL.txt',
-    'd610cd5937b2dad697afc36c3853626b034dc62d',
-    '11cce536cd2f3864d767003af5dcd739e2e15818cf2279b6175edeadd3960992',
+    'Inconsolata-OFL.txt',
+    '65f04cae46c0b8c7b0cd143adc6d09952497d28d',
+    '29bd0cfd0fb2a45f9b057c834a057724bae1f63b525a8ac83d3e7525706d9f80',
     repo: 'google/fonts',
   );
   pinned(
-    'NotoSansCJKsc-Bold.otf',
-    'ff4c0450e8a5bf0290fbb6013a72dc61a10e8e56',
-    'b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a',
+    'NotoSansMonoCJKsc-Bold.otf',
+    'e62938aec8a5bb2bbbae7282dd6d564ab92eef90',
+    'a452fedfc0619e43e080b7b861ce34cbd3ec4fbcea495bf8c402a5a02a5dcbdc',
   );
   pinned(
     'OFL.txt',

@@ -93,24 +93,220 @@ void main() {
       }
     },
   );
-  test(
-    'no metadata-supplied URL or cross-origin redirect is followed',
-    () async {
+  test('Latest accepts only the official stable tag, without following it', () async {
+    for (final location in [
+      '$project/releases/tag/v$version',
+      '/RicardoLSW/vega-cockpit/releases/tag/v$version',
+      'https://other.invalid/releases/tag/v$version',
+      'https://github.com/other/repo/releases/tag/v$version',
+      'http://github.com/RicardoLSW/vega-cockpit/releases/tag/v$version',
+      'https://user@github.com/RicardoLSW/vega-cockpit/releases/tag/v$version',
+      'https://github.com:8443/RicardoLSW/vega-cockpit/releases/tag/v$version',
+      '$project/releases/tag/v$version-rc.1',
+      '$project/releases/tag/v$version?other',
+      '$project/releases/tag/v$version#other',
+      '$project/releases/tag/v$version/file',
+      '',
+    ]) {
       var calls = 0;
       final source = GitHub(
         MockClient((request) async {
           calls++;
-          expect(request.url.host, 'api.github.com');
+          expect(request.url.toString(), '$project/releases/latest');
+          expect(request.followRedirects, isFalse);
           expect(request.headers.containsKey('authorization'), isFalse);
-          return http.Response(
-            '',
-            302,
-            headers: {'location': 'https://other.invalid/update'},
-          );
+          return http.Response('', 302, headers: {'location': location});
         }),
       );
-      await expectLater(source.latest(), throwsA(isA<UpdateFailure>()));
+      if (location == '$project/releases/tag/v$version' ||
+          location.startsWith('/RicardoLSW/')) {
+        expect((await source.latest()).version, version);
+      } else {
+        await expectLater(
+          source.latest(),
+          throwsA(isA<UpdateFailure>()),
+          reason: location,
+        );
+      }
       expect(calls, 1);
+      source.close();
+    }
+  });
+  test(
+    'ordinary 403 is not rate limiting; only explicit limits start cooldown',
+    () async {
+      final reset = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 120;
+      for (final (status, headers, wait) in [
+        (403, <String, String>{}, 0),
+        (
+          403,
+          {'x-ratelimit-remaining': '12', 'x-ratelimit-reset': '$reset'},
+          0,
+        ),
+        (403, {'retry-after': 'bad'}, 0),
+        (403, {'retry-after': '45'}, 45),
+        (
+          403,
+          {'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '$reset'},
+          120,
+        ),
+        (
+          429,
+          {
+            'retry-after': HttpDate.format(
+              DateTime.fromMillisecondsSinceEpoch(reset * 1000),
+            ),
+          },
+          120,
+        ),
+        (429, <String, String>{}, 60),
+        (429, {'retry-after': '9999999'}, 86400),
+      ]) {
+        final source = GitHub(
+          MockClient((_) async => http.Response('', status, headers: headers)),
+        );
+        await expectLater(
+          source.latest(),
+          throwsA(
+            isA<UpdateFailure>()
+                .having(
+                  (e) => e.title,
+                  'title',
+                  wait == 0 ? 'GitHub 拒绝访问' : '检查过于频繁',
+                )
+                .having(
+                  (e) => e.wait,
+                  'wait',
+                  wait == 120 ? inInclusiveRange(115, 120) : equals(wait),
+                ),
+          ),
+        );
+        source.close();
+      }
+    },
+  );
+  test('403 API message can identify a secondary limit without exhausting the primary quota', () async {
+    for (final (body, wait) in [
+      (
+        '{"message":"You have exceeded a secondary rate limit. Please wait."}',
+        60,
+      ),
+      ('{"message":"API rate limit exceeded for example"}', 60),
+      ('{"message":"Resource not accessible"}', 0),
+      ('<html>403</html>', 0),
+      (
+        '{"message":"You have exceeded a secondary rate limit.${'x' * 5000}"}',
+        0,
+      ),
+    ]) {
+      final source = GitHub(
+        MockClient(
+          (_) async => http.Response(
+            body,
+            403,
+            headers: {
+              'x-ratelimit-remaining': '20',
+              'x-ratelimit-reset':
+                  '${DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3000}',
+            },
+          ),
+        ),
+      );
+      await expectLater(
+        source.details(Release.parse(metadata)),
+        throwsA(
+          isA<UpdateFailure>()
+              .having(
+                (e) => e.title,
+                'title',
+                wait > 0 ? '检查过于频繁' : 'GitHub 拒绝访问',
+              )
+              .having((e) => e.wait, 'wait', wait),
+        ),
+      );
+      source.close();
+    }
+  });
+  test('repeated checks use one request; expiry and network failures force refresh', () async {
+    final session = Session();
+    addTearDown(session.dispose);
+    var calls = 0;
+    var now = DateTime.utc(2026);
+    final job = UpdateJob.forTest(
+      session,
+      version,
+      Target.android,
+      '',
+      now: () => now,
+    );
+    await http.runWithClient(
+      () async {
+        Future<Release> check(bool update) =>
+            job.run(update, (_, {version, received = 0, total}) {});
+        expect((await check(false)).version, version);
+        expect((await check(true)).version, version);
+        expect(calls, 1);
+        now = now.add(const Duration(minutes: 1));
+        await expectLater(check(false), throwsA(same(offline)));
+        await expectLater(check(false), throwsA(same(offline)));
+        expect((await check(false)).version, version);
+        expect(calls, 4);
+      },
+      () => MockClient((request) async {
+        calls++;
+        if (calls == 2) throw http.ClientException('mock offline');
+        if (calls == 3) throw TimeoutException('mock timeout');
+        expect(request.url.toString(), '$project/releases/latest');
+        return http.Response(
+          '',
+          302,
+          headers: {'location': '$project/releases/tag/v$version'},
+        );
+      }),
+    );
+  });
+  testWidgets(
+    'failed refresh clears old success and offers the official release page',
+    (tester) async {
+      var calls = 0;
+      final opened = <Uri>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UpdateSheet(
+              current: version,
+              target: Target.android,
+              cancel: () {},
+              openPage: (url) async {
+                opened.add(url);
+                return false;
+              },
+              run: (_, _) async {
+                if (++calls == 1) return Release.parse(metadata);
+                if (calls == 2) throw offline;
+                return Completer<Release>().future;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('仅检查'));
+      await tester.pumpAndSettle();
+      expect(find.text('已是最新正式版'), findsOneWidget);
+      await tester.tap(find.text('重新检查'));
+      await tester.pumpAndSettle();
+      expect(find.text(offline.title), findsOneWidget);
+      expect(find.text('已是最新正式版'), findsNothing);
+      expect(opened, isEmpty);
+      await tester.tap(find.text('前往官方发布页'));
+      await tester.pumpAndSettle();
+      expect(opened, [Uri.parse('$project/releases')]);
+      expect(find.text('$project/releases'), findsOneWidget);
+      await tester.tap(find.text('重新检查'));
+      await tester.pump();
+      await tester.tap(find.text('取消检查'));
+      await tester.pumpAndSettle();
+      expect(find.text('已是最新正式版'), findsNothing);
     },
   );
   test(
@@ -133,6 +329,44 @@ void main() {
       expect(boots, ['new', 'old']);
       expect(personal.readAsStringSync(), 'keep');
       expect(original.readAsStringSync(), 'old');
+    },
+  );
+  test(
+    'mismatched details and redirects outside the asset CDN fail closed',
+    () async {
+      final tag = Release.parse(metadata);
+      final mismatch = GitHub(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(jsonEncode({...metadata, 'tag_name': 'v3.9.9'})),
+            200,
+          ),
+        ),
+      );
+      await expectLater(mismatch.details(tag), throwsA(same(invalid)));
+      mismatch.close();
+      var calls = 0;
+      final source = GitHub(
+        MockClient((request) async {
+          calls++;
+          return http.Response(
+            '',
+            302,
+            headers: {
+              'location': request.url.host == 'api.github.com'
+                  ? 'https://release-assets.githubusercontent.com/notes'
+                  : 'https://other.invalid/$zipName',
+            },
+          );
+        }),
+      );
+      await expectLater(source.details(tag), throwsA(same(untrusted)));
+      await expectLater(
+        source.read(source.asset(tag, zipName), sizeLimit).drain<void>(),
+        throwsA(same(untrusted)),
+      );
+      expect(calls, 2);
+      source.close();
     },
   );
   test('signed Latest → GitHub CDN → staged helper and runtime; damaged download is refused', () async {
@@ -162,7 +396,18 @@ void main() {
       MockClient((request) async {
         expect(request.url.scheme, 'https');
         expect(request.headers.containsKey('authorization'), isFalse);
+        if (request.url.toString() == '$project/releases/latest') {
+          return http.Response(
+            '',
+            302,
+            headers: {'location': '$project/releases/tag/v$version'},
+          );
+        }
         if (request.url.host == 'api.github.com') {
+          expect(
+            request.url.path,
+            '/repos/RicardoLSW/vega-cockpit/releases/tags/v$version',
+          );
           return http.Response.bytes(utf8.encode(jsonEncode(metadata)), 200);
         }
         if (request.url.host == 'github.com') {
@@ -188,7 +433,12 @@ void main() {
         return http.Response.bytes(data, 200);
       }),
     );
-    final latest = await source.latest();
+    final tag = await source.latest();
+    await expectLater(
+      source.manifest(tag, tag.zip, pin),
+      throwsA(same(missing)),
+    );
+    final latest = await source.details(tag);
     final manifest = await source.manifest(latest, latest.zip, pin);
     final root = await Directory.systemTemp.createTemp();
     addTearDown(() => root.delete(recursive: true));
@@ -325,8 +575,9 @@ void main() {
             public,
           );
           expect(calls, isEmpty);
+          expect((await job.run(false, progress)).notes, hasLength(3));
           await job.run(false, progress);
-          expect(calls, ['latest']);
+          expect(calls, ['latest', 'v$version']);
           expect(phases, isEmpty);
           await expectLater(
             job.run(true, progress),
@@ -334,7 +585,9 @@ void main() {
           );
           expect(calls, [
             'latest',
+            'v$version',
             'latest',
+            'v$version',
             'SHA256SUMS',
             'SHA256SUMS.sig',
             'directory',
@@ -377,8 +630,15 @@ void main() {
         () => MockClient((request) async {
           final name = request.url.pathSegments.last;
           calls.add(name);
+          if (name == 'latest') {
+            return http.Response(
+              '',
+              302,
+              headers: {'location': '$project/releases/tag/v$version'},
+            );
+          }
           return http.Response.bytes(switch (name) {
-            'latest' => utf8.encode(
+            'v$version' => utf8.encode(
               jsonEncode({
                 ...metadata,
                 'assets': [
@@ -454,8 +714,8 @@ void main() {
     (tester) async {
       await tester.runAsync(() async {
         for (final (name, path) in [
-          ('Vega', 'assets/NotoSansCJKsc-Bold.otf'),
-          ('Arimo', 'assets/Arimo.ttf'),
+          ('VegaMono', 'assets/Inconsolata.ttf'),
+          ('VegaMonoCJK', 'assets/NotoSansMonoCJKsc-Bold.otf'),
           ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
         ]) {
           await (FontLoader(name)..addFont(rootBundle.load(path))).load();
