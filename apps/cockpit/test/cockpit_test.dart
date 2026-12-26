@@ -383,6 +383,60 @@ void main() {
       expect(find.text('未提供'), findsOneWidget);
     },
   );
+  testWidgets('flight mission uses full lines for long title and objective', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final title = '从新巴贝奇向轨道站运送医疗物资' * 4;
+    final target = '前往货运中心，卸下全部货物并向调度员交付清单。' * 5;
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(
+        sample({
+          'contract': {
+            'title': title,
+            'current_objective': {'text': target},
+            'objectives_total': 8,
+            'objectives_completed': 3,
+          },
+        }),
+      );
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    for (final size in [
+      const Size(1440, 900),
+      const Size(800, 1280),
+      const Size(390, 844),
+      const Size(320, 568),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      for (final text in [title, target]) {
+        final line = tester.widget<Text>(find.text(text));
+        expect(line.maxLines, isNull);
+        expect(line.overflow, isNot(TextOverflow.ellipsis));
+      }
+      expect(
+        tester.getSize(find.text(target)).width,
+        greaterThanOrEqualTo(tester.getSize(find.text(title)).width),
+      );
+      expect(find.text('已完成 3 / 8'), findsOneWidget);
+      expect(find.text('无时限'), findsOneWidget);
+      if (size.width < 680) {
+        expect(
+          tester.getTopLeft(find.text('追踪任务')).dy,
+          lessThan(tester.getTopLeft(find.text('推进储备')).dy),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'R5: 01 keeps both wings, replacing the entire flight core for quantum',
     (tester) async {
