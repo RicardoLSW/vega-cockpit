@@ -308,8 +308,23 @@ void main() {
       ]) {
         tester.view.physicalSize = size;
         await shot('$device-on-foot');
+        expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+        expect(find.text('前往星际航空港货运区').hitTestable(), findsOneWidget);
+        expect(find.text('82 BPM'), findsOneWidget);
+        expect(find.byKey(const Key('flight-systems')), findsNothing);
+        if (device == 'desktop') {
+          expect(
+            tester.getTopLeft(find.text('个人状态')).dy,
+            closeTo(tester.getTopLeft(find.text('追踪任务')).dy, 2),
+          );
+          expect(
+            tester.getCenter(find.text('48,650 UEC')).dy,
+            greaterThan(730),
+          );
+        }
         if (device != 'phone') {
-          expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+          expect(find.text('样本表').hitTestable(), findsOneWidget);
+          expect(find.text('禁火区').hitTestable(), findsOneWidget);
         }
       }
       model.select('engineering');

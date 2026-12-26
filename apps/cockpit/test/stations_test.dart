@@ -443,6 +443,62 @@ void main() {
     },
   );
   testWidgets(
+    'on foot prioritizes hazards and tasks, separates local readings from environment',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(1440, 900));
+      m.select('flight');
+      addTearDown(tester.view.reset);
+      for (final size in const [
+        Size(1440, 900),
+        Size(800, 1280),
+        Size(390, 844),
+        Size(320, 568),
+      ]) {
+        await tester.binding.setSurfaceSize(size);
+        m.receive(
+          packet(1, {
+            'seated': false,
+            'movement': 1,
+            'intoxication': 0,
+            'radiation': .014,
+            'breathable': true,
+            'temperature': 36.7,
+          })..['alarms'] = [],
+        );
+        await tester.pumpAndSettle();
+        double y(String text) => tester.getCenter(find.text(text)).dy;
+        expect(find.text('81 BPM'), findsOneWidget);
+        expect(find.text('清醒'), findsOneWidget);
+        expect(find.text('0.014'), findsOneWidget);
+        expect(y('0.014'), greaterThan(y('外部环境')));
+        expect(y('环星 / 空港'), greaterThan(y('所在区域')));
+        expect(find.byTooltip('自定义操控台'), findsNothing);
+        if (size.width <= 680 || size.width >= 1020) {
+          expect(y('收集样本'), lessThan(y('心率趋势')));
+        }
+        m.receive(
+          packet(2, {
+            'seated': false,
+            'movement': 2,
+            'down': true,
+            'aid': 'downed',
+            'breathable': false,
+            'contract': null,
+            'tracking': true,
+          })..['alarms'] = [],
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('角色倒地 · 等待救援').hitTestable(), findsOneWidget);
+        expect(find.text('! 大气不可呼吸').hitTestable(), findsOneWidget);
+        expect(y('! 大气不可呼吸'), lessThan(y('个人状态')));
+        expect(find.text('等待任务详情'), findsOneWidget);
+        expect(find.text('收集样本'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
     'contract survives travel and stays visible on foot until revision changes',
     (tester) async {
       final m = await cockpit(tester);
