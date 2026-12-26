@@ -18,23 +18,36 @@ const circuits = {
 // The two wings keep fixed anchors as the central instrument changes. They
 // become two columns below the instrument on tablets, then a single reading order.
 class Wings {
-  Wings(this.model, {required this.compact, required this.phone});
+  Wings(
+    this.model, {
+    required this.compact,
+    required this.phone,
+    required this.room,
+  });
   final ScreenModel model;
   final bool compact, phone;
+  final double room;
   Json get s => model.frame.state;
   String get balance => s['uec'] is String ? '${grouped(s['uec'])} UEC' : '—';
-  double get gap => compact ? 6 : 12;
+  double get gap => (compact ? 6 : 12) + 7 * room;
   Widget cap(String icon, String label, [String? to, String? note]) {
     final child = Row(
       children: [
-        glyph(icon, 21),
+        glyph(icon, 21 + 2 * room),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(label, style: type(16).copyWith(letterSpacing: 1.28)),
+          child: Text(
+            label,
+            style: type(16 + 2 * room).copyWith(letterSpacing: 1.28),
+          ),
         ),
         if (note != null)
           Expanded(
-            child: Text(note, style: type(12, dim), textAlign: TextAlign.end),
+            child: Text(
+              note,
+              style: type(12 + room, dim),
+              textAlign: TextAlign.end,
+            ),
           ),
         if (to != null) ...[
           const SizedBox(width: 7),
@@ -43,7 +56,7 @@ class Wings {
       ],
     );
     return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: phone ? 48 : 44),
+      constraints: BoxConstraints(minHeight: phone ? 48 : 44 + 8 * room),
       child: to == null
           ? child
           : TextButton(
@@ -80,19 +93,19 @@ class Wings {
             alignment: Alignment.centerLeft,
             child: fitted(
               label,
-              small ? (compact ? 13 : 14) : 15,
+              (small ? (compact ? 13 : 14) : 15) + 2 * room,
               const Color(0xffd3e2e5),
             ),
           ),
         ),
         ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: small ? 48 : 84),
+          constraints: BoxConstraints(maxWidth: (small ? 48 : 84) + 9 * room),
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text.rich(
               TextSpan(
                 text: reading(value),
-                style: type(small ? (compact ? 19 : 21) : 23),
+                style: type((small ? (compact ? 19 : 21) : 23) + 4 * room),
                 children: [
                   if (value is num) TextSpan(text: ' %', style: type(12, dim)),
                 ],
@@ -195,21 +208,23 @@ class Wings {
               _ => '$label · $status',
             },
             child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: compact ? 26 : 32),
+              constraints: BoxConstraints(
+                minHeight: compact ? 26 : 32 + 14 * room,
+              ),
               child: Row(
                 spacing: 8,
                 children: [
-                  glyph(icon, compact ? 17 : 19, pale),
+                  glyph(icon, compact ? 17 : 19 + 3 * room, pale),
                   Expanded(
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: fitted(label, 14),
+                      child: fitted(label, 14 + 2 * room),
                     ),
                   ),
                   Flexible(
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: fitted(status, 13, switch (status) {
+                      child: fitted(status, 13 + 2 * room, switch (status) {
                         '已供电' => good,
                         '未供电' => danger,
                         '部分供电' => warn,
@@ -286,11 +301,7 @@ class Wings {
       ])
         ConstrainedBox(
           constraints: BoxConstraints(
-            minHeight: compact
-                ? 23
-                : phone
-                ? 31
-                : 29,
+            minHeight: phone ? 31 : (compact ? 23 : 29) + 18 * room,
           ),
           child: Row(
             children: [
@@ -300,7 +311,7 @@ class Wings {
                 constraints: const BoxConstraints(maxWidth: 144),
                 child: Text.rich(
                   TextSpan(
-                    style: type(14, const Color(0xffc8dbdb)),
+                    style: type(14 + room, const Color(0xffc8dbdb)),
                     text: label,
                     children: [
                       if (icon == 'radiation')
@@ -313,7 +324,7 @@ class Wings {
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: fitted(value, compact ? 14 : 15),
+                  child: fitted(value, (compact ? 14 : 15) + 2 * room),
                 ),
               ),
             ],

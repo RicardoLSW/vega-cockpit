@@ -19,16 +19,9 @@ String _power(Object? value) => _flag(value, '已供电', '未供电');
 /// The outer panel owns scrolling, alarms, safe areas and station navigation.
 /// Columns collapse in reading order. No secondary subscriptions per station.
 class LiveStation extends StatefulWidget {
-  const LiveStation(
-    this.wings,
-    this.motion, {
-    required this.height,
-    required this.tablet,
-    super.key,
-  });
+  const LiveStation(this.wings, this.motion, {required this.tablet, super.key});
   final Wings wings;
   final bool motion, tablet;
-  final double height;
   @override
   State<LiveStation> createState() => _LiveStationState();
 }
@@ -40,7 +33,7 @@ class _LiveStationState extends State<LiveStation> {
   late int selected = model.frame.alarms.firstOrNull == '武器系统未供电'
       ? circuits.keys.toList().indexOf('weapons')
       : 0;
-  bool showIndicators = false;
+  bool? indicatorsExpanded;
   final loadoutAnchor = GlobalKey();
 
   @override
@@ -75,41 +68,37 @@ class _LiveStationState extends State<LiveStation> {
   Widget get jurisdiction => line('管辖区域', _name(s['jurisdiction']));
   Widget get safeZone => line('禁火区', _flag(s['safe'], '是', '否'), icon: 'safe');
 
-  // Use the viewport left by the header, alarm and navigation. Tablet pages
-  // have two tiers. Grow readings before gaps, never constrain variable lists.
-  double get room {
-    if (w.phone) return 0;
-    final extra = widget.tablet
-        ? (widget.height - 820) / 340
-        : (widget.height - 520) / 220;
-    return extra.clamp(0.0, 1.6);
-  }
-
+  double get room => w.room;
   double get sectionGap => 16 + 12 * room;
   Widget note(String text, [Color color = dim]) =>
       Text(text, style: type(14 + room, color));
-  Widget line(String label, String value, {Color color = ink, String? icon}) =>
-      Container(
-        constraints: BoxConstraints(minHeight: 32 + 16 * room),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Color(0x552b465e))),
+  Widget line(
+    String label,
+    String value, {
+    Color color = ink,
+    String? icon,
+    bool dense = false,
+  }) => Container(
+    constraints: BoxConstraints(minHeight: dense ? 32 : 32 + 16 * room),
+    decoration: const BoxDecoration(
+      border: Border(bottom: BorderSide(color: Color(0x552b465e))),
+    ),
+    child: Row(
+      spacing: 9,
+      children: [
+        if (icon != null) glyph(icon, 18 + 3 * room),
+        Expanded(flex: 4, child: note(label)),
+        Expanded(
+          flex: 6,
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: type(16 + 2 * room, color),
+          ),
         ),
-        child: Row(
-          spacing: 9,
-          children: [
-            if (icon != null) glyph(icon, 18 + 3 * room),
-            Expanded(flex: 4, child: note(label)),
-            Expanded(
-              flex: 6,
-              child: Text(
-                value,
-                textAlign: TextAlign.end,
-                style: type(16 + 2 * room, color),
-              ),
-            ),
-          ],
-        ),
-      );
+      ],
+    ),
+  );
   Widget group(List<Widget> children, {double gap = 6}) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     mainAxisSize: MainAxisSize.min,
@@ -418,6 +407,8 @@ class _LiveStationState extends State<LiveStation> {
           _ => false,
         };
     final alerts = signals.where(abnormal);
+    // On tablets the lamps have their own column alongside the eight axes.
+    final showIndicators = indicatorsExpanded ?? widget.tablet;
     final lamps = group([
       title('warn', '告警指示灯'),
       for (final (key, label) in alerts) lamp(key, label),
@@ -429,7 +420,7 @@ class _LiveStationState extends State<LiveStation> {
         ),
       if (alerts.length < signals.length) ...[
         TextButton(
-          onPressed: () => setState(() => showIndicators = !showIndicators),
+          onPressed: () => setState(() => indicatorsExpanded = !showIndicators),
           child: Text(
             showIndicators ? '收起其余指示灯' : '查看全部指示灯（10）',
             style: type(14, ice),
@@ -482,7 +473,12 @@ class _LiveStationState extends State<LiveStation> {
       6 => ('严重', danger),
       _ => ('—', dim),
     };
-    return line('${key.toUpperCase()}  $label', text, color: color);
+    return line(
+      '${key.toUpperCase()}  $label',
+      text,
+      color: color,
+      dense: widget.tablet,
+    );
   }
 
   Widget onFoot() {
@@ -551,21 +547,33 @@ class _LiveStationState extends State<LiveStation> {
     final used = finite(memory?['used_mb']),
         budget = finite(memory?['budget_mb']);
     String ms(dynamic v) => reading(v, digits: 1, unit: ' ms');
-    Widget metric(String key, dynamic v, String unit) {
+    Widget metric(String label, String key, Object? v, String unit) {
+      final value = reading(v, digits: 1, unit: unit);
       final diff = model.live.delta[key];
-      return feature(
-        reading(v, digits: 1, unit: unit),
-        hint: diff == null
-            ? null
-            : diff == 0
-            ? '持平'
-            : '${diff > 0 ? '↑' : '↓'} ${reading(diff.abs(), digits: 1)}',
+      final hint = diff == null
+          ? null
+          : diff == 0
+          ? '持平'
+          : '${diff > 0 ? '↑' : '↓'} ${reading(diff.abs(), digits: 1)}';
+      if (!w.phone) return feature(value, hint: hint);
+      return Expanded(
+        child: Column(
+          spacing: 6,
+          children: [
+            fitted(label, 14, dim),
+            fitted(value, 24),
+            if (hint != null) fitted(hint, 14, dim),
+          ],
+        ),
       );
     }
 
+    final fps = metric('客户端', 'fps', d?['fps'], ' FPS');
+    final serverFps = metric('服务器', 'server', server?['fps'], ' FPS');
+    final ping = metric('游戏网络延迟', 'ping', net?['ping_ms'], ' ms');
     final client = group([
-      title('cpu', '客户端'),
-      metric('fps', d?['fps'], ' FPS'),
+      title('cpu', w.phone ? '帧时间与显存' : '客户端'),
+      if (!w.phone) fps,
       for (final (key, label) in [
         ('frame_time_ms', '帧时间'),
         ('main_thread_ms', '主线程'),
@@ -581,8 +589,8 @@ class _LiveStationState extends State<LiveStation> {
         note('渲染器可能未报告 GPU 或显存统计。'),
     ]);
     final host = group([
-      title('signal', '服务器'),
-      metric('server', server?['fps'], ' FPS'),
+      title('signal', w.phone ? '服务器状态' : '服务器'),
+      if (!w.phone) serverFps,
       line('最短帧', ms(server?['min_frame_time_ms'])),
       line('最长帧', ms(server?['max_frame_time_ms'])),
       line('卡顿次数', reading(server?['hitch_count'])),
@@ -596,8 +604,8 @@ class _LiveStationState extends State<LiveStation> {
       if (d != null && server == null) note('等待服务器报告统计。'),
     ]);
     final network = group([
-      title('ping', '游戏网络延迟'),
-      metric('ping', net?['ping_ms'], ' ms'),
+      title('ping', w.phone ? '网络收发' : '游戏网络延迟'),
+      if (!w.phone) ping,
       line('丢包率', reading(net?['packet_loss_percent'], digits: 2, unit: '%')),
       line('上行', reading(net?['bits_per_second_out'], unit: ' bit/s')),
       line('下行', reading(net?['bits_per_second_in'], unit: ' bit/s')),
@@ -615,6 +623,12 @@ class _LiveStationState extends State<LiveStation> {
     ]);
     return group([
       if (d == null) note('未收到调试字段 · 请在游戏检查 Game Telemetry Debug Info', warn),
+      if (w.phone)
+        Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [fps, serverFps, ping],
+        ),
       if (stacked)
         pairs(client, host, network, receiver)
       else ...[

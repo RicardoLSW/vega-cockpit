@@ -596,9 +596,8 @@ class _Station extends StatelessWidget {
     final size = MediaQuery.sizeOf(context), w = size.width;
     final phone = w <= 680, tablet = w > 680 && w < 1020;
     final alarm = f.alarms.isNotEmpty && !phone;
-    final compact = !phone && (tablet || size.height <= 850 || alarm);
-    final wings = Wings(model, compact: compact, phone: phone);
-    final core = FlightInstrument(f, motion: motion, remote: remote);
+    final compact =
+        !phone && (tablet || size.height <= 850 || (alarm && height < 600));
     if (f.state.isEmpty) {
       return notice(
         icon: 'link',
@@ -624,9 +623,23 @@ class _Station extends StatelessWidget {
         onPressed: () => model.select(scene.station),
       );
     }
-    if (model.station != 'flight' || f.unavailable != null) {
-      return LiveStation(wings, motion, height: height, tablet: tablet);
-    }
+    final flying = model.station == 'flight' && f.unavailable == null;
+    // Only spend spare height below the header and alarm. The portrait flight
+    // layout reserves that space for the central instrument, not the wings.
+    final extra = switch ((phone, tablet, flying)) {
+      (true, _, _) || (_, true, true) => 0.0,
+      (_, _, true) => math.min((height - 630) / 165, (w - 1160) / 500),
+      (_, true, _) => (height - 820) / 340,
+      _ => (height - 520) / 220,
+    };
+    final wings = Wings(
+      model,
+      compact: compact,
+      phone: phone,
+      room: extra.clamp(0.0, 1.8),
+    );
+    if (!flying) return LiveStation(wings, motion, tablet: tablet);
+    final core = FlightInstrument(f, motion: motion, remote: remote);
     final vertical = phone
         ? 7.0
         : alarm
