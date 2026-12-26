@@ -230,7 +230,7 @@ class _PickerState extends State<_Picker> {
                         alignment: Alignment.centerLeft,
                         child: Text(
                           '${widget.model.commonDeck ? '本机所有船型共用' : '仅用于当前船型'} · '
-                          '${selected.length == _maxKeys ? '已选满，先取消一项' : '按选择顺序排列'} · 编辑时不发送操作',
+                          '${selected.length == _maxKeys ? '已满，先取消一项' : '按选择顺序排列'} · 不发送操作',
                           style: type(13, dim),
                         ),
                       ),

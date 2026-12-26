@@ -340,7 +340,26 @@ class Wings {
     final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
         done = task?['objectives_completed'];
-    final location = (s['path'] as List?)?.join('　/　');
+    final location = (s['path'] as List?)?.join(' / ');
+    final place = location == null || location.isEmpty ? '—' : location;
+    final heading = cap('navigate', '追踪任务');
+    final position = Tooltip(
+      message: place,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          glyph('location', 16),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              place,
+              style: type(14, dim),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
     final valid =
         total is int && total > 0 && done is int && done >= 0 && done <= total;
     final count = valid ? '$done / $total' : '—';
@@ -366,24 +385,22 @@ class Wings {
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        cap('navigate', '追踪任务'),
-        SizedBox(height: compact ? 4 : 9),
-        Row(
-          children: [
-            glyph('location', 17),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                location == null || location.isEmpty ? '—' : location,
-                style: type(14, dim),
-                overflow: TextOverflow.ellipsis,
+        if (detail) ...[
+          heading,
+          position,
+        ] else
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(child: heading),
+              Flexible(
+                child: Align(alignment: Alignment.centerRight, child: position),
               ),
-            ),
-          ],
-        ),
-        SizedBox(height: taskGap),
+            ],
+          ),
+        SizedBox(height: compact ? 2 : 6),
         name,
         if (detail && task?['giver_name'] is String)
           Text('委托方  ${task['giver_name']}', style: type(14, dim)),
