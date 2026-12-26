@@ -334,6 +334,8 @@ class Wings {
   );
   Widget get mission {
     final detail = model.frame.unavailable != null;
+    // On foot, the mission shares a column with the live heart trend.
+    final taskGap = detail && !compact && !phone ? 6.0 : gap;
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
@@ -382,7 +384,7 @@ class Wings {
             ),
           ],
         ),
-        SizedBox(height: gap),
+        SizedBox(height: taskGap),
         name,
         if (detail && task?['giver_name'] is String)
           Text('委托方  ${task['giver_name']}', style: type(14, dim)),
@@ -405,7 +407,7 @@ class Wings {
               ),
             ],
           ),
-          SizedBox(height: gap),
+          SizedBox(height: taskGap),
           if (valid)
             Row(
               children: [
@@ -420,7 +422,7 @@ class Wings {
                 ],
               ],
             ),
-          SizedBox(height: gap),
+          SizedBox(height: taskGap),
           Row(
             children: [
               glyph('clock', 17, dim),

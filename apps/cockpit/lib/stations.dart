@@ -263,43 +263,58 @@ class _LiveStationState extends State<LiveStation> {
           ),
         ),
     ]);
+    Widget weapon(Json gun) {
+      final name = Row(
+        spacing: 10,
+        children: [
+          glyph('weapons', 20 + 4 * room),
+          Expanded(child: Text(_name(gun['name']), style: type(18 + 3 * room))),
+        ],
+      );
+      final flags = Wrap(
+        alignment: widget.tablet ? WrapAlignment.end : WrapAlignment.start,
+        spacing: 12,
+        runSpacing: 6,
+        children: [
+          note(_power(gun['is_powered'])),
+          note(_flag(gun['contained_in_preset'], '已编入', '未编入')),
+          note(
+            _flag(gun['ready_to_fire'], '✓ 可开火', '不可开火'),
+            gun['ready_to_fire'] == true ? good : dim,
+          ),
+        ],
+      );
+      return Padding(
+        padding: EdgeInsets.symmetric(vertical: 10 + 12 * room),
+        child: widget.tablet
+            ? Row(
+                spacing: 16,
+                children: [
+                  Expanded(child: name),
+                  Expanded(child: flags),
+                ],
+              )
+            : group([name, flags]),
+      );
+    }
+
     final loadout = group([
       title('weapons', '武器编组'),
       line('当前预设', _name(s['preset'])),
       if (weapons.isEmpty) note('未收到武器清单 · 请核对座位和武器模式'),
-      for (final gun in weapons)
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 10 + 12 * room),
-          child: group([
-            Row(
-              spacing: 10,
-              children: [
-                glyph('weapons', 20 + 4 * room),
-                Expanded(
-                  child: Text(_name(gun['name']), style: type(18 + 3 * room)),
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              children: [
-                note(_power(gun['is_powered'])),
-                note(_flag(gun['contained_in_preset'], '已编入', '未编入')),
-                note(
-                  _flag(gun['ready_to_fire'], '✓ 可开火', '不可开火'),
-                  gun['ready_to_fire'] == true ? good : dim,
-                ),
-              ],
-            ),
-          ]),
-        ),
+      for (final gun in weapons) weapon(gun),
       if (s['turret'] == true)
         line('炮塔夜视', _flag(s['turretNight'], '开启', '关闭')),
       if (model.frame.unavailable == null) jump('前往驾驶舱操控', 'flight'),
     ]);
     final guns = KeyedSubtree(key: loadoutAnchor, child: loadout);
-    if (w.phone || widget.tablet) return pairs(defense, shield, guns, timeline);
+    if (w.phone || widget.tablet) {
+      return group([
+        if (w.phone) ...[defense, shield] else columns([defense, shield]),
+        guns,
+        timeline,
+      ], gap: sectionGap);
+    }
     return columns([
       group([defense, timeline], gap: sectionGap),
       shield,
@@ -533,7 +548,7 @@ class _LiveStationState extends State<LiveStation> {
       else
         columns([
           vitals,
-          group([pulse, task], gap: sectionGap),
+          group([pulse, task]),
           environment,
         ], hero: 1),
     ], gap: 12);
