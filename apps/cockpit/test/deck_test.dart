@@ -935,7 +935,7 @@ void main() {
       final next = find.byKey(const Key('deck-next'));
       final y = tester.getCenter(_card(_gear)).dy;
       await tester.drag(
-        find.text('推进储备'),
+        find.byKey(const Key('flight-systems')),
         const Offset(0, -300),
         warnIfMissed: false,
       );

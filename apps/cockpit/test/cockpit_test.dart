@@ -109,13 +109,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('sample-shard-01'), findsOneWidget);
-    for (final label in ['武器', '引擎', '护盾', '量子', '雷达', '生命维持', '冷却']) {
-      expect(find.text(label), findsWidgets);
+    for (final label in ['武器', '引擎', '雷达', '生命维持', '冷却']) {
+      expect(find.bySemanticsLabel('$label · 未知'), findsOneWidget);
     }
-    expect(find.text('牵引'), findsNothing);
-    expect(find.text('部分供电'), findsOneWidget);
-    expect(find.text('未供电'), findsOneWidget);
-    expect(find.text('2 / 7 已知'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('牵引')), findsNothing);
+    expect(find.bySemanticsLabel('护盾 · 部分供电'), findsOneWidget);
+    expect(find.bySemanticsLabel('量子 · 未供电'), findsOneWidget);
+    expect(find.byTooltip('查看供电回路 · 2 / 7 已知'), findsOneWidget);
     expect(find.text('黑匣子'), findsNothing);
     expect(find.byTooltip('自定义操控台'), findsOneWidget);
     for (final size in [const Size(800, 1280), const Size(390, 844)]) {
@@ -131,16 +131,17 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.textContaining('sample-shard-01'), findsNothing);
-    expect(find.text('牵引'), findsOneWidget);
-    expect(find.text('部分供电'), findsNothing);
-    expect(find.text('1 / 8 已知'), findsOneWidget);
+    expect(find.bySemanticsLabel('牵引 · 未供电'), findsOneWidget);
+    expect(find.bySemanticsLabel('护盾 · 未知'), findsOneWidget);
+    expect(find.byTooltip('查看供电回路 · 1 / 8 已知'), findsOneWidget);
     frame({
       'phase': 3,
       'power': {'sensors': true, 'shield_generators': true},
     });
     await tester.pumpAndSettle();
-    expect(find.text('已供电'), findsNWidgets(2));
-    expect(find.text('2 / 7 已知'), findsOneWidget);
+    expect(find.bySemanticsLabel('量子 · 已供电'), findsOneWidget);
+    expect(find.bySemanticsLabel('雷达 · 已供电'), findsOneWidget);
+    expect(find.byTooltip('查看供电回路 · 2 / 7 已知'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
     await tester.pumpAndSettle();
     expect(model.station, 'perf');
@@ -358,12 +359,12 @@ void main() {
         expect(m.pinned, 'flight');
         if (next == 'flight') {
           expect(find.text('个人状态'), findsOneWidget);
-          expect(find.text('推进储备'), findsNothing);
+          expect(find.byKey(const Key('flight-systems')), findsNothing);
           expect(find.byTooltip('自定义操控台'), findsNothing);
           continue;
         }
         expect(find.text('$reason · 无驾驶仪表'), findsOneWidget);
-        expect(find.text('推进储备'), findsNothing);
+        expect(find.byKey(const Key('flight-systems')), findsNothing);
         expect(find.text('728'), findsNothing);
         await tester.tap(find.text('查看当前场景'));
         await tester.pump();
@@ -379,10 +380,74 @@ void main() {
       m.select('flight');
       m.receive(sample({'radar': null}));
       await tester.pump();
-      expect(find.text('推进储备'), findsOneWidget);
+      expect(find.byKey(const Key('flight-systems')), findsOneWidget);
       expect(find.text('未提供'), findsOneWidget);
     },
   );
+  testWidgets('center strip pairs reserve values and icon-only circuits', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(
+        sample({
+          'hydrogen': 0,
+          'quantum': 100,
+          'boost': null,
+          'power': {
+            'weapons': true,
+            'engines': false,
+            'tractor': false,
+            'shield_generators': false,
+            'shield_emitters': true,
+          },
+        }),
+      );
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    final strip = find.byKey(const Key('flight-systems'));
+    Finder within(Finder f) => find.descendant(of: strip, matching: f);
+    for (final size in const [
+      Size(1440, 900),
+      Size(1020, 740),
+      Size(800, 1280),
+      Size(390, 844),
+      Size(320, 568),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(within(find.byType(LinearProgressIndicator)), findsNothing);
+      for (final text in ['0%', '100%', '—']) {
+        expect(within(find.text(text)), findsOneWidget);
+      }
+      expect(find.bySemanticsLabel('加力余量 · 未知'), findsOneWidget);
+      expect(within(find.text('已供电')), findsNothing);
+      expect(within(find.text('未供电')), findsNothing);
+      expect(within(find.byIcon(Icons.close)), findsNWidgets(2));
+      expect(within(find.byIcon(Icons.contrast)), findsOneWidget);
+      expect(within(find.byIcon(Icons.question_mark)), findsNWidgets(4));
+      final reserve = tester.getCenter(within(find.text('100%')));
+      final engine = tester.getCenter(find.bySemanticsLabel('引擎 · 未供电'));
+      expect(tester.getCenter(strip).dx, closeTo(size.width / 2, 1));
+      if (size.width > 680) {
+        expect(engine.dy, closeTo(reserve.dy, 1));
+        expect(engine.dx, greaterThan(reserve.dx));
+      } else {
+        expect(engine.dy, greaterThan(reserve.dy));
+      }
+      expect(tester.takeException(), isNull);
+    }
+    model.clear('断流');
+    await tester.pumpAndSettle();
+    expect(strip, findsNothing);
+  });
+
   testWidgets('flight mission uses full lines for long title and objective', (
     tester,
   ) async {
@@ -430,7 +495,7 @@ void main() {
       if (size.width < 680) {
         expect(
           tester.getTopLeft(find.text('追踪任务')).dy,
-          lessThan(tester.getTopLeft(find.text('推进储备')).dy),
+          lessThan(tester.getTopLeft(find.text('个人状态')).dy),
         );
       }
       expect(tester.takeException(), isNull);
@@ -481,8 +546,11 @@ void main() {
         ),
       );
       expect(find.text('已连接'), findsOneWidget);
-      final left = tester.getTopLeft(find.text('推进储备'));
-      final right = tester.getTopLeft(find.text('个人状态'));
+      final left = tester.getTopLeft(find.text('个人状态'));
+      final right = tester.getTopLeft(find.text('追踪任务'));
+      final systems = find.byKey(const Key('flight-systems'));
+      final stripCenter = tester.getCenter(systems);
+      expect(stripCenter.dx, 720);
       expect(left.dx, closeTo(77, 5));
       expect(right.dx, closeTo(1157, 6));
       expect(tester.getCenter(find.text('247°')).dx, 720);
@@ -506,8 +574,9 @@ void main() {
         expect(find.text('247°'), findsNothing);
         expect(find.text('垂直速度'), findsNothing);
         expect(find.text(phase == 3 ? '量子对准' : '距抵达'), findsOneWidget);
-        expect(tester.getTopLeft(find.text('推进储备')), left);
-        expect(tester.getTopLeft(find.text('个人状态')), right);
+        expect(tester.getTopLeft(find.text('个人状态')), left);
+        expect(tester.getTopLeft(find.text('追踪任务')), right);
+        expect(tester.getCenter(systems), stripCenter);
       }
       model.receive(
         sample({

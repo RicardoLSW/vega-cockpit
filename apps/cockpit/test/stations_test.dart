@@ -192,18 +192,30 @@ void main() {
     },
   );
 
-  testWidgets('large cockpit gives the spare height to readable power rows', (
+  testWidgets('power icons are spaced, inspectable and link to engineering', (
     tester,
   ) async {
     final m = await cockpit(tester, size: const Size(1920, 1080));
     m.select('flight');
     m.receive(packet(0)..['alarms'] = []);
     await tester.pumpAndSettle();
-    final pitch =
-        tester.getCenter(find.text('引擎')).dy -
-        tester.getCenter(find.text('武器')).dy;
-    expect(pitch, greaterThan(40));
-    expect(find.text('冷却').hitTestable(), findsOneWidget);
+    final weapon = find.bySemanticsLabel('武器 · 已供电');
+    final engine = find.bySemanticsLabel('引擎 · 未供电');
+    expect(
+      tester.getCenter(engine).dx - tester.getCenter(weapon).dx,
+      greaterThanOrEqualTo(44),
+    );
+    expect(tester.getCenter(engine).dy, tester.getCenter(weapon).dy);
+    expect(find.bySemanticsLabel('冷却 · 已供电').hitTestable(), findsOneWidget);
+    expect(find.text('引擎'), findsNothing);
+    await tester.tap(engine);
+    await tester.pumpAndSettle();
+    expect(find.text('引擎 · 未供电'), findsOneWidget);
+    expect(m.station, 'flight');
+    await tester.tap(find.byTooltip('查看供电回路 · 7 / 7 已知'));
+    await tester.pumpAndSettle();
+    expect(m.station, 'engineering');
+    expect(find.text('回路索引'), findsOneWidget);
   });
 
   testWidgets(
@@ -732,7 +744,7 @@ void main() {
               '低盾判断已暂停',
             ],
             'engineering': ['已供电 / 已知', '严重 · 闪烁', '阻力 / 阻尼'],
-            'flight': ['目标校准', '引擎启动', '边界星', '量子燃料', '收集样本', '本地截止', '血氧'],
+            'flight': ['目标校准', '引擎启动', '边界星', '82%', '收集样本', '本地截止', '血氧'],
             'perf': [
               '2.5 ms',
               '0.00%',
