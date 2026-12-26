@@ -370,7 +370,10 @@ class Wings {
               ),
               child: Row(
                 children: [
-                  glyph(icon, stacked ? 24 : 17),
+                  if (stacked)
+                    SizedBox.square(dimension: 24, child: glyph(icon, 24))
+                  else
+                    glyph(icon, 17),
                   SizedBox(width: stacked ? 10 : 8),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 144),
