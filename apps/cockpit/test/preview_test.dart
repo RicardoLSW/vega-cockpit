@@ -196,6 +196,9 @@ void main() {
       ]) {
         tester.view.physicalSize = size;
         await shot('$device-on-foot');
+        if (device != 'phone') {
+          expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+        }
       }
       model.select('engineering');
       await shot('pinned');

@@ -142,6 +142,12 @@ void main() {
       final b = tester.getCenter(find.text(right));
       expect(a.dx, lessThan(b.dx), reason: station);
       expect(a.dy, closeTo(b.dy, 2), reason: station);
+      if (station == 'combat') {
+        final weapon = tester.getCenter(find.text('粒子测试炮'));
+        final ready = tester.getCenter(find.text('不可开火'));
+        expect(weapon.dy, closeTo(ready.dy, 2));
+        expect(ready.dx, greaterThan(400));
+      }
     }
   });
 
