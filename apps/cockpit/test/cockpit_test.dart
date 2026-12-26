@@ -448,6 +448,75 @@ void main() {
     expect(strip, findsNothing);
   });
 
+  testWidgets(
+    'vitals fill the flight wing without moving the center or phone layout',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final model = ScreenModel()..setMotion(false);
+      addTearDown(model.dispose);
+      final systems = find.byKey(const Key('flight-systems'));
+      for (final size in const [
+        Size(1020, 740),
+        Size(1180, 820),
+        Size(1440, 900),
+        Size(1920, 1080),
+        Size(800, 1280),
+        Size(390, 844),
+      ]) {
+        tester.view.physicalSize = size;
+        for (final phase in [1, 4]) {
+          model.receive(
+            sample({
+              'phase': phase,
+              'uec': '48650',
+              'health': 97,
+              'oxygen': 99,
+              'food': 76,
+              'water': 84,
+            }),
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Panel(model: model, remote: true, onSettings: () {}),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final balance = tester.getCenter(find.text('48,650 UEC'));
+          final health = tester.getCenter(find.text('生命'));
+          final oxygen = tester.getCenter(find.text('血氧'));
+          if (size.width >= 1020) {
+            expect(
+              balance.dy,
+              closeTo(tester.getCenter(systems).dy, 3),
+              reason: '$size phase $phase',
+            );
+            expect(oxygen.dy - health.dy, greaterThan(36));
+            expect(
+              tester.getCenter(find.text('饱食度')).dy,
+              greaterThan(oxygen.dy),
+            );
+            expect(
+              tester.getCenter(find.text('水分')).dy,
+              greaterThan(tester.getCenter(find.text('饱食度')).dy),
+            );
+            expect(find.text('48,650 UEC').hitTestable(), findsOneWidget);
+          } else {
+            expect(health.dy, closeTo(oxygen.dy, 1));
+            if (size.width == 800) {
+              final summary = find.text(phase == 4 ? '量子态 · 暂停低盾提示' : '威胁 —');
+              expect(
+                tester.getCenter(summary).dy - balance.dy,
+                inInclusiveRange(15, 50),
+              );
+            }
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
   testWidgets('flight mission uses full lines for long title and objective', (
     tester,
   ) async {

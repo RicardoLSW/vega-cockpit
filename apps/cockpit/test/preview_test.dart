@@ -148,6 +148,21 @@ void main() {
         expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
         if (device != 'phone') {
           expect(find.text('未报告威胁').hitTestable(), findsOneWidget);
+          final bottom = tester.getCenter(find.text('48,650 UEC')).dy;
+          if (device == 'desktop') {
+            expect(
+              bottom,
+              closeTo(
+                tester.getCenter(find.byKey(const Key('flight-systems'))).dy,
+                3,
+              ),
+            );
+          } else {
+            expect(
+              tester.getCenter(find.text('未报告威胁')).dy - bottom,
+              inInclusiveRange(15, 50),
+            );
+          }
         }
       }
       await press(tester, find.byTooltip('自定义操控台'));
