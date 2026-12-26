@@ -169,6 +169,40 @@ void main() {
           await shot(status);
         }
       }
+      await press(tester, find.text('飞行'));
+      tester.view.physicalSize = const Size(1920, 1080);
+      for (final station in ['flight', 'combat', 'engineering', 'perf']) {
+        model.select(station);
+        await shot('wide-$station');
+      }
+      model.select('flight');
+      for (var i = 0; i < 30; i++) {
+        model.receive({
+          'status': 'connected',
+          'state': {
+            ...state,
+            'time': (state['time'] as int) + i * 1000,
+            'heart': 80 + (i * 5 % 13),
+            'pilot': false,
+            'seated': false,
+            'movement': 1,
+          },
+        });
+      }
+      for (final (device, size) in [
+        ('desktop', const Size(1440, 900)),
+        ('tablet', const Size(800, 1280)),
+        ('phone', const Size(390, 844)),
+      ]) {
+        tester.view.physicalSize = size;
+        await shot('$device-on-foot');
+      }
+      model.select('engineering');
+      await shot('pinned');
+      model.receive({'status': 'connecting', 'linkDetail': 'waiting_frame'});
+      await shot('waiting');
+      model.receive({'status': 'disconnected', 'linkDetail': 'permission'});
+      await shot('permission');
     });
   }
 }

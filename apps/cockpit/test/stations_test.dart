@@ -186,6 +186,55 @@ void main() {
     },
   );
 
+  testWidgets('large cockpit gives the spare height to readable power rows', (
+    tester,
+  ) async {
+    final m = await cockpit(tester, size: const Size(1920, 1080));
+    m.select('flight');
+    m.receive(packet(0)..['alarms'] = []);
+    await tester.pumpAndSettle();
+    final pitch =
+        tester.getCenter(find.text('引擎')).dy -
+        tester.getCenter(find.text('武器')).dy;
+    expect(pitch, greaterThan(40));
+    expect(find.text('冷却').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets(
+    'phone compares both FPS readings and game latency above details',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(320, 620));
+      m.select('perf');
+      m.receive(packet(0));
+      m.receive(packet(1));
+      await tester.pumpAndSettle();
+      for (final value in ['61.0 FPS', '25.0 FPS', '19.0 ms']) {
+        final reading = find.text(value);
+        expect(reading.hitTestable(), findsOneWidget);
+        expect(
+          tester.getCenter(reading).dy,
+          lessThan(tester.getCenter(find.text('帧时间')).dy),
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'tablet exposes lamps beside feedback and respects manual collapse',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(800, 1280));
+      m.select('engineering');
+      m.receive(packet(0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('PWR  电源'), findsOneWidget);
+      await open(tester, '收起其余指示灯');
+      m.receive(packet(1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('PWR  电源'), findsNothing);
+      expect(find.textContaining('THR  推进'), findsOneWidget);
+    },
+  );
+
   testWidgets('R5 A: pinned station stays put until the scene link is tapped', (
     tester,
   ) async {
