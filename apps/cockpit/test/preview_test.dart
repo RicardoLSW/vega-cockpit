@@ -333,12 +333,15 @@ void main() {
           );
         }
       }
+      final walking = model.frame.state;
       tester.view.physicalSize = const Size(320, 568);
       model.receive({
         'status': 'connected',
         'state': {
-          ...model.frame.state,
+          ...walking,
           'movement': 2,
+          'health': 8,
+          'oxygen': 16,
           'breathable': false,
           'down': true,
           'aid': 'downed',
@@ -350,6 +353,7 @@ void main() {
       await shot('narrow-on-foot-alert');
       expect(find.text('角色倒地 · 等待救援').hitTestable(), findsOneWidget);
       expect(find.text('! 大气不可呼吸').hitTestable(), findsOneWidget);
+      model.receive({'status': 'connected', 'state': walking});
       tester.view.physicalSize = const Size(390, 844);
       model.select('engineering');
       await shot('pinned');
