@@ -134,11 +134,16 @@ void main() {
         await tester.pumpAndSettle();
         if (device == 'phone') {
           await Scrollable.ensureVisible(
-            tester.element(find.text('追踪任务')),
-            alignment: .1,
+            tester.element(find.byKey(const Key('flight-systems'))),
+            alignment: .12,
           );
         }
         await shot('$device-mission');
+        expect(
+          find.bySemanticsLabel('氢燃料 · 76%').hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('量子 · 未供电').hitTestable(), findsOneWidget);
         expect(find.text(objective).hitTestable(), findsOneWidget);
         expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
         if (device != 'phone') {
@@ -200,6 +205,8 @@ void main() {
             'debug': {'shard_name': 'DEMO-' * 14},
             'power': {
               'weapons': false,
+              'engines': true,
+              'life_support': true,
               'shield_generators': true,
               'shield_emitters': false,
             },
@@ -213,6 +220,33 @@ void main() {
         });
         await tester.pumpAndSettle();
         if (status == 'ready') {
+          final strip = find.byKey(const Key('flight-systems'));
+          for (final size in const [Size(320, 568), Size(390, 844)]) {
+            tester.view.physicalSize = size;
+            await tester.pumpAndSettle();
+            await Scrollable.ensureVisible(
+              tester.element(strip),
+              alignment: .25,
+            );
+            await shot('systems-${size.width.toInt()}');
+            expect(
+              find.bySemanticsLabel('武器 · 未供电').hitTestable(),
+              findsOneWidget,
+            );
+            expect(
+              find.bySemanticsLabel('雷达 · 未知').hitTestable(),
+              findsOneWidget,
+            );
+          }
+          final shield = find.bySemanticsLabel('护盾 · 部分供电');
+          expect(
+            tester.getSemantics(shield).hint,
+            contains('发生器：已供电 · 发射器：未供电'),
+          );
+          await press(tester, shield);
+          await shot('systems-detail');
+          await Scrollable.ensureVisible(tester.element(find.text('247°')));
+          await tester.pumpAndSettle();
           model.sendAction = (_) async => {'status': 1};
           await press(
             tester,
