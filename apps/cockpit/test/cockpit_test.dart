@@ -1,5 +1,6 @@
 import 'package:cockpit/model.dart';
 import 'package:cockpit/panel.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -180,10 +181,17 @@ void main() {
     for (final size in [const Size(800, 1280), const Size(390, 844)]) {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
+      final name = find.text('sample-shard-01');
       expect(
-        tester.getCenter(find.text('sample-shard-01')).dy,
+        tester.getCenter(name).dy,
         closeTo(tester.getCenter(find.text('已连接')).dy, 1),
       );
+      if (size.width == 800) {
+        expect(
+          tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
+          isFalse,
+        );
+      }
       expect(
         find.byKey(const Key('deck-card-v_lights')).hitTestable(),
         findsOneWidget,
