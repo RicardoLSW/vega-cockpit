@@ -162,24 +162,30 @@ void main() {
       for (final station in [null, 'flight']) {
         screen.select(station);
         for (final (metres, value, unit) in [
-          (0, '0', 'Km'),
-          (1250, '1.25', 'Km'),
-          (999999, '999.999', 'Km'),
-          (999999.9, '1', 'Mm'),
-          (1000000, '1', 'Mm'),
-          (7142000, '7.142', 'Mm'),
-          (999999999, '1', 'Gm'),
-          (1000000000, '1', 'Gm'),
-          (12345000000, '12.345', 'Gm'),
+          (0, '0.0', 'Km'),
+          (1000, '1.0', 'Km'),
+          (1150, '1.2', 'Km'),
+          (1250, '1.3', 'Km'),
+          (999949, '999.9', 'Km'),
+          (999950, '1.0', 'Mm'),
+          (1000000, '1.0', 'Mm'),
+          (7142000, '7.1', 'Mm'),
+          (999949999, '999.9', 'Mm'),
+          (999950000, '1.0', 'Gm'),
+          (1000000000, '1.0', 'Gm'),
+          (999950000000, '1000.0', 'Gm'),
+          (12345000000, '12.3', 'Gm'),
         ]) {
           screen.receive(sample({'phase': 4, 'remaining': metres}));
           await tester.pump();
           expect(find.text(value), findsWidgets, reason: '$metres m');
           expect(find.text(' $unit'), findsOneWidget);
         }
-        for (final absent in [null, -1, double.nan]) {
+        for (final absent in [null, -1, double.nan, double.infinity]) {
+          expect(travelDistance(absent), ('—', ''));
           screen.receive(sample({'phase': 4, 'remaining': absent}));
           await tester.pump();
+          expect(find.text('12.3'), findsNothing);
           for (final unit in ['Km', 'Mm', 'Gm']) {
             expect(find.text(' $unit'), findsNothing);
           }

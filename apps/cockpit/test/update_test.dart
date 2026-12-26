@@ -714,8 +714,7 @@ void main() {
     (tester) async {
       await tester.runAsync(() async {
         for (final (name, path) in [
-          ('Vega', 'assets/NotoSansCJKsc-Bold.otf'),
-          ('Arimo', 'assets/Arimo.ttf'),
+          ('VegaMono', 'assets/NotoSansMonoCJKsc-Bold.otf'),
           ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
         ]) {
           await (FontLoader(name)..addFont(rootBundle.load(path))).load();

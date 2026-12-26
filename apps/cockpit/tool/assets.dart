@@ -4,12 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-void pinned(
-  String name,
-  String blob,
-  String hash, {
-  String repo = 'notofonts/noto-cjk',
-}) {
+void pinned(String name, String blob, String hash) {
   final out = File('assets/$name');
   if (out.existsSync() &&
       sha256.convert(out.readAsBytesSync()).toString() == hash) {
@@ -18,7 +13,7 @@ void pinned(
   final gh = Platform.environment['MULTICA_GH_PATH'] ?? 'gh';
   final result = Process.runSync(gh, [
     'api',
-    'repos/$repo/git/blobs/$blob',
+    'repos/notofonts/noto-cjk/git/blobs/$blob',
     '--jq',
     '.content',
   ]);
@@ -77,23 +72,11 @@ void main() {
     '${const JsonEncoder.withIndent(' ').convert(decoded)}\n',
   );
   File('../desktop/src-tauri/icons/icon.ico').copySync('assets/icon.ico');
-  // Metric-compatible with the prototype's Arial readouts on all targets.
+  // Sans/Mono: ASCII occupies one cell, full-width CJK two.
   pinned(
-    'Arimo.ttf',
-    '428b8cb4539e4910832f64384b53ae73de91e423',
-    'e43898b143ec826ac8cb4034816458a7047fbe0836558de2a1f8c6223ae3e0ca',
-    repo: 'google/fonts',
-  );
-  pinned(
-    'Arimo-OFL.txt',
-    'd610cd5937b2dad697afc36c3853626b034dc62d',
-    '11cce536cd2f3864d767003af5dcd739e2e15818cf2279b6175edeadd3960992',
-    repo: 'google/fonts',
-  );
-  pinned(
-    'NotoSansCJKsc-Bold.otf',
-    'ff4c0450e8a5bf0290fbb6013a72dc61a10e8e56',
-    'b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a',
+    'NotoSansMonoCJKsc-Bold.otf',
+    'e62938aec8a5bb2bbbae7282dd6d564ab92eef90',
+    'a452fedfc0619e43e080b7b861ce34cbd3ec4fbcea495bf8c402a5a02a5dcbdc',
   );
   pinned(
     'OFL.txt',

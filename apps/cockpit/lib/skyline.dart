@@ -16,6 +16,7 @@ const night = Color(0xff060d13),
     warn = Color(0xffffbf77),
     track = Color(0xff2b465e),
     pale = Color(0xffb7ddff);
+const _font = 'VegaMono';
 const timing = Cubic(.22, 1, .36, 1);
 const shadows = [
   Shadow(color: Color(0xff061319), blurRadius: 5, offset: Offset(0, 1)),
@@ -26,13 +27,11 @@ TextStyle type(
   Color color = ink,
   FontWeight weight = FontWeight.w600,
 ]) => TextStyle(
-  fontFamily: 'Arimo',
-  fontFamilyFallback: const ['Vega'],
+  fontFamily: _font,
   height: 1.22,
   fontSize: size,
   color: color,
   fontWeight: weight,
-  fontFeatures: const [FontFeature.tabularFigures()],
 );
 Widget fitted(
   String text,
@@ -82,7 +81,7 @@ String grouped(String raw) =>
 
 ThemeData cockpitTheme() => ThemeData(
   brightness: Brightness.dark,
-  fontFamily: 'Vega',
+  fontFamily: _font,
   scaffoldBackgroundColor: night,
   colorScheme: const ColorScheme.dark(
     primary: ice,

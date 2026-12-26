@@ -36,9 +36,7 @@ flutter:
     - assets/
     - art/
   fonts:
-    - family: Arimo
+    - family: VegaMono
       fonts:
-        - asset: assets/Arimo.ttf
-    - family: Vega
-      fonts:
-        - asset: assets/NotoSansCJKsc-Bold.otf
+        - asset: assets/NotoSansMonoCJKsc-Bold.otf
+          weight: 700

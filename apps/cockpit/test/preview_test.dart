@@ -21,18 +21,44 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await (FontLoader(
+      'VegaMono',
+    )..addFont(rootBundle.load('assets/NotoSansMonoCJKsc-Bold.otf'))).load();
+  });
+
+  test('theme and instruments share a fixed Latin/CJK grid', () {
+    final theme = cockpitTheme().textTheme;
+    for (final style in [type(20), theme.bodyMedium!, theme.labelLarge!]) {
+      expect(style.fontFamily, 'VegaMono');
+      double width(String text) {
+        final painter = TextPainter(
+          text: TextSpan(
+            text: text,
+            style: style.copyWith(fontSize: 20, letterSpacing: 0),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final result = painter.width;
+        painter.dispose();
+        return result;
+      }
+
+      for (final pair in ['ii', 'WW', '00', ':.', '飞', '，']) {
+        expect(width(pair), closeTo(width('11'), .01), reason: pair);
+      }
+    }
+  });
+
   if (const bool.fromEnvironment('VEGA_R5_PROOF')) {
     testWidgets('render the cockpit with bundled fonts and synthetic data', (
       tester,
     ) async {
       await tester.runAsync(() async {
-        for (final (family, asset) in [
-          ('Vega', 'assets/NotoSansCJKsc-Bold.otf'),
-          ('Arimo', 'assets/Arimo.ttf'),
-          ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
-        ]) {
-          await (FontLoader(family)..addFont(rootBundle.load(asset))).load();
-        }
+        await (FontLoader(
+          'MaterialIcons',
+        )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
         await DeckCatalog.load();
       });
       tester.view.devicePixelRatio = 1;
@@ -75,6 +101,20 @@ void main() {
       }
 
       await shot('cockpit');
+      for (final (device, size) in [
+        ('desktop', const Size(1440, 900)),
+        ('tablet', const Size(800, 1280)),
+        ('phone', const Size(390, 844)),
+      ]) {
+        tester.view.physicalSize = size;
+        for (final station in ['combat', 'engineering', 'perf']) {
+          model.select(station);
+          await shot('$device-$station');
+        }
+      }
+      tester.view.physicalSize = const Size(1440, 900);
+      model.select(null);
+      await tester.pumpAndSettle();
       await press(tester, find.byTooltip('自定义操控台'));
       await shot('choices');
       await press(tester, find.text('取消'));
