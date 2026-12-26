@@ -432,7 +432,7 @@ class _CockpitDeckState extends State<CockpitDeck> with WidgetsBindingObserver {
                 final scopeWidth = phone ? 48.0 : 80.0;
                 final space = box.maxWidth - tool - scopeWidth - 2 * gap;
                 // Keep two keys at 390 px, including the separate hold target
-                // (52 + 4 px) and a tap face of at least 48 px.
+                // (48 + 4 px) and 48 px of label after 4 px of padding.
                 final minWidth = phone ? 104.0 : 112.0;
                 final paginate = space + gap < (minWidth + gap) * keys.length;
                 final room = space - (paginate ? tool + gap : 0);

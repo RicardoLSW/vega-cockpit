@@ -409,6 +409,7 @@ class Wings {
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             spacing: 8,
+            runSpacing: 3,
             children: [
               Text('当前目标', style: type(13, dim)),
               Text('已完成 $count', style: type(13, dim)),
@@ -435,22 +436,22 @@ class Wings {
               ],
             ),
           SizedBox(height: taskGap),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 3,
             children: [
-              glyph('clock', 17, dim),
-              Text(' 本地截止', style: type(13, dim)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      end == null ? '无时限' : localStamp(end, date: true),
-                      style: type(16, warn, FontWeight.w500),
-                    ),
-                  ),
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  glyph('clock', 17, dim),
+                  Flexible(child: Text(' 本地截止', style: type(13, dim))),
+                ],
+              ),
+              Text(
+                end == null ? '无时限' : localStamp(end, date: true),
+                style: type(16, warn, FontWeight.w500),
               ),
             ],
           ),

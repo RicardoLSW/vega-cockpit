@@ -68,7 +68,9 @@ class _DockKey extends StatelessWidget {
                 style:
                     TextButton.styleFrom(
                       minimumSize: const Size(48, 60),
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: a?.holdable == true ? 2 : 5,
+                      ),
                       shape: const RoundedRectangleBorder(),
                       foregroundColor: ice,
                     ).copyWith(
@@ -122,7 +124,7 @@ class _DockKey extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 4),
               child: SizedBox(
-                width: 52,
+                width: 48,
                 height: 50,
                 child: _HoldTarget(
                   action: a,
