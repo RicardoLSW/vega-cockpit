@@ -38,5 +38,8 @@ flutter:
   fonts:
     - family: VegaMono
       fonts:
+        - asset: assets/Inconsolata.ttf
+    - family: VegaMonoCJK
+      fonts:
         - asset: assets/NotoSansMonoCJKsc-Bold.otf
           weight: 700

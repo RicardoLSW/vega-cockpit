@@ -4,7 +4,12 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-void pinned(String name, String blob, String hash) {
+void pinned(
+  String name,
+  String blob,
+  String hash, {
+  String repo = 'notofonts/noto-cjk',
+}) {
   final out = File('assets/$name');
   if (out.existsSync() &&
       sha256.convert(out.readAsBytesSync()).toString() == hash) {
@@ -13,7 +18,7 @@ void pinned(String name, String blob, String hash) {
   final gh = Platform.environment['MULTICA_GH_PATH'] ?? 'gh';
   final result = Process.runSync(gh, [
     'api',
-    'repos/notofonts/noto-cjk/git/blobs/$blob',
+    'repos/$repo/git/blobs/$blob',
     '--jq',
     '.content',
   ]);
@@ -72,7 +77,19 @@ void main() {
     '${const JsonEncoder.withIndent(' ').convert(decoded)}\n',
   );
   File('../desktop/src-tauri/icons/icon.ico').copySync('assets/icon.ico');
-  // Sans/Mono: ASCII occupies one cell, full-width CJK two.
+  // Half-em Latin and symbols, full-em CJK. Both available offline.
+  pinned(
+    'Inconsolata.ttf',
+    '94747bd08d6314fa643f0bfbdf2ab70fd02f7aec',
+    '23ded25b447074d00659392bf9b1123d89df55cb07b0ad9bfef3366d199b5fcb',
+    repo: 'google/fonts',
+  );
+  pinned(
+    'Inconsolata-OFL.txt',
+    '65f04cae46c0b8c7b0cd143adc6d09952497d28d',
+    '29bd0cfd0fb2a45f9b057c834a057724bae1f63b525a8ac83d3e7525706d9f80',
+    repo: 'google/fonts',
+  );
   pinned(
     'NotoSansMonoCJKsc-Bold.otf',
     'e62938aec8a5bb2bbbae7282dd6d564ab92eef90',

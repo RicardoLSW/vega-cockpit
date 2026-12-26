@@ -16,7 +16,10 @@ const night = Color(0xff060d13),
     warn = Color(0xffffbf77),
     track = Color(0xff2b465e),
     pale = Color(0xffb7ddff);
+// Inconsolata covers the half-cell symbols (°, −, —, ✓) that are
+// proportional even in Noto Sans Mono CJK. Han glyphs use two cells.
 const _font = 'VegaMono';
+const _fallback = ['VegaMonoCJK'];
 const timing = Cubic(.22, 1, .36, 1);
 const shadows = [
   Shadow(color: Color(0xff061319), blurRadius: 5, offset: Offset(0, 1)),
@@ -28,6 +31,7 @@ TextStyle type(
   FontWeight weight = FontWeight.w600,
 ]) => TextStyle(
   fontFamily: _font,
+  fontFamilyFallback: _fallback,
   height: 1.22,
   fontSize: size,
   color: color,
@@ -82,6 +86,7 @@ String grouped(String raw) =>
 ThemeData cockpitTheme() => ThemeData(
   brightness: Brightness.dark,
   fontFamily: _font,
+  fontFamilyFallback: _fallback,
   scaffoldBackgroundColor: night,
   colorScheme: const ColorScheme.dark(
     primary: ice,

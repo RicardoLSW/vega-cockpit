@@ -23,9 +23,13 @@ void main() {
 
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    await (FontLoader(
-      'VegaMono',
-    )..addFont(rootBundle.load('assets/NotoSansMonoCJKsc-Bold.otf'))).load();
+    for (final (family, asset) in [
+      ('VegaMono', 'assets/Inconsolata.ttf'),
+      ('VegaMonoCJK', 'assets/NotoSansMonoCJKsc-Bold.otf'),
+      ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
+    ]) {
+      await (FontLoader(family)..addFont(rootBundle.load(asset))).load();
+    }
   });
 
   test('theme and instruments share a fixed Latin/CJK grid', () {
@@ -45,8 +49,12 @@ void main() {
         return result;
       }
 
-      for (final pair in ['ii', 'WW', '00', ':.', '飞', '，']) {
-        expect(width(pair), closeTo(width('11'), .01), reason: pair);
+      final cell = width('1');
+      for (final glyph in 'iW0:.é°³·×–—…›↑→↓−◆✓'.split('')) {
+        expect(width(glyph), closeTo(cell, .01), reason: glyph);
+      }
+      for (final glyph in ['飞', '，', '▶']) {
+        expect(width(glyph), closeTo(cell * 2, .01), reason: glyph);
       }
     }
   });
@@ -55,12 +63,7 @@ void main() {
     testWidgets('render the cockpit with bundled fonts and synthetic data', (
       tester,
     ) async {
-      await tester.runAsync(() async {
-        await (FontLoader(
-          'MaterialIcons',
-        )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-        await DeckCatalog.load();
-      });
+      await tester.runAsync(DeckCatalog.load);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1440, 900);
       addTearDown(tester.view.reset);

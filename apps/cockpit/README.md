@@ -21,7 +21,7 @@ TCP 建连上限与 [sc-5.0.4 客户端](https://github.com/cig-oss/starcitizen-
 
 ## 从源码运行
 
-使用 Flutter 3.50.4 / Dart 3.14.4、Rust stable、protoc、GitHub CLI。`tool/assets.dart` 从旧 Tauri 窗口资源中提取许可、图标和动作目录，并校验 Noto Sans Mono CJK SC Bold 及其 OFL 许可的固定摘要。界面和仪表共用内置等宽字体，半角字母、数字、标点占一格，中文全角字符占两格。首次获取依赖、构建目标及字体需网络。构建入口为 `lib/main.dart`；`tool/preview.dart` 仅用于合成演示。
+使用 Flutter 3.50.4 / Dart 3.14.4、Rust stable、protoc、GitHub CLI。`tool/assets.dart` 从旧 Tauri 窗口资源中提取许可、图标和动作目录，并校验 Inconsolata、Noto Sans Mono CJK SC Bold 及各自 OFL 许可的固定摘要。界面和仪表共用内置等宽字体，半角字母、数字、标点与 `°`、`−`、`—` 等符号占一格，中文全角字符占两格。由旧版升级源码时，可先移走原先生成的 `assets/` 再运行下列命令，避免把旧字体一并打包。首次获取依赖、构建目标及字体需网络。构建入口为 `lib/main.dart`；`tool/preview.dart` 仅用于合成演示。
 
 ```sh
 cd apps/cockpit
