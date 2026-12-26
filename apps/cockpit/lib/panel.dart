@@ -242,6 +242,31 @@ class _Header extends StatelessWidget {
         ],
       ],
     );
+    final details = LayoutBuilder(
+      builder: (_, box) => Row(
+        spacing: gap,
+        children: [
+          if (!phone)
+            // Cap the status group without reserving unused space on tablets.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: showShard ? box.maxWidth * .6 : box.maxWidth,
+              ),
+              child: FittedBox(fit: BoxFit.scaleDown, child: status),
+            ),
+          if (w >= 1200 && frame.seated && frame.unavailable == null)
+            Expanded(
+              child: Text(
+                [s['ship'], s['mode']].whereType<String>().join('　'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type(13, dim),
+              ),
+            ),
+          if (showShard) Expanded(child: shard),
+        ],
+      ),
+    );
     final button = TextButton.styleFrom(
       padding: EdgeInsets.symmetric(horizontal: phone ? 7 : 16),
       minimumSize: const Size(44, 44),
@@ -261,42 +286,8 @@ class _Header extends StatelessWidget {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanStart: window == null ? null : (_) => window!.drag(),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: gap,
-                children: [
-                  if (!phone)
-                    Expanded(
-                      flex: 2,
-                      child: Row(
-                        spacing: gap,
-                        children: [
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: status,
-                            ),
-                          ),
-                          if (w >= 1200 &&
-                              frame.seated &&
-                              frame.unavailable == null)
-                            Flexible(
-                              child: Text(
-                                [
-                                  s['ship'],
-                                  s['mode'],
-                                ].whereType<String>().join('　'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type(13, dim),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  if (showShard) Expanded(child: shard),
-                ],
-              ),
+              // Keep the drag area even when a narrow header has no readings.
+              child: SizedBox.expand(child: details),
             ),
           ),
           TextButton(
