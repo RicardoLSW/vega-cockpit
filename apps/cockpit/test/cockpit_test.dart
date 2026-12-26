@@ -109,13 +109,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('sample-shard-01'), findsOneWidget);
-    for (final label in ['武器', '引擎', '护盾', '量子', '雷达', '生命维持', '冷却']) {
-      expect(find.text(label), findsWidgets);
+    for (final label in ['武器', '引擎', '雷达', '生命维持', '冷却']) {
+      expect(find.bySemanticsLabel('$label · 未知'), findsOneWidget);
     }
-    expect(find.text('牵引'), findsNothing);
-    expect(find.text('部分供电'), findsOneWidget);
-    expect(find.text('未供电'), findsOneWidget);
-    expect(find.text('2 / 7 已知'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('牵引')), findsNothing);
+    expect(find.bySemanticsLabel('护盾 · 部分供电'), findsOneWidget);
+    expect(find.bySemanticsLabel('量子 · 未供电'), findsOneWidget);
+    expect(find.byTooltip('查看供电回路 · 2 / 7 已知'), findsOneWidget);
     expect(find.text('黑匣子'), findsNothing);
     expect(find.byTooltip('自定义操控台'), findsOneWidget);
     for (final size in [const Size(800, 1280), const Size(390, 844)]) {
@@ -131,16 +131,17 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.textContaining('sample-shard-01'), findsNothing);
-    expect(find.text('牵引'), findsOneWidget);
-    expect(find.text('部分供电'), findsNothing);
-    expect(find.text('1 / 8 已知'), findsOneWidget);
+    expect(find.bySemanticsLabel('牵引 · 未供电'), findsOneWidget);
+    expect(find.bySemanticsLabel('护盾 · 未知'), findsOneWidget);
+    expect(find.byTooltip('查看供电回路 · 1 / 8 已知'), findsOneWidget);
     frame({
       'phase': 3,
       'power': {'sensors': true, 'shield_generators': true},
     });
     await tester.pumpAndSettle();
-    expect(find.text('已供电'), findsNWidgets(2));
-    expect(find.text('2 / 7 已知'), findsOneWidget);
+    expect(find.bySemanticsLabel('量子 · 已供电'), findsOneWidget);
+    expect(find.bySemanticsLabel('雷达 · 已供电'), findsOneWidget);
+    expect(find.byTooltip('查看供电回路 · 2 / 7 已知'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
     await tester.pumpAndSettle();
     expect(model.station, 'perf');
@@ -358,12 +359,12 @@ void main() {
         expect(m.pinned, 'flight');
         if (next == 'flight') {
           expect(find.text('个人状态'), findsOneWidget);
-          expect(find.text('推进储备'), findsNothing);
+          expect(find.byKey(const Key('flight-systems')), findsNothing);
           expect(find.byTooltip('自定义操控台'), findsNothing);
           continue;
         }
         expect(find.text('$reason · 无驾驶仪表'), findsOneWidget);
-        expect(find.text('推进储备'), findsNothing);
+        expect(find.byKey(const Key('flight-systems')), findsNothing);
         expect(find.text('728'), findsNothing);
         await tester.tap(find.text('查看当前场景'));
         await tester.pump();
@@ -379,10 +380,226 @@ void main() {
       m.select('flight');
       m.receive(sample({'radar': null}));
       await tester.pump();
-      expect(find.text('推进储备'), findsOneWidget);
+      expect(find.byKey(const Key('flight-systems')), findsOneWidget);
       expect(find.text('未提供'), findsOneWidget);
     },
   );
+  testWidgets('center strip pairs reserve values and icon-only circuits', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(
+        sample({
+          'hydrogen': 0,
+          'quantum': 100,
+          'boost': null,
+          'power': {
+            'weapons': true,
+            'engines': false,
+            'tractor': false,
+            'shield_generators': false,
+            'shield_emitters': true,
+          },
+        }),
+      );
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    final strip = find.byKey(const Key('flight-systems'));
+    Finder within(Finder f) => find.descendant(of: strip, matching: f);
+    for (final size in const [
+      Size(1440, 900),
+      Size(1020, 740),
+      Size(800, 1280),
+      Size(390, 844),
+      Size(320, 568),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(within(find.byType(LinearProgressIndicator)), findsNothing);
+      for (final text in ['0%', '100%', '—']) {
+        expect(within(find.text(text)), findsOneWidget);
+      }
+      expect(find.bySemanticsLabel('加力余量 · 未知'), findsOneWidget);
+      expect(within(find.text('已供电')), findsNothing);
+      expect(within(find.text('未供电')), findsNothing);
+      expect(within(find.byIcon(Icons.close)), findsNWidgets(2));
+      expect(within(find.byIcon(Icons.contrast)), findsOneWidget);
+      expect(within(find.byIcon(Icons.question_mark)), findsNWidgets(4));
+      final reserve = tester.getCenter(within(find.text('100%')));
+      final engine = tester.getCenter(find.bySemanticsLabel('引擎 · 未供电'));
+      expect(tester.getCenter(strip).dx, closeTo(size.width / 2, 1));
+      if (size.width > 680) {
+        expect(engine.dy, closeTo(reserve.dy, 1));
+        expect(engine.dx, greaterThan(reserve.dx));
+      } else {
+        expect(engine.dy, greaterThan(reserve.dy));
+      }
+      expect(tester.takeException(), isNull);
+    }
+    model.clear('断流');
+    await tester.pumpAndSettle();
+    expect(strip, findsNothing);
+  });
+
+  testWidgets(
+    'vitals fill the flight wing without moving the center or phone layout',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final model = ScreenModel()..setMotion(false);
+      addTearDown(model.dispose);
+      final systems = find.byKey(const Key('flight-systems'));
+      for (final size in const [
+        Size(1020, 740),
+        Size(1180, 820),
+        Size(1440, 900),
+        Size(1920, 1080),
+        Size(800, 1280),
+        Size(390, 844),
+      ]) {
+        tester.view.physicalSize = size;
+        for (final phase in [1, 4]) {
+          model.receive(
+            sample({
+              'phase': phase,
+              'uec': '48650',
+              'health': 97,
+              'oxygen': 99,
+              'food': 76,
+              'water': 84,
+            }),
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Panel(model: model, remote: true, onSettings: () {}),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final balance = tester.getCenter(find.text('48,650 UEC'));
+          final health = tester.getCenter(find.text('生命'));
+          final oxygen = tester.getCenter(find.text('血氧'));
+          if (size.width >= 1020) {
+            expect(
+              balance.dy,
+              closeTo(tester.getCenter(systems).dy, 3),
+              reason: '$size phase $phase',
+            );
+            expect(oxygen.dy - health.dy, greaterThan(36));
+            expect(
+              tester.getCenter(find.text('饱食度')).dy,
+              greaterThan(oxygen.dy),
+            );
+            expect(
+              tester.getCenter(find.text('水分')).dy,
+              greaterThan(tester.getCenter(find.text('饱食度')).dy),
+            );
+            expect(find.text('48,650 UEC').hitTestable(), findsOneWidget);
+          } else {
+            expect(health.dy, closeTo(oxygen.dy, 1));
+            if (size.width == 800) {
+              final summary = find.text(phase == 4 ? '量子态 · 暂停低盾提示' : '威胁 —');
+              expect(
+                tester.getCenter(summary).dy - balance.dy,
+                inInclusiveRange(15, 50),
+              );
+            }
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
+  testWidgets('flight mission uses full lines for long title and objective', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final title = '从新巴贝奇向轨道站运送医疗物资' * 4;
+    final target = '前往货运中心，卸下全部货物并向调度员交付清单。' * 5;
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(
+        sample({
+          'contract': {
+            'title': title,
+            'current_objective': {'text': target},
+            'objectives_total': 8,
+            'objectives_completed': 3,
+          },
+        }),
+      );
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    for (final size in [
+      const Size(1440, 900),
+      const Size(800, 1280),
+      const Size(390, 844),
+      const Size(320, 568),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      for (final text in [title, target]) {
+        final line = tester.widget<Text>(find.text(text));
+        expect(line.maxLines, isNull);
+        expect(line.overflow, isNot(TextOverflow.ellipsis));
+      }
+      expect(
+        tester.getSize(find.text(target)).width,
+        greaterThanOrEqualTo(tester.getSize(find.text(title)).width),
+      );
+      expect(find.text('已完成 3 / 8'), findsOneWidget);
+      expect(find.text('无时限'), findsOneWidget);
+      if (size.width < 680) {
+        expect(
+          tester.getTopLeft(find.text('追踪任务')).dy,
+          lessThan(tester.getTopLeft(find.text('个人状态')).dy),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+    'large text moves the deadline below its label instead of shrinking it',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 720);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final model = ScreenModel()
+        ..setMotion(false)
+        ..receive(
+          sample({
+            'contract': {'title': '物资交付', 'ends_at_unix_ms': 1767234567000},
+          }),
+        );
+      addTearDown(model.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: model, remote: true, onSettings: () {}),
+        ),
+      );
+      final date = find.text(localStamp(1767234567000, date: true));
+      expect(
+        tester.getTopLeft(date).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.text(' 本地截止')).dy),
+      );
+    },
+  );
+
   testWidgets(
     'R5: 01 keeps both wings, replacing the entire flight core for quantum',
     (tester) async {
@@ -398,8 +615,11 @@ void main() {
         ),
       );
       expect(find.text('已连接'), findsOneWidget);
-      final left = tester.getTopLeft(find.text('推进储备'));
-      final right = tester.getTopLeft(find.text('个人状态'));
+      final left = tester.getTopLeft(find.text('个人状态'));
+      final right = tester.getTopLeft(find.text('追踪任务'));
+      final systems = find.byKey(const Key('flight-systems'));
+      final stripCenter = tester.getCenter(systems);
+      expect(stripCenter.dx, 720);
       expect(left.dx, closeTo(77, 5));
       expect(right.dx, closeTo(1157, 6));
       expect(tester.getCenter(find.text('247°')).dx, 720);
@@ -423,8 +643,9 @@ void main() {
         expect(find.text('247°'), findsNothing);
         expect(find.text('垂直速度'), findsNothing);
         expect(find.text(phase == 3 ? '量子对准' : '距抵达'), findsOneWidget);
-        expect(tester.getTopLeft(find.text('推进储备')), left);
-        expect(tester.getTopLeft(find.text('个人状态')), right);
+        expect(tester.getTopLeft(find.text('个人状态')), left);
+        expect(tester.getTopLeft(find.text('追踪任务')), right);
+        expect(tester.getCenter(systems), stripCenter);
       }
       model.receive(
         sample({

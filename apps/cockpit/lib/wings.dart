@@ -140,31 +140,100 @@ class Wings {
           );
   }
 
-  Widget get stores => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      cap('engines', '推进储备'),
-      SizedBox(height: compact ? 5 : 16),
-      for (final (icon, label, key) in [
-        ('hydrogen', '氢燃料', 'hydrogen'),
-        ('drive', '量子燃料', 'quantum'),
-        ('boost', '加力余量', 'boost'),
-      ])
-        Padding(
-          padding: EdgeInsets.only(
-            bottom: key == 'boost'
-                ? 0
-                : compact
-                ? 5
-                : phone
-                ? 16
-                : 22,
+  // Use the same explanation for pointer hover, touch and keyboard activation.
+  // Inspecting an indicator is local; only the chevron changes stations.
+  Widget _inspect(String label, Widget child, {String? detail}) => Expanded(
+    child: Tooltip(
+      message: detail == null ? label : '$label\n$detail',
+      excludeFromSemantics: true,
+      preferBelow: false,
+      verticalOffset: 26,
+      textStyle: type(14).copyWith(height: 1.4),
+      decoration: BoxDecoration(
+        color: const Color(0xff102332),
+        border: Border.all(color: track),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => context
+              .findAncestorStateOfType<TooltipState>()
+              ?.ensureTooltipVisible(),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            padding: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(6),
+            ),
           ),
-          child: percent(icon, label, key),
+          child: Semantics(
+            label: label,
+            hint: detail,
+            excludeSemantics: true,
+            child: child,
+          ),
         ),
-    ],
+      ),
+    ),
   );
-  Widget get power {
+
+  Widget get _reserves {
+    Widget reserve(String icon, String label, String key) {
+      final value = model.frame.progress(key);
+      final text = reading(value, unit: '%');
+      return _inspect(
+        '$label · ${value == null ? '未知' : text}',
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              glyph(icon, 20 + 2 * room),
+              Text(text, style: type(21 + 3 * room, value == null ? dim : ink)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        reserve('hydrogen', '氢燃料', 'hydrogen'),
+        reserve('drive', '量子燃料', 'quantum'),
+        reserve('boost', '加力余量', 'boost'),
+      ],
+    );
+  }
+
+  Widget _indicator(String icon, String status) {
+    final (color, mark) = switch (status) {
+      '已供电' => (good, null),
+      '未供电' => (danger, Icons.close),
+      '部分供电' => (warn, Icons.contrast),
+      _ => (dim, Icons.question_mark),
+    };
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        glyph(icon, 21 + 2 * room, color),
+        if (mark != null)
+          Positioned(
+            right: -5,
+            bottom: -5,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                color: night,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(mark, color: color, size: 14),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget get _power {
     final data = s['power'];
     final generator = data?['shield_generators'];
     final emitter = data?['shield_emitters'];
@@ -194,157 +263,224 @@ class Wings {
       ('冷却', 'cool', state(data?['coolers'])),
     ];
     final known = feeds.where((f) => f.$3 != '—').length;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Row(
       children: [
-        cap('power', '供电回路', 'engineering', '$known / ${feeds.length} 已知'),
-        SizedBox(height: gap),
         for (final (label, icon, status) in feeds)
-          Tooltip(
-            message: switch (label) {
+          _inspect(
+            '$label · ${status == '—' ? '未知' : status}',
+            _indicator(icon, status),
+            detail: switch (label) {
               '护盾' => '发生器：${state(generator)} · 发射器：${state(emitter)}',
               '量子' => '依据量子引擎阶段和指示灯判断',
               '雷达' => '雷达与传感器阵列',
-              _ => '$label · $status',
+              _ => null,
             },
-            child: ConstrainedBox(
+          ),
+        IconButton(
+          tooltip: '查看供电回路 · $known / ${feeds.length} 已知',
+          onPressed: () => model.select('engineering'),
+          icon: const Icon(Icons.chevron_right, color: ice),
+        ),
+      ],
+    );
+  }
+
+  Widget get systems => DecoratedBox(
+    key: const Key('flight-systems'),
+    decoration: const BoxDecoration(
+      border: Border(top: BorderSide(color: track)),
+    ),
+    child: phone
+        ? Column(mainAxisSize: MainAxisSize.min, children: [_reserves, _power])
+        : Row(
+            children: [
+              Expanded(flex: 2, child: _reserves),
+              const SizedBox(
+                height: 24,
+                child: VerticalDivider(color: track, width: 24),
+              ),
+              Expanded(flex: 3, child: _power),
+            ],
+          ),
+  );
+
+  Widget get life => lifeColumn(0);
+
+  // Use the instrument as a minimum, not a fixed height: enlarged text can
+  // still grow into the station scroll view. Phones stay compact.
+  Widget lifeColumn(
+    double height, {
+    bool stacked = false,
+    bool onFoot = false,
+  }) {
+    const pairs = [
+      [('health', '生命', 'health'), ('oxygen', '血氧', 'oxygen')],
+      [('food', '饱食度', 'food'), ('water', '水分', 'water')],
+    ];
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: height),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          cap('helmet', '个人状态'),
+          if (stacked) ...[
+            for (final pair in pairs)
+              for (final (icon, label, key) in pair) percent(icon, label, key),
+            const Divider(height: 1, color: track),
+          ] else ...[
+            SizedBox(height: gap),
+            for (final pair in pairs) ...[
+              Row(
+                spacing: phone
+                    ? 26
+                    : compact
+                    ? 13
+                    : 24,
+                children: [
+                  for (final (icon, label, key) in pair)
+                    Expanded(child: percent(icon, label, key, small: true)),
+                ],
+              ),
+              SizedBox(
+                height: compact
+                    ? 6
+                    : phone
+                    ? 8
+                    : 14,
+              ),
+            ],
+          ],
+          for (final (icon, label, value) in [
+            ('pulse', '心率', reading(s['heart'], unit: ' BPM')),
+            (
+              'temperature',
+              '体温',
+              reading(s['temperature'], digits: 1, unit: ' °C'),
+            ),
+            if (onFoot)
+              (
+                'medication',
+                '药物影响',
+                switch (s['intoxication']) {
+                  0 => '清醒',
+                  1 => '轻微',
+                  2 => '中毒',
+                  3 => '过量',
+                  _ => '—',
+                },
+              )
+            else
+              ('radiation', '环境辐射率', reading(s['radiation'], digits: 3)),
+            ('crime', '犯罪等级', reading(s['crime'])),
+            ('credit', '余额', balance),
+          ]) ...[
+            if (stacked && icon == 'crime')
+              const Divider(height: 1, color: track),
+            ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight: compact ? 26 : 32 + 14 * room,
+                minHeight: stacked
+                    ? (icon == 'credit' ? 48 : 32 + 8 * room)
+                    : phone
+                    ? 31
+                    : (compact ? 23 : 29) + 18 * room,
               ),
               child: Row(
-                spacing: 8,
                 children: [
-                  glyph(icon, compact ? 17 : 19 + 3 * room, pale),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: fitted(label, 14 + 2 * room),
+                  if (icon == 'medication')
+                    Icon(
+                      Icons.medication_outlined,
+                      size: stacked ? 24 : 17,
+                      color: ice,
+                    )
+                  else if (stacked)
+                    SizedBox.square(dimension: 24, child: glyph(icon, 24))
+                  else
+                    glyph(icon, 17),
+                  SizedBox(width: stacked ? 10 : 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 144),
+                    child: Text.rich(
+                      TextSpan(
+                        style: type(
+                          stacked ? 15 + 2 * room : 14 + room,
+                          const Color(0xffc8dbdb),
+                        ),
+                        text: label,
+                        children: [
+                          if (icon == 'radiation')
+                            TextSpan(text: '  原值', style: type(12, dim)),
+                        ],
+                      ),
                     ),
                   ),
-                  Flexible(
+                  const SizedBox(width: 6),
+                  Expanded(
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: fitted(status, 13 + 2 * room, switch (status) {
-                        '已供电' => good,
-                        '未供电' => danger,
-                        '部分供电' => warn,
-                        _ => dim,
-                      }),
+                      child: fitted(
+                        value,
+                        stacked
+                            ? 19 + 3 * room
+                            : (compact ? 14 : 15) + 2 * room,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-      ],
+          ],
+        ],
+      ),
     );
   }
 
-  Widget get port => Column(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-    children: [
-      stores,
-      SizedBox(height: compact ? 6 : 16),
-      power,
-    ],
-  );
-  Widget get starboard => Column(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-    children: [
-      mission,
-      SizedBox(height: compact ? 6 : 16),
-      life,
-    ],
-  );
-  Widget get life => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      cap('helmet', '个人状态'),
-      SizedBox(height: gap),
-      for (final pair in [
-        [('health', '生命', 'health'), ('oxygen', '血氧', 'oxygen')],
-        [('food', '饱食度', 'food'), ('water', '水分', 'water')],
-      ]) ...[
-        Row(
-          children: [
-            for (final (icon, label, key) in pair) ...[
-              if (icon == pair.last.$1)
-                SizedBox(
-                  width: phone
-                      ? 26
-                      : compact
-                      ? 13
-                      : 24,
-                ),
-              Expanded(child: percent(icon, label, key, small: true)),
-            ],
-          ],
-        ),
-        SizedBox(
-          height: compact
-              ? 6
-              : phone
-              ? 8
-              : 14,
-        ),
-      ],
-      for (final (icon, label, value) in [
-        ('pulse', '心率', reading(s['heart'], unit: ' BPM')),
-        (
-          'temperature',
-          '体温',
-          reading(s['temperature'], digits: 1, unit: ' °C'),
-        ),
-        ('radiation', '环境辐射率', reading(s['radiation'], digits: 3)),
-        ('crime', '犯罪等级', reading(s['crime'])),
-        ('credit', '余额', balance),
-      ])
-        ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: phone ? 31 : (compact ? 23 : 29) + 18 * room,
-          ),
-          child: Row(
-            children: [
-              glyph(icon, 17),
-              const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 144),
-                child: Text.rich(
-                  TextSpan(
-                    style: type(14 + room, const Color(0xffc8dbdb)),
-                    text: label,
-                    children: [
-                      if (icon == 'radiation')
-                        TextSpan(text: '  原值', style: type(12, dim)),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: fitted(value, (compact ? 14 : 15) + 2 * room),
-                ),
-              ),
-            ],
-          ),
-        ),
-    ],
-  );
+  String get location {
+    final path = (s['path'] as List?)?.join(' / ');
+    return path == null || path.isEmpty ? '—' : path;
+  }
+
   Widget get mission {
     final detail = model.frame.unavailable != null;
-    // On foot, the mission shares a column with the live heart trend.
-    final taskGap = detail && !compact && !phone ? 6.0 : gap;
+    final taskGap = phone
+        ? 10.0
+        : compact
+        ? 12.0
+        : 16.0;
     final task = s['contract'];
     final end = task?['ends_at_unix_ms'];
     final total = task?['objectives_total'],
         done = task?['objectives_completed'];
-    final location = (s['path'] as List?)?.join('　/　');
+    final place = location;
+    final dedicated = !phone;
+    final heading = cap('navigate', '追踪任务');
+    final position = Tooltip(
+      message: place,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          glyph('location', 16),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              place,
+              style: type(14, dim),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
     final valid =
         total is int && total > 0 && done is int && done >= 0 && done <= total;
     final count = valid ? '$done / $total' : '—';
     final title = task?['title'] as String?;
+    final giver = task?['giver_name'];
+    final titleSize = switch ((title?.length ?? 0) > 12) {
+      true => dedicated ? 19 + room : 17.0,
+      false when detail && !phone => 24 + 2 * room,
+      false => compact || phone ? 20.0 : 23.0,
+    };
     final name = Text(
       title == null || title.isEmpty
           ? (task != null
@@ -353,59 +489,54 @@ class Wings {
                 ? '等待任务详情'
                 : '未收到追踪任务')
           : title,
-      style: type(
-        (title?.length ?? 0) > 12
-            ? 17
-            : compact
-            ? 18
-            : phone
-            ? 20
-            : 23,
-      ).copyWith(letterSpacing: .7),
-      maxLines: detail ? null : 2,
-      overflow: detail ? null : TextOverflow.ellipsis,
+      style: type(titleSize).copyWith(
+        letterSpacing: .7,
+        height: detail ? null : 1.32,
+        shadows: phone ? shadows : null,
+      ),
+      softWrap: true,
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        cap('navigate', '追踪任务'),
-        SizedBox(height: compact ? 4 : 9),
-        Row(
-          children: [
-            glyph('location', 17),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                location == null || location.isEmpty ? '—' : location,
-                style: type(14, dim),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: taskGap),
-        name,
-        if (detail && task?['giver_name'] is String)
-          Text('委托方  ${task['giver_name']}', style: type(14, dim)),
-        if (task != null) ...[
-          SizedBox(height: compact ? 7 : 15),
-          Text('已完成 $count', style: type(13, dim)),
-          const SizedBox(height: 6),
+        if (detail)
+          heading
+        else
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
-              Text('当前目标', style: type(13, dim)),
-              Expanded(
-                child: Text(
-                  task['current_objective']?['text'] ?? '—',
-                  style: type(15),
-                  maxLines: detail ? null : 2,
-                  overflow: detail ? null : TextOverflow.ellipsis,
-                ),
+              Expanded(child: heading),
+              Flexible(
+                child: Align(alignment: Alignment.centerRight, child: position),
               ),
             ],
+          ),
+        SizedBox(height: compact ? 2 : 6),
+        name,
+        if (detail && giver is String && giver.trim().isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: phone ? 4 : 8),
+            child: Text('委托方  $giver', style: type(14 + room, dim)),
+          ),
+        if (task != null) ...[
+          SizedBox(height: taskGap),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            runSpacing: 3,
+            children: [
+              Text('当前目标', style: type(13, dim)),
+              Text('已完成 $count', style: type(13, dim)),
+            ],
+          ),
+          SizedBox(height: dedicated ? 8 : 4),
+          Text(
+            task['current_objective']?['text'] ?? '—',
+            style: type(dedicated ? 17 + room : 15).copyWith(
+              height: dedicated ? 1.45 : 1.35,
+              shadows: phone ? shadows : null,
+            ),
           ),
           SizedBox(height: taskGap),
           if (valid)
@@ -423,22 +554,22 @@ class Wings {
               ],
             ),
           SizedBox(height: taskGap),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 3,
             children: [
-              glyph('clock', 17, dim),
-              Text(' 本地截止', style: type(13, dim)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      end == null ? '无时限' : localStamp(end, date: true),
-                      style: type(16, warn, FontWeight.w500),
-                    ),
-                  ),
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  glyph('clock', 17, dim),
+                  Flexible(child: Text(' 本地截止', style: type(13, dim))),
+                ],
+              ),
+              Text(
+                end == null ? '无时限' : localStamp(end, date: true),
+                style: type(16, warn, FontWeight.w500),
               ),
             ],
           ),

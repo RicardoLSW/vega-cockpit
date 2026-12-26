@@ -638,7 +638,9 @@ class _Station extends StatelessWidget {
       phone: phone,
       room: extra.clamp(0.0, 1.8),
     );
-    if (!flying) return LiveStation(wings, motion, tablet: tablet);
+    if (!flying) {
+      return LiveStation(wings, motion, tablet: tablet, height: height);
+    }
     final core = FlightInstrument(f, motion: motion, remote: remote);
     final vertical = phone
         ? 7.0
@@ -660,33 +662,44 @@ class _Station extends StatelessWidget {
     final coreMin = phone
         ? (f.mode == 'align' || f.mode == 'travel' ? 415.0 : 382.0)
         : 405.0;
-    Widget wing(Widget child, double h) => ConstrainedBox(
-      constraints: BoxConstraints(minHeight: h),
-      child: child,
+    // On portrait tablets leave space for the strip and both columns below.
+    final tabletCenter = math.max(coreMin + 48, available - 320);
+    // Keep the strip outside the animated flight/quantum replacement.
+    Widget center(double h) => SizedBox(
+      height: h,
+      child: Column(
+        children: [
+          Expanded(child: core),
+          wings.systems,
+        ],
+      ),
     );
     return Padding(
       padding: EdgeInsets.symmetric(vertical: vertical),
       child: Column(
         spacing: gap,
         children: [
-          if (phone)
+          if (phone) ...[
             Column(
-              spacing: 24,
               children: [
                 SizedBox(height: coreMin, child: core),
-                wings.life,
-                wings.port,
-                wings.mission,
+                wings.systems,
               ],
-            )
-          else if (tablet) ...[
-            SizedBox(height: math.max(coreMin, available - 450), child: core),
+            ),
+            wings.mission,
+            wings.life,
+          ] else if (tablet) ...[
+            center(tabletCenter),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: w * .07,
               children: [
-                Expanded(child: wing(wings.port, 438)),
-                Expanded(child: wing(wings.starboard, 438)),
+                Expanded(
+                  child: wings.lifeColumn(
+                    math.max(0, available - tabletCenter - gap),
+                  ),
+                ),
+                Expanded(child: wings.mission),
               ],
             ),
           ] else
@@ -695,22 +708,20 @@ class _Station extends StatelessWidget {
                 final gutter = w < 1200 ? 16.0 : (w * .025).clamp(20.0, 58.0);
                 final side = math.max(216.0, (box.maxWidth - 2 * gutter) / 4.7);
                 final h = math.max(available, compact ? 465.0 : 558.0);
-                Widget rack(Widget child, double bottom) => SizedBox(
+                Widget rack(Widget child) => SizedBox(
                   width: side,
                   child: Padding(
                     padding: EdgeInsets.symmetric(horizontal: w * .003),
-                    child: wing(child, h - bottom),
+                    child: child,
                   ),
                 );
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: gutter,
                   children: [
-                    rack(wings.port, size.height * .012),
-                    Expanded(
-                      child: SizedBox(height: h, child: core),
-                    ),
-                    rack(wings.starboard, 2),
+                    rack(wings.lifeColumn(h, stacked: true)),
+                    Expanded(child: center(h)),
+                    rack(wings.mission),
                   ],
                 );
               },

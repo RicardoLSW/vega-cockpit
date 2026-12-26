@@ -68,7 +68,9 @@ class _DockKey extends StatelessWidget {
                 style:
                     TextButton.styleFrom(
                       minimumSize: const Size(48, 60),
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: a?.holdable == true ? 2 : 5,
+                      ),
                       shape: const RoundedRectangleBorder(),
                       foregroundColor: ice,
                     ).copyWith(
@@ -122,7 +124,7 @@ class _DockKey extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 4),
               child: SizedBox(
-                width: 52,
+                width: 48,
                 height: 50,
                 child: _HoldTarget(
                   action: a,
@@ -197,6 +199,7 @@ class _PickerState extends State<_Picker> {
           child: LayoutBuilder(
             builder: (context, box) {
               final compact = box.maxHeight < 340;
+              final scope = widget.model.commonDeck ? '通用' : '本船';
               return Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -207,7 +210,12 @@ class _PickerState extends State<_Picker> {
                     if (!compact) ...[
                       Row(
                         children: [
-                          Expanded(child: Text('自定义操控台', style: type(18))),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: fitted('编辑$scope方案', 18),
+                            ),
+                          ),
                           Text(
                             '${selected.length} / $_maxKeys',
                             style: type(15, ice),
@@ -223,9 +231,8 @@ class _PickerState extends State<_Picker> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          selected.length == _maxKeys
-                              ? '已选满，取消一项后可再选 · 编辑时不发送操作'
-                              : '按选择顺序排列 · 仅保存本船布局，不发送操作',
+                          '${widget.model.commonDeck ? '本机所有船型共用' : '仅用于当前船型'} · '
+                          '${selected.length == _maxKeys ? '已满，先取消一项' : '按选择顺序排列'} · 不发送操作',
                           style: type(13, dim),
                         ),
                       ),
@@ -301,6 +308,8 @@ class _PickerState extends State<_Picker> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       spacing: 8,
                       children: [
+                        if (compact)
+                          Expanded(child: fitted('$scope方案', 13, ice)),
                         TextButton(
                           onPressed: () => Navigator.pop(context),
                           child: const Text('取消'),

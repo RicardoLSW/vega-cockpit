@@ -104,6 +104,89 @@ void main() {
       }
 
       await shot('cockpit');
+      final flight = model.frame.state;
+      const objective = '在新巴贝奇星际航空港的货运中心提取 12 SCU 医疗物资，运至轨道站，并在货运升降机确认交付。';
+      model.receive({
+        'status': 'connected',
+        'state': {
+          ...flight,
+          'contract': {
+            ...flight['contract'] as Map,
+            'title': '紧急补给：从新巴贝奇向轨道站运送医疗物资与救援设备',
+            'current_objective': {'text': objective},
+          },
+        },
+        'deck': {
+          'state': 'ready',
+          'epoch': 0,
+          'ticket': 'preview',
+          'actions': model.actions,
+        },
+      });
+      await tester.pumpAndSettle();
+      await press(tester, find.byTooltip('切换到通用方案'));
+      for (final (device, size) in [
+        ('desktop', const Size(1440, 900)),
+        ('tablet', const Size(800, 1280)),
+        ('phone', const Size(390, 844)),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        if (device == 'phone') {
+          await Scrollable.ensureVisible(
+            tester.element(find.byKey(const Key('flight-systems'))),
+            alignment: .12,
+          );
+        }
+        await shot('$device-mission');
+        expect(
+          find.bySemanticsLabel('氢燃料 · 76%').hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel('量子 · 未供电').hitTestable(), findsOneWidget);
+        expect(find.text(objective).hitTestable(), findsOneWidget);
+        expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+        if (device != 'phone') {
+          expect(find.text('未报告威胁').hitTestable(), findsOneWidget);
+          final bottom = tester.getCenter(find.text('48,650 UEC')).dy;
+          if (device == 'desktop') {
+            final start = tester.getTopLeft(find.text('生命')).dx;
+            for (final name in ['心率', '体温', '环境辐射率', '犯罪等级', '余额']) {
+              final field = find.textContaining(name, findRichText: true);
+              expect(
+                tester.getTopLeft(field).dx,
+                closeTo(start, 1),
+                reason: name,
+              );
+            }
+            expect(
+              bottom,
+              closeTo(
+                tester.getCenter(find.byKey(const Key('flight-systems'))).dy,
+                3,
+              ),
+            );
+          } else {
+            expect(
+              tester.getCenter(find.text('未报告威胁')).dy - bottom,
+              inInclusiveRange(15, 50),
+            );
+          }
+        }
+      }
+      await press(tester, find.byTooltip('自定义操控台'));
+      await shot('common-editor');
+      await press(tester, find.text('取消'));
+      await press(tester, find.byKey(const Key('deck-next')));
+      await shot('phone-hold');
+      // Four full-width CJK characters should still get at least 12px each
+      // after scaling next to the independent hold control.
+      final scan = find.text('扫描脉冲');
+      final scanWidth =
+          tester.getTopRight(scan).dx - tester.getTopLeft(scan).dx;
+      expect(scanWidth, greaterThanOrEqualTo(48));
+      await press(tester, find.byTooltip('切换到本船方案'));
+      await press(tester, find.text('飞行'));
       for (final (device, size) in [
         ('desktop', const Size(1440, 900)),
         ('tablet', const Size(800, 1280)),
@@ -146,6 +229,8 @@ void main() {
             'debug': {'shard_name': 'DEMO-' * 14},
             'power': {
               'weapons': false,
+              'engines': true,
+              'life_support': true,
               'shield_generators': true,
               'shield_emitters': false,
             },
@@ -159,6 +244,33 @@ void main() {
         });
         await tester.pumpAndSettle();
         if (status == 'ready') {
+          final strip = find.byKey(const Key('flight-systems'));
+          for (final size in const [Size(320, 568), Size(390, 844)]) {
+            tester.view.physicalSize = size;
+            await tester.pumpAndSettle();
+            await Scrollable.ensureVisible(
+              tester.element(strip),
+              alignment: .25,
+            );
+            await shot('systems-${size.width.toInt()}');
+            expect(
+              find.bySemanticsLabel('武器 · 未供电').hitTestable(),
+              findsOneWidget,
+            );
+            expect(
+              find.bySemanticsLabel('雷达 · 未知').hitTestable(),
+              findsOneWidget,
+            );
+          }
+          final shield = find.bySemanticsLabel('护盾 · 部分供电');
+          expect(
+            tester.getSemantics(shield).hint,
+            contains('发生器：已供电 · 发射器：未供电'),
+          );
+          await press(tester, shield);
+          await shot('systems-detail');
+          await Scrollable.ensureVisible(tester.element(find.text('247°')));
+          await tester.pumpAndSettle();
           model.sendAction = (_) async => {'status': 1};
           await press(
             tester,
@@ -190,16 +302,59 @@ void main() {
         });
       }
       for (final (device, size) in [
+        ('wide', const Size(1920, 1080)),
         ('desktop', const Size(1440, 900)),
         ('tablet', const Size(800, 1280)),
         ('phone', const Size(390, 844)),
       ]) {
         tester.view.physicalSize = size;
         await shot('$device-on-foot');
+        expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+        expect(find.text('前往星际航空港货运区').hitTestable(), findsOneWidget);
+        expect(find.text('82 BPM'), findsOneWidget);
+        expect(find.byKey(const Key('flight-systems')), findsNothing);
+        if (device == 'desktop') {
+          expect(
+            tester.getTopLeft(find.text('个人状态')).dy,
+            closeTo(tester.getTopLeft(find.text('追踪任务')).dy, 2),
+          );
+          expect(
+            tester.getCenter(find.text('48,650 UEC')).dy,
+            greaterThan(730),
+          );
+        }
         if (device != 'phone') {
-          expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+          expect(find.text('样本表').hitTestable(), findsOneWidget);
+          expect(find.text('禁火区').hitTestable(), findsOneWidget);
+          final atmosphere = tester.getTopRight(find.text('大气可呼吸')).dx;
+          expect(
+            atmosphere,
+            closeTo(tester.getTopRight(find.text('0.89 atm')).dx, 2),
+          );
         }
       }
+      final walking = model.frame.state;
+      tester.view.physicalSize = const Size(320, 568);
+      model.receive({
+        'status': 'connected',
+        'state': {
+          ...walking,
+          'movement': 2,
+          'health': 8,
+          'oxygen': 16,
+          'breathable': false,
+          'down': true,
+          'aid': 'downed',
+          'path': [],
+          'jurisdiction': null,
+          'safe': null,
+        },
+      });
+      await shot('narrow-on-foot-alert');
+      expect(find.text('角色倒地 · 等待救援').hitTestable(), findsOneWidget);
+      expect(find.text('! 大气不可呼吸').hitTestable(), findsOneWidget);
+      model.receive({'status': 'connected', 'state': walking});
+      tester.view.physicalSize = const Size(390, 844);
       model.select('engineering');
       await shot('pinned');
       model.receive({'status': 'connecting', 'linkDetail': 'waiting_frame'});

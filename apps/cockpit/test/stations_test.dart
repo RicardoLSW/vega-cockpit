@@ -192,18 +192,30 @@ void main() {
     },
   );
 
-  testWidgets('large cockpit gives the spare height to readable power rows', (
+  testWidgets('power icons are spaced, inspectable and link to engineering', (
     tester,
   ) async {
     final m = await cockpit(tester, size: const Size(1920, 1080));
     m.select('flight');
     m.receive(packet(0)..['alarms'] = []);
     await tester.pumpAndSettle();
-    final pitch =
-        tester.getCenter(find.text('引擎')).dy -
-        tester.getCenter(find.text('武器')).dy;
-    expect(pitch, greaterThan(40));
-    expect(find.text('冷却').hitTestable(), findsOneWidget);
+    final weapon = find.bySemanticsLabel('武器 · 已供电');
+    final engine = find.bySemanticsLabel('引擎 · 未供电');
+    expect(
+      tester.getCenter(engine).dx - tester.getCenter(weapon).dx,
+      greaterThanOrEqualTo(44),
+    );
+    expect(tester.getCenter(engine).dy, tester.getCenter(weapon).dy);
+    expect(find.bySemanticsLabel('冷却 · 已供电').hitTestable(), findsOneWidget);
+    expect(find.text('引擎'), findsNothing);
+    await tester.tap(engine);
+    await tester.pumpAndSettle();
+    expect(find.text('引擎 · 未供电'), findsOneWidget);
+    expect(m.station, 'flight');
+    await tester.tap(find.byTooltip('查看供电回路 · 7 / 7 已知'));
+    await tester.pumpAndSettle();
+    expect(m.station, 'engineering');
+    expect(find.text('回路索引'), findsOneWidget);
   });
 
   testWidgets(
@@ -430,6 +442,78 @@ void main() {
       expect(find.textContaining('阻力 / 阻尼'), findsOneWidget);
     },
   );
+  testWidgets(
+    'on foot prioritizes hazards and tasks, separates local readings from environment',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(1440, 900));
+      m.select('flight');
+      for (final size in const [
+        Size(1440, 900),
+        Size(800, 1280),
+        Size(390, 844),
+        Size(320, 568),
+      ]) {
+        await tester.binding.setSurfaceSize(size);
+        m.receive(
+          packet(1, {
+            'seated': false,
+            'movement': 1,
+            'intoxication': 0,
+            'radiation': .014,
+            'breathable': true,
+            'temperature': 36.7,
+          })..['alarms'] = [],
+        );
+        await tester.pumpAndSettle();
+        double y(String text) => tester.getCenter(find.text(text)).dy;
+        expect(find.text('81 BPM'), findsOneWidget);
+        expect(find.text('清醒'), findsOneWidget);
+        expect(find.text('0.014'), findsOneWidget);
+        expect(y('0.014'), greaterThan(y('外部环境')));
+        expect(y('环星 / 空港'), greaterThan(y('所在区域')));
+        expect(find.byTooltip('自定义操控台'), findsNothing);
+        if (size.width <= 680 || size.width >= 1020) {
+          expect(y('收集样本'), lessThan(y('心率趋势')));
+        }
+        m.receive(
+          packet(2, {
+            'seated': false,
+            'movement': 2,
+            'down': true,
+            'aid': 'downed',
+            'breathable': false,
+            'contract': null,
+            'tracking': true,
+          })..['alarms'] = [],
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('角色倒地 · 等待救援').hitTestable(), findsOneWidget);
+        expect(find.text('! 大气不可呼吸').hitTestable(), findsOneWidget);
+        expect(y('! 大气不可呼吸'), lessThan(y('个人状态')));
+        expect(find.text('等待任务详情'), findsOneWidget);
+        expect(find.text('收集样本'), findsNothing);
+        m.receive(
+          packet(3, {
+            'seated': false,
+            'movement': 2,
+            'breathable': null,
+            'radiation': null,
+            'intoxication': null,
+            'path': [],
+            'contract': null,
+          })..['alarms'] = [],
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('大气未知'), findsOneWidget);
+        expect(find.text('大气可呼吸'), findsNothing);
+        expect(find.text('! 大气不可呼吸'), findsNothing);
+        expect(find.text('环星 / 空港'), findsNothing);
+        expect(find.text('未收到追踪任务'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
   testWidgets(
     'contract survives travel and stays visible on foot until revision changes',
     (tester) async {
@@ -732,7 +816,7 @@ void main() {
               '低盾判断已暂停',
             ],
             'engineering': ['已供电 / 已知', '严重 · 闪烁', '阻力 / 阻尼'],
-            'flight': ['目标校准', '引擎启动', '边界星', '量子燃料', '收集样本', '本地截止', '血氧'],
+            'flight': ['目标校准', '引擎启动', '边界星', '82%', '收集样本', '本地截止', '血氧'],
             'perf': [
               '2.5 ms',
               '0.00%',
