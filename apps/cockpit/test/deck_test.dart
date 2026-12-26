@@ -755,6 +755,37 @@ void main() {
     expect(await store.read('B'), [_gear]);
   });
 
+  testWidgets('keyboard switches layouts locally, but not during a request', (
+    tester,
+  ) async {
+    final reply = Completer<Json>();
+    final calls = <Json>[];
+    final model = _model(
+      send: (command) {
+        calls.add(command);
+        return reply.future;
+      },
+    );
+    await _pump(tester, model, size: const Size(390, 844));
+    final focus = Focus.of(tester.element(find.text('本船')));
+    focus.requestFocus();
+    await tester.pumpAndSettle();
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(toShip.hitTestable(), findsOneWidget);
+    expect(calls, isEmpty);
+    await press(tester, _card(_gear));
+    expect(calls, hasLength(1));
+    await press(tester, toShip);
+    expect(toShip, findsOneWidget);
+    reply.complete({'status': 1});
+    await tester.pumpAndSettle();
+    await press(tester, toShip);
+    expect(toCommon, findsOneWidget);
+    expect(calls, hasLength(1));
+  });
+
   testWidgets('switch disarms held and pressed keys and resets narrow pages', (
     tester,
   ) async {
