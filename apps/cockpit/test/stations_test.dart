@@ -447,7 +447,6 @@ void main() {
     (tester) async {
       final m = await cockpit(tester, size: const Size(1440, 900));
       m.select('flight');
-      addTearDown(tester.view.reset);
       for (final size in const [
         Size(1440, 900),
         Size(800, 1280),
@@ -493,6 +492,23 @@ void main() {
         expect(y('! 大气不可呼吸'), lessThan(y('个人状态')));
         expect(find.text('等待任务详情'), findsOneWidget);
         expect(find.text('收集样本'), findsNothing);
+        m.receive(
+          packet(3, {
+            'seated': false,
+            'movement': 2,
+            'breathable': null,
+            'radiation': null,
+            'intoxication': null,
+            'path': [],
+            'contract': null,
+          })..['alarms'] = [],
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('大气未知'), findsOneWidget);
+        expect(find.text('大气可呼吸'), findsNothing);
+        expect(find.text('! 大气不可呼吸'), findsNothing);
+        expect(find.text('环星 / 空港'), findsNothing);
+        expect(find.text('未收到追踪任务'), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
     },

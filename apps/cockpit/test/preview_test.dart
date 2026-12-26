@@ -302,6 +302,7 @@ void main() {
         });
       }
       for (final (device, size) in [
+        ('wide', const Size(1920, 1080)),
         ('desktop', const Size(1440, 900)),
         ('tablet', const Size(800, 1280)),
         ('phone', const Size(390, 844)),
@@ -325,8 +326,31 @@ void main() {
         if (device != 'phone') {
           expect(find.text('样本表').hitTestable(), findsOneWidget);
           expect(find.text('禁火区').hitTestable(), findsOneWidget);
+          final atmosphere = tester.getTopRight(find.text('大气可呼吸')).dx;
+          expect(
+            atmosphere,
+            closeTo(tester.getTopRight(find.text('0.89 atm')).dx, 2),
+          );
         }
       }
+      tester.view.physicalSize = const Size(320, 568);
+      model.receive({
+        'status': 'connected',
+        'state': {
+          ...model.frame.state,
+          'movement': 2,
+          'breathable': false,
+          'down': true,
+          'aid': 'downed',
+          'path': [],
+          'jurisdiction': null,
+          'safe': null,
+        },
+      });
+      await shot('narrow-on-foot-alert');
+      expect(find.text('角色倒地 · 等待救援').hitTestable(), findsOneWidget);
+      expect(find.text('! 大气不可呼吸').hitTestable(), findsOneWidget);
+      tester.view.physicalSize = const Size(390, 844);
       model.select('engineering');
       await shot('pinned');
       model.receive({'status': 'connecting', 'linkDetail': 'waiting_frame'});
