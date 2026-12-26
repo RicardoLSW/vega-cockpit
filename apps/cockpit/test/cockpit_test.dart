@@ -32,6 +32,37 @@ void main() {
     }
   });
 
+  testWidgets('station navigation works without duplicate header titles', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(sample());
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    for (final size in [const Size(1440, 900), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      for (final station in stations.entries) {
+        await tester.tap(find.text(station.value).last);
+        await tester.pumpAndSettle();
+        expect(model.pinned, station.key);
+        expect(
+          find.textContaining(RegExp('综合驾驶舱|战斗防御|舰船工程|性能监控')),
+          findsNothing,
+        );
+        expect(find.text('已固定').hitTestable(), findsOneWidget);
+        expect(find.text('已连接').hitTestable(), findsOneWidget);
+      }
+    }
+  });
+
   testWidgets('flight header uses only the current shard display name', (
     tester,
   ) async {
@@ -52,7 +83,8 @@ void main() {
         home: Panel(model: screen, remote: true, onSettings: () {}),
       ),
     );
-    expect(find.textContaining('片区'), findsOneWidget);
+    expect(find.textContaining('分片'), findsOneWidget);
+    expect(find.textContaining('片区'), findsNothing);
     expect(find.textContaining('服务器'), findsNothing);
     expect(find.byTooltip(longName), findsOneWidget);
     expect(
@@ -62,7 +94,7 @@ void main() {
     for (final value in [null, '', '   ']) {
       receive(value);
       await tester.pumpAndSettle();
-      final hint = find.byTooltip('未收到片区名称，请检查游戏 Debug Info');
+      final hint = find.byTooltip('未收到分片名称，请检查游戏 Debug Info');
       expect(
         find.descendant(of: hint, matching: find.text('—')),
         findsOneWidget,
@@ -121,6 +153,10 @@ void main() {
     for (final size in [const Size(800, 1280), const Size(390, 844)]) {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(find.text('sample-shard-01')).dy,
+        closeTo(tester.getCenter(find.text('已连接')).dy, 1),
+      );
       expect(
         find.byKey(const Key('deck-card-v_lights')).hitTestable(),
         findsOneWidget,
