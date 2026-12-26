@@ -148,6 +148,14 @@ void main() {
       await press(tester, find.byTooltip('自定义操控台'));
       await shot('common-editor');
       await press(tester, find.text('取消'));
+      await press(tester, find.byKey(const Key('deck-next')));
+      await shot('phone-hold');
+      // Four full-width CJK characters should still get at least 12px each
+      // after scaling next to the independent hold control.
+      final scan = find.text('扫描脉冲');
+      final scanWidth =
+          tester.getTopRight(scan).dx - tester.getTopLeft(scan).dx;
+      expect(scanWidth, greaterThanOrEqualTo(48));
       await press(tester, find.byTooltip('切换到本船方案'));
       await press(tester, find.text('飞行'));
       for (final (device, size) in [

@@ -825,7 +825,14 @@ void main() {
       await press(tester, edit);
       await press(tester, choice(_lights));
       await press(tester, find.text('保存布局'));
-      expect(find.byKey(const Key('deck-order-error')), findsOneWidget);
+      final error = find.byKey(const Key('deck-order-error'));
+      expect(error, findsOneWidget);
+      expect(_card(_lights), findsNothing);
+      await press(tester, toCommon);
+      expect(error, findsNothing);
+      expect(_card(_lights), findsOneWidget);
+      await press(tester, toShip);
+      expect(error, findsOneWidget);
       expect(_card(_lights), findsNothing);
     },
   );

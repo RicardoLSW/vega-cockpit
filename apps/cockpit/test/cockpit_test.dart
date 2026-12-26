@@ -438,6 +438,35 @@ void main() {
   });
 
   testWidgets(
+    'large text moves the deadline below its label instead of shrinking it',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 720);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final model = ScreenModel()
+        ..setMotion(false)
+        ..receive(
+          sample({
+            'contract': {'title': '物资交付', 'ends_at_unix_ms': 1767234567000},
+          }),
+        );
+      addTearDown(model.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Panel(model: model, remote: true, onSettings: () {}),
+        ),
+      );
+      final date = find.text(localStamp(1767234567000, date: true));
+      expect(
+        tester.getTopLeft(date).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.text(' 本地截止')).dy),
+      );
+    },
+  );
+
+  testWidgets(
     'R5: 01 keeps both wings, replacing the entire flight core for quantum',
     (tester) async {
       tester.view.devicePixelRatio = 1;
