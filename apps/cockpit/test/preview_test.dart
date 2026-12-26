@@ -104,6 +104,52 @@ void main() {
       }
 
       await shot('cockpit');
+      final flight = model.frame.state;
+      const objective = '在新巴贝奇星际航空港的货运中心提取 12 SCU 医疗物资，运至轨道站，并在货运升降机确认交付。';
+      model.receive({
+        'status': 'connected',
+        'state': {
+          ...flight,
+          'contract': {
+            ...flight['contract'] as Map,
+            'title': '紧急补给：从新巴贝奇向轨道站运送医疗物资与救援设备',
+            'current_objective': {'text': objective},
+          },
+        },
+        'deck': {
+          'state': 'ready',
+          'epoch': 0,
+          'ticket': 'preview',
+          'actions': model.actions,
+        },
+      });
+      await tester.pumpAndSettle();
+      await press(tester, find.byTooltip('切换到通用方案'));
+      for (final (device, size) in [
+        ('desktop', const Size(1440, 900)),
+        ('tablet', const Size(800, 1280)),
+        ('phone', const Size(390, 844)),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        if (device == 'phone') {
+          await Scrollable.ensureVisible(
+            tester.element(find.text('追踪任务')),
+            alignment: .1,
+          );
+        }
+        await shot('$device-mission');
+        expect(find.text(objective).hitTestable(), findsOneWidget);
+        expect(find.text(' 本地截止').hitTestable(), findsOneWidget);
+        if (device != 'phone') {
+          expect(find.text('未报告威胁').hitTestable(), findsOneWidget);
+        }
+      }
+      await press(tester, find.byTooltip('自定义操控台'));
+      await shot('common-editor');
+      await press(tester, find.text('取消'));
+      await press(tester, find.byTooltip('切换到本船方案'));
+      await press(tester, find.text('飞行'));
       for (final (device, size) in [
         ('desktop', const Size(1440, 900)),
         ('tablet', const Size(800, 1280)),
