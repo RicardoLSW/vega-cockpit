@@ -512,6 +512,11 @@ class _LiveStationState extends State<LiveStation> {
       _ => s['down'] == true ? '失去行动能力 · 等待救援' : null,
     };
     final breathable = s['breathable'];
+    final (air, airColor) = switch (breathable) {
+      true => ('大气可呼吸', good),
+      false => ('大气不可呼吸', danger),
+      _ => ('大气未知', dim),
+    };
     final notices = [
       if (status != null)
         Text(status, style: type(21, s['down'] == true ? danger : ice)),
@@ -550,14 +555,11 @@ class _LiveStationState extends State<LiveStation> {
         spacing: 8,
         children: [
           Expanded(child: title('temperature', '外部环境')),
-          Flexible(
+          Expanded(
             child: Text(
-              _flag(breathable, '大气可呼吸', '大气不可呼吸'),
-              style: type(15 + room, switch (breathable) {
-                true => good,
-                false => danger,
-                _ => dim,
-              }),
+              air,
+              textAlign: TextAlign.end,
+              style: type(15 + room, airColor),
             ),
           ),
         ],
@@ -574,7 +576,7 @@ class _LiveStationState extends State<LiveStation> {
       line('活动', movement),
       jurisdiction,
       safeZone,
-    ]);
+    ], gap: w.phone || tablet ? 6 : 12 + 10 * room);
     final task = w.mission;
     return group([
       ...notices,

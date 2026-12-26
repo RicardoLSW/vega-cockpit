@@ -7,8 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'model.dart';
 import 'skyline.dart';
 
-/// The plot and its table share a frozen snapshot. The current BPM above
-/// them remains live. A scene change replaces the widget, including selection.
+/// The plot and table share a frozen snapshot. The BPM in personal status
+/// remains live. A scene change replaces the widget, including selection.
 class HeartTrend extends StatefulWidget {
   const HeartTrend({
     super.key,

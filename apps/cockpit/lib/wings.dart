@@ -475,9 +475,10 @@ class Wings {
         total is int && total > 0 && done is int && done >= 0 && done <= total;
     final count = valid ? '$done / $total' : '—';
     final title = task?['title'] as String?;
+    final giver = task?['giver_name'];
     final titleSize = switch ((title?.length ?? 0) > 12) {
       true => dedicated ? 19 + room : 17.0,
-      false when compact && detail => 18.0,
+      false when detail && !phone => 24 + 2 * room,
       false => compact || phone ? 20.0 : 23.0,
     };
     final name = Text(
@@ -513,8 +514,11 @@ class Wings {
           ),
         SizedBox(height: compact ? 2 : 6),
         name,
-        if (detail && task?['giver_name'] is String)
-          Text('委托方  ${task['giver_name']}', style: type(14, dim)),
+        if (detail && giver is String && giver.trim().isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: phone ? 4 : 8),
+            child: Text('委托方  $giver', style: type(14 + room, dim)),
+          ),
         if (task != null) ...[
           SizedBox(height: taskGap),
           Wrap(
