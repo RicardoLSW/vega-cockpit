@@ -150,6 +150,15 @@ void main() {
           expect(find.text('未报告威胁').hitTestable(), findsOneWidget);
           final bottom = tester.getCenter(find.text('48,650 UEC')).dy;
           if (device == 'desktop') {
+            final start = tester.getTopLeft(find.text('生命')).dx;
+            for (final name in ['心率', '体温', '环境辐射率', '犯罪等级', '余额']) {
+              final field = find.textContaining(name, findRichText: true);
+              expect(
+                tester.getTopLeft(field).dx,
+                closeTo(start, 1),
+                reason: name,
+              );
+            }
             expect(
               bottom,
               closeTo(
