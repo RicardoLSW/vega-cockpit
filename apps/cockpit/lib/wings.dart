@@ -158,7 +158,12 @@ class Wings {
               borderRadius: BorderRadius.circular(6),
             ),
           ),
-          child: Semantics(label: label, excludeSemantics: true, child: child),
+          child: Semantics(
+            label: label,
+            hint: detail,
+            excludeSemantics: true,
+            child: child,
+          ),
         ),
       ),
     ),
