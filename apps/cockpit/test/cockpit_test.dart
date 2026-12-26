@@ -63,6 +63,33 @@ void main() {
     }
   });
 
+  testWidgets('empty compact header still lets players drag the window', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(480, 640);
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(sample())
+      ..select('combat');
+    addTearDown(model.dispose);
+    var drags = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(
+          model: model,
+          remote: false,
+          onSettings: () {},
+          window: (drag: () => drags++, minimize: () {}, close: () {}),
+        ),
+      ),
+    );
+    await tester.dragFrom(const Offset(40, 24), const Offset(60, 0));
+    expect(drags, 1);
+  });
+
   testWidgets('flight header uses only the current shard display name', (
     tester,
   ) async {
