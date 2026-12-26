@@ -122,6 +122,70 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('portrait tablet keeps related readings side by side', (
+    tester,
+  ) async {
+    final m = await cockpit(tester, size: const Size(800, 1280));
+    for (final (station, left, right) in [
+      ('combat', '威胁与对抗措施', '舰体与护盾'),
+      ('engineering', '供电回路', '回路索引'),
+      ('perf', '客户端', '服务器'),
+      ('flight', '个人状态', '外部环境'),
+    ]) {
+      m.select(station);
+      m.receive(
+        packet(0, {'seated': station != 'flight', 'movement': 1})
+          ..['alarms'] = [],
+      );
+      await tester.pumpAndSettle();
+      final a = tester.getCenter(find.text(left));
+      final b = tester.getCenter(find.text(right));
+      expect(a.dx, lessThan(b.dx), reason: station);
+      expect(a.dy, closeTo(b.dy, 2), reason: station);
+    }
+  });
+
+  testWidgets(
+    'wide stations use the available height without hiding lower readings',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(1440, 900));
+      m.receive(packet(0)..['alarms'] = []);
+      for (final (station, last) in [
+        ('combat', '总盾'),
+        ('engineering', '失速振动'),
+        ('perf', '本屏样本数'),
+      ]) {
+        m.select(station);
+        await tester.pumpAndSettle();
+        final label = find.text(last);
+        expect(label.hitTestable(), findsOneWidget, reason: station);
+        final top = tester.getBottomLeft(find.text('已固定')).dy;
+        final bottom = tester.getTopLeft(find.text('驾驶舱')).dy;
+        expect(
+          tester.getCenter(label).dy,
+          greaterThan(top + (bottom - top) * .73),
+          reason: station,
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'a cleared station offers connection settings without stale readings',
+    (tester) async {
+      final m = await cockpit(tester, size: const Size(360, 640));
+      m.receive(packet(0));
+      await tester.pump();
+      m.receive({'status': 'disconnected', 'linkDetail': 'permission'});
+      await tester.pumpAndSettle();
+      expect(find.text('粒子测试炮'), findsNothing);
+      expect(find.textContaining('本地网络'), findsOneWidget);
+      await tester.tap(find.text('连接设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('本屏 · 连接设置'), findsOneWidget);
+    },
+  );
+
   testWidgets('R5 A: pinned station stays put until the scene link is tapped', (
     tester,
   ) async {
