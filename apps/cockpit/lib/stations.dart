@@ -19,8 +19,15 @@ String _power(Object? value) => _flag(value, '已供电', '未供电');
 /// The outer panel owns scrolling, alarms, safe areas and station navigation.
 /// Columns collapse in reading order. No secondary subscriptions per station.
 class LiveStation extends StatefulWidget {
-  const LiveStation(this.wings, this.motion, {required this.tablet, super.key});
+  const LiveStation(
+    this.wings,
+    this.motion, {
+    required this.tablet,
+    required this.height,
+    super.key,
+  });
   final Wings wings;
+  final double height;
   final bool motion, tablet;
   @override
   State<LiveStation> createState() => _LiveStationState();
@@ -70,6 +77,7 @@ class _LiveStationState extends State<LiveStation> {
 
   double get room => w.room;
   double get sectionGap => 16 + 12 * room;
+  double get verticalPadding => 8 + 12 * room;
   Widget note(String text, [Color color = dim]) =>
       Text(text, style: type(14 + room, color));
   Widget line(
@@ -149,7 +157,7 @@ class _LiveStationState extends State<LiveStation> {
   Widget build(BuildContext context) => Center(
     child: Container(
       constraints: const BoxConstraints(maxWidth: 1800),
-      padding: EdgeInsets.symmetric(vertical: 8 + 12 * room),
+      padding: EdgeInsets.symmetric(vertical: verticalPadding),
       child: switch (model.station) {
         'combat' => combat(),
         'engineering' => engineering(),
@@ -503,54 +511,91 @@ class _LiveStationState extends State<LiveStation> {
       'recovered' => '恢复行动能力（推断）',
       _ => s['down'] == true ? '失去行动能力 · 等待救援' : null,
     };
-    final vitals = group([
-      w.life,
-      line('药物影响', switch (s['intoxication']) {
-        0 => '清醒',
-        1 => '轻微',
-        2 => '中毒',
-        3 => '过量',
-        _ => '—',
-      }),
-      if (status != null) note('协议没有原地救起事件。行动恢复为体征推断，不代表游戏已确认。'),
-    ]);
+    final breathable = s['breathable'];
+    final (air, airColor) = switch (breathable) {
+      true => ('大气可呼吸', good),
+      false => ('大气不可呼吸', danger),
+      _ => ('大气未知', dim),
+    };
+    final notices = [
+      if (status != null)
+        Text(status, style: type(21, s['down'] == true ? danger : ice)),
+      if (breathable == false) Text('! 大气不可呼吸', style: type(19, danger)),
+    ];
+    // Reserve the first screen for the current objective and safety readings.
+    // These are minimums: more text or an expanded sample table scrolls naturally.
+    final height = (widget.height - 2 * verticalPadding - notices.length * 40)
+        .clamp(0.0, 1100.0);
+    final tablet = widget.tablet;
+    final top = w.phone ? 0.0 : height * (tablet ? .54 : .45);
+    Widget band(Widget child, double minHeight) => ConstrainedBox(
+      constraints: BoxConstraints(minHeight: minHeight),
+      child: child,
+    );
+    final vitals = w.lifeColumn(
+      w.phone
+          ? 0
+          : tablet
+          ? top
+          : height,
+      stacked: !w.phone && (!tablet || top >= 440),
+      onFoot: true,
+    );
     final pulse = group([
       title('pulse', '心率趋势', '本屏 · 约 1 Hz'),
-      feature(reading(s['heart'], unit: ' BPM'), hint: '实时'),
       HeartTrend(
         key: ValueKey(model.live.generation),
         samples: model.live.pulse.toList(),
         now: s['time'],
+        plotHeight: w.phone ? 126 : (height - top - 210).clamp(110.0, 240.0),
       ),
     ]);
     final environment = group([
-      title('helmet', '外部环境'),
-      feature(reading(s['external'], digits: 1, unit: ' °C'), hint: '外温'),
-      line(
-        '大气',
-        _flag(s['breathable'], '可呼吸', '不可呼吸'),
-        color: s['breathable'] == false ? danger : ink,
+      Row(
+        spacing: 8,
+        children: [
+          Expanded(child: title('temperature', '外部环境')),
+          Expanded(
+            child: Text(
+              air,
+              textAlign: TextAlign.end,
+              style: type(15 + room, airColor),
+            ),
+          ),
+        ],
       ),
+      line('外部温度', reading(s['external'], digits: 1, unit: ' °C')),
       line('气压', reading(s['pressure'], digits: 2, unit: ' atm')),
       line('重力', reading(s['gravity'], digits: 2, unit: ' G')),
+      line('环境辐射率', reading(s['radiation'], digits: 3)),
+      note('辐射率为环境原值，不表示累计剂量。'),
+    ]);
+    final region = group([
+      title('location', '所在区域'),
+      Text(w.location, style: type(20 + 2 * room)),
       line('活动', movement),
       jurisdiction,
       safeZone,
-      note('辐射率为环境原值，不表示累计剂量。'),
-    ]);
+    ], gap: w.phone || tablet ? 6 : 12 + 10 * room);
     final task = w.mission;
     return group([
-      if (status != null)
-        Text(status, style: type(21, s['down'] == true ? danger : ice)),
-      if (s['breathable'] == false) Text('! 大气不可呼吸', style: type(19, danger)),
-      if (w.phone || widget.tablet)
-        pairs(vitals, environment, pulse, task)
+      ...notices,
+      if (w.phone)
+        group([vitals, task, environment, region, pulse], gap: sectionGap)
+      else if (tablet)
+        pairs(
+          vitals,
+          group([environment, region], gap: sectionGap),
+          pulse,
+          task,
+        )
       else
         columns([
           vitals,
-          group([pulse, task]),
-          environment,
+          group([band(task, top), pulse]),
+          group([band(environment, top), region]),
         ], hero: 1),
+      if (status != null) note('协议没有原地救起事件。行动恢复为体征推断，不代表游戏已确认。'),
     ], gap: 12);
   }
 

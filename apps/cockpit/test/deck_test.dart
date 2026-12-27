@@ -703,6 +703,129 @@ void main() {
     },
   );
 
+  ScreenModel silentDeck() {
+    final calls = <Json>[];
+    // trigger() handles transport exceptions, so assert outside that catch.
+    addTearDown(() => expect(calls, isEmpty));
+    return _model(
+      send: (command) async {
+        calls.add(command);
+        return {'status': 1};
+      },
+    );
+  }
+
+  final toCommon = find.byTooltip('切换到通用方案');
+  final toShip = find.byTooltip('切换到本船方案');
+
+  testWidgets('common layout spans ships without overwriting ship favorites', (
+    tester,
+  ) async {
+    final store = MemoryDeckOrderStore();
+    await store.write('Test', [_lights]);
+    await store.write('B', [_gear]);
+    final model = silentDeck();
+    await _pump(tester, model, store: store);
+    expect(_card(_gear), findsNothing);
+    await press(tester, toCommon);
+    final edit = find.byTooltip('自定义操控台');
+    await press(tester, edit);
+    expect(find.textContaining('通用方案'), findsWidgets);
+    await press(tester, find.text('清空'));
+    await press(tester, choice(_ping));
+    await press(tester, choice(_lights));
+    await press(tester, find.text('保存布局'));
+    expect(_card(_gear), findsNothing);
+    expect(
+      tester.getCenter(_card(_ping)).dx,
+      lessThan(tester.getCenter(_card(_lights)).dx),
+    );
+    model.receive(
+      _packet(key: 'B', epoch: 2, actions: [_action(_gear), _action(_lights)]),
+    );
+    await tester.pumpAndSettle();
+    expect(_cardText(_ping, '不可用'), findsOneWidget);
+    await press(tester, _card(_ping));
+    await press(tester, toShip);
+    expect(_card(_gear), findsOneWidget);
+    expect(_card(_lights), findsNothing);
+    await press(tester, toCommon);
+    model.select('combat');
+    await tester.pumpAndSettle();
+    model.select('flight');
+    await tester.pumpAndSettle();
+    expect(_cardText(_ping, '不可用'), findsOneWidget);
+    expect(_card(_gear), findsNothing);
+    await press(tester, edit);
+    model.receive(_packet(key: 'Test', epoch: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('保存布局'), findsNothing);
+    await press(tester, toShip);
+    expect(_card(_lights), findsOneWidget);
+    expect(_card(_ping), findsNothing);
+    expect(await store.read('Test'), [_lights]);
+    expect(await store.read('B'), [_gear]);
+  });
+
+  testWidgets('keyboard switches layouts locally, but not during a request', (
+    tester,
+  ) async {
+    final reply = Completer<Json>();
+    final calls = <Json>[];
+    final model = _model(
+      send: (command) {
+        calls.add(command);
+        return reply.future;
+      },
+    );
+    await _pump(tester, model, size: const Size(390, 844));
+    final focus = Focus.of(tester.element(find.text('本船')));
+    focus.requestFocus();
+    await tester.pumpAndSettle();
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(toShip.hitTestable(), findsOneWidget);
+    expect(calls, isEmpty);
+    await press(tester, _card(_gear));
+    expect(calls, hasLength(1));
+    await press(tester, toShip);
+    expect(toShip, findsOneWidget);
+    reply.complete({'status': 1});
+    await tester.pumpAndSettle();
+    await press(tester, toShip);
+    expect(toCommon, findsOneWidget);
+    expect(calls, hasLength(1));
+  });
+
+  testWidgets('switch disarms held and pressed keys and resets narrow pages', (
+    tester,
+  ) async {
+    final model = silentDeck();
+    await _pump(tester, model);
+    final hold = await tester.startGesture(tester.getCenter(_hold(_ping)));
+    await tester.pump(const Duration(milliseconds: 850));
+    expect(find.text('松开'), findsOneWidget);
+    await press(tester, toCommon);
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(find.text('松开'), findsNothing);
+    final down = await tester.startGesture(tester.getCenter(_card(_lights)));
+    await press(tester, toShip);
+    await down.up();
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(320, 568);
+    await tester.pumpAndSettle();
+    final oldKey = await tester.startGesture(tester.getCenter(_card(_gear)));
+    await press(tester, find.byKey(const Key('deck-next')));
+    expect(_card(_gear), findsNothing);
+    await oldKey.up();
+    await tester.pumpAndSettle();
+    await press(tester, toCommon);
+    expect(_card(_gear).hitTestable(), findsOneWidget);
+    expect(toShip.hitTestable(), findsOneWidget);
+  });
+
   testWidgets(
     'editing cancels a hold and search survives keyboard and split resizing',
     (tester) async {
@@ -748,7 +871,14 @@ void main() {
       await press(tester, edit);
       await press(tester, choice(_lights));
       await press(tester, find.text('保存布局'));
-      expect(find.byKey(const Key('deck-order-error')), findsOneWidget);
+      final error = find.byKey(const Key('deck-order-error'));
+      expect(error, findsOneWidget);
+      expect(_card(_lights), findsNothing);
+      await press(tester, toCommon);
+      expect(error, findsNothing);
+      expect(_card(_lights), findsOneWidget);
+      await press(tester, toShip);
+      expect(error, findsOneWidget);
       expect(_card(_lights), findsNothing);
     },
   );
@@ -805,7 +935,7 @@ void main() {
       final next = find.byKey(const Key('deck-next'));
       final y = tester.getCenter(_card(_gear)).dy;
       await tester.drag(
-        find.text('推进储备'),
+        find.byKey(const Key('flight-systems')),
         const Offset(0, -300),
         warnIfMissed: false,
       );

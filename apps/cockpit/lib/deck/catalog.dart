@@ -104,7 +104,7 @@ String _categoryLabel(String raw) => _categoryStyle[raw]?.$1 ?? raw;
 
 String _categoryIcon(String raw) => _categoryStyle[raw]?.$2 ?? 'deck';
 
-/// Persists only the per-ship key order (action ids), never telemetry.
+/// Persists only key order (action ids) per layout, never telemetry.
 abstract interface class DeckOrderStore {
   Future<List<String>?> read(String key);
   Future<bool> write(String key, List<String> order);
@@ -318,7 +318,7 @@ class DeckAction {
   }
 }
 
-/// Keeps the deck's per-ship order without persisting anything else.
+/// Keeps ship and common orders independent, including session-only edits.
 class _DeckOrder {
   _DeckOrder(this.store);
   final DeckOrderStore store;
@@ -347,7 +347,9 @@ class _DeckOrder {
   }
 }
 
-String _shipKeyOf(ScreenModel model) {
+String _layoutKeyOf(ScreenModel model) {
+  // A literal colon cannot appear in a URI-encoded ship key.
+  if (model.commonDeck) return ':common';
   final raw = (model.frame.state['key'] ?? '').toString().trim();
   if (raw.isEmpty) return 'default';
   return Uri.encodeComponent(raw);
