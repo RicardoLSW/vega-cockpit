@@ -1,7 +1,7 @@
 name: cockpit
 description: "VEGA 3.0 · 本人本地使用的多屏座舱"
 publish_to: 'none'
-version: 3.0.4+30004
+version: 3.0.5+30005
 
 environment:
   sdk: ^3.14.4

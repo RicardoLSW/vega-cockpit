@@ -1,6 +1,6 @@
 {
   "productName": "VEGA Deck",
-  "version": "3.0.4",
+  "version": "3.0.5",
   "identifier": "local.vega.flightdeck",
   "build": { "frontendDist": "../web" },
   "app": {

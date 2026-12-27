@@ -1,26 +1,26 @@
-# VEGA 3.0.4 · 星际公民独立座舱
+# VEGA 3.0.5 · 星际公民独立座舱
 
 把飞行仪表放在 Windows 副屏，用平板看护盾和供电，离开驾驶席后用手机查任务和环境。每台设备都直接连接电脑上的《星际公民》，可以跟随场景，也可以固定在不同的工作站。手机和平板不需要 Windows 版 VEGA 中转。
 
-**[下载正式版](https://github.com/RicardoLSW/vega-cockpit/releases) · [3.0.4 更新说明](releases/v3.0.4.md)** · [安装与升级](#安装与升级) · [连接游戏](#连接游戏) · [操控台](#操控台) · [工作站](#工作站) · [源码构建与验收](apps/cockpit/README.md)
+**[下载正式版](https://github.com/RicardoLSW/vega-cockpit/releases) · [3.0.5 更新说明](releases/v3.0.5.md)** · [安装与升级](#安装与升级) · [连接游戏](#连接游戏) · [操控台](#操控台) · [工作站](#工作站) · [源码构建与验收](apps/cockpit/README.md)
 
 ![Windows 驾驶舱：左侧是个人状态，中央是飞行仪表、四面护盾和推进供电读数，右侧显示运送 12 SCU 医疗物资的完整目标与截止时间](docs/images/windows.webp)
 
 *本文配图均由 VEGA 3.0.4 的 Flutter 界面渲染，使用合成数据，未接入真实游戏。*
 
-**3.0.4 有哪些变化？** 宽屏把右侧整栏留给追踪任务，任务名和当前目标不再限两行。换船时可以保留常用按键，也可以切回该船型的专属布局。离座后，驾驶舱改为显示体征、任务、心率趋势和周围环境。
+**3.0.5 有哪些变化？** Windows 和 Android 正式版启动时自动检查、下载并校验后续更新，确认后才安装。驾驶舱和性能页现在显示相同的分片信息：优先显示名称，名称为空时显示当前分片 ID。
 
 ## 安装与升级
 
-**从 v3.0.3 升级请手动安装。** 在 [Releases](https://github.com/RicardoLSW/vega-cockpit/releases) 找到 **v3.0.4 → Assets** 后，下载下表对应文件和同版 `SHA256SUMS`，核对 SHA-256 再安装。如果还没有 v3.0.4，请继续使用 [v3.0.3 正式版](https://github.com/RicardoLSW/vega-cockpit/releases/tag/v3.0.3)。
+**从 v3.0.4 或更早版本升级，需要在每台设备上手动安装一次 v3.0.5。** 旧版没有内置更新验签公钥。在 [Releases](https://github.com/RicardoLSW/vega-cockpit/releases) 找到 **v3.0.5 → Assets** 后，下载对应安装包、`SHA256SUMS` 和 `SHA256SUMS.sig`，按[更新信任链](docs/build.md#更新信任链)验证清单签名并核对安装包的 SHA-256。如果还没有 v3.0.5，请继续使用 [v3.0.4 正式版](https://github.com/RicardoLSW/vega-cockpit/releases/tag/v3.0.4)。
 
 | 平台 | 文件与安装方式 |
 | --- | --- |
-| Windows x64 安装版 | 彻底退出托盘中的旧版 VEGA，再运行 `VEGA-3.0.4-Windows-x64-Setup.exe`。 |
-| Windows x64 便携版 | 完整解压 `VEGA-3.0.4-Windows-x64.zip`，保留同目录的 `vega-host.exe`，运行 `cockpit.exe`。 |
-| Android | 安装正式签名的 `VEGA-3.0.4-Android.apk`。 |
+| Windows x64 安装版 | 彻底退出托盘中的旧版 VEGA，再运行 `VEGA-3.0.5-Windows-x64-Setup.exe`。 |
+| Windows x64 便携版 | 完整解压 `VEGA-3.0.5-Windows-x64.zip`，保留同目录的 `vega-host.exe`，运行 `cockpit.exe`。 |
+| Android | 安装正式签名的 `VEGA-3.0.5-Android.apk`。 |
 | iPhone / iPad | 在 macOS 上用 Xcode [从源码构建](apps/cockpit/README.md#从源码运行)，不提供 IPA。 |
-| Stream Deck MK2（可选） | 先安装官方 StarDeck 插件，再解压 `VEGA-3.0.4-StreamDeck-MK2.zip`，[导入 15 键中文配置](integrations/stream-deck/README.md#使用构建好的配置)。 |
+| Stream Deck MK2（可选） | 先安装官方 StarDeck 插件，再解压 `VEGA-3.0.5-StreamDeck-MK2.zip`，[导入 15 键中文配置](integrations/stream-deck/README.md#使用构建好的配置)。 |
 
 Windows 程序未做代码签名，需 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
 
@@ -90,7 +90,7 @@ Windows 程序未做代码签名，需 [Visual C++ x64 运行库](https://aka.ms
 
 **提示「未配置信任公钥」？** v3.0.1 至 v3.0.4 的默认构建只能检查版本，重试不会启用自动下载。请点「前往官方发布页」，按平台下载安装包，对照 `SHA256SUMS` 校验后手动升级。Android 请直接覆盖安装正式 APK，不要先卸载。APK 签名与应用内更新验签是两件事，详见[构建与更新信任链](docs/build.md#更新信任链)。
 
-**首次手动装好内置更新公钥的版本后**，Windows x64 安装版、便携版和 Android 每次正常启动会在后台检查 GitHub 正式版，发现新版后自动下载并校验。每台设备可在「版本与更新」中关闭「启动时自动下载更新」。Android 仅在系统确认网络不计费时自动检查和下载，切到计费网络或应用进入后台会停止本次自动下载。查询不包含游戏地址、口令或遥测数据。
+**从 v3.0.5 正式版开始**，Windows x64 安装版、便携版和 Android 每次正常启动会在后台检查 GitHub 正式版，发现新版后自动下载并校验。每台设备可在「版本与更新」中关闭「启动时自动下载更新」。Android 仅在系统确认网络不计费时自动检查和下载，切到计费网络或应用进入后台会停止本次自动下载。查询不包含游戏地址、口令或遥测数据。
 
 - 下载完成点「查看更新」，或稍后回到「版本与更新」。**安装前必须确认**；选择「稍后」不会重启、断开遥测或启动安装程序。下次可复用校验通过的缓存包。
 - Windows 点「安装并重启 VEGA」才切换本机程序，保留原安装方式，不重启游戏或电脑。Android 点「安装 APK」后仍需系统确认。
