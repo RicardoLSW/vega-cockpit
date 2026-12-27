@@ -192,18 +192,17 @@ class _Header extends StatelessWidget {
         : w >= 1200
         ? w * .0145
         : 8.0;
-    final rawName = s['debug']?['shard_name'];
-    final shardName = rawName is String ? rawName.trim() : '';
+    final shardLabel = frame.shardLabel;
     final showShard = model.station == 'flight' && active;
     final shard = Tooltip(
-      message: shardName.isEmpty ? '未收到分片名称，请检查游戏 Debug Info' : shardName,
+      message: shardLabel ?? '未收到分片信息，请检查游戏 Debug Info',
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text('分片  ', style: type(phone ? 11 : 13, dim)),
           Flexible(
             child: Text(
-              shardName.isEmpty ? '—' : shardName,
+              shardLabel ?? '—',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: type(phone ? 12 : 14),

@@ -1,5 +1,6 @@
 """Exercise the release decision and GitHub CLI boundary without making network requests."""
 
+import base64
 import hashlib
 import json
 import os
@@ -166,7 +167,7 @@ class PackageNotesTests(unittest.TestCase):
             (target / f"VEGA-{ver}-Windows-x64-Setup.exe").write_bytes(b"installer")
         self.enterContext(patch.object(release, "build_installer", side_effect=installer))
         self.enterContext(patch.object(release, "build_mk2", return_value=(folder, b"notice")))
-        release.build(folder, out)
+        release.build(folder, out, update_key=base64.b64encode(bytes(range(32))).decode('ascii'))
         notes = (out / "RELEASE.md").read_text(encoding="utf8")
         self.assertTrue(notes.startswith(f"## 本次更新（v{version}）\n\n- "))
         changes = (release.ROOT / "releases" / f"v{version}.md").read_text(encoding="utf-8-sig").strip()
@@ -272,11 +273,33 @@ class PackageNotesTests(unittest.TestCase):
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.version = "2.1.10"
+        self.public_key = base64.b64encode(bytes(range(32))).decode("ascii")
+        self.key_doc = json.dumps(
+            {"algorithm": "Ed25519", "public_key": self.public_key,
+             "sha256": hashlib.sha256(bytes(range(32))).hexdigest()},
+            sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
         self.enterContext(patch.object(release, "version", return_value=self.version))
         self.enterContext(patch.object(release, "release_changes", return_value="- 修复告警"))
+        self.enterContext(patch.object(release, "android_version_code", return_value="30000"))
         self.verify = self.enterContext(patch.object(release, "verify_apk"))
+        self.signature_calls = []
+
+        def manifest_signature(manifest):
+            return (hashlib.sha256(b"one" + bytes(manifest)).digest()
+                    + hashlib.sha256(b"two" + bytes(manifest)).digest())
+
+        def check_signature(public_key, manifest, signature):
+            self.signature_calls.append((public_key, bytes(manifest), bytes(signature)))
+            self.assertEqual(public_key, self.public_key)
+            if bytes(signature) != manifest_signature(manifest):
+                raise ValueError("SHA256SUMS signature does not match the pinned update public key")
+            return True
+
+        self.manifest_signature = manifest_signature
+        self.enterContext(patch.object(release, "verify_manifest_signature", side_effect=check_signature))
         self.enterContext(patch.dict(os.environ, GITHUB_ACTIONS="", GITHUB_SHA=SHA, GITHUB_REF=MAIN,
-                                     GITHUB_EVENT_NAME="push", VERSION=self.version))
+                                     GITHUB_EVENT_NAME="push", VERSION=self.version,
+                                     UPDATE_PUBLIC_KEY=self.public_key, VEGA_UPDATE_PUBLIC_KEY=self.public_key))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.unsigned = "VEGA-2.1.10-Android-UNSIGNED.apk"
         self.apk = self.root / "signed.apk"
@@ -294,7 +317,12 @@ class ReleaseTests(unittest.TestCase):
         with zipfile.ZipFile(self.apk, "a") as apk:
             apk.writestr("META-INF/CERT.SF", b"fixture signature")
         files["RELEASE.md"] = self.notes.encode()
+        files[publish.KEY_ARTIFACT] = self.key_doc
         self.files = files
+        self.final_manifest = sums.encode() + (
+            f"{hashlib.sha256(self.apk.read_bytes()).hexdigest()}  VEGA-2.1.10-Android.apk\n").encode("ascii")
+        self.sig = self.root / "SHA256SUMS.sig"
+        self.sig.write_bytes(manifest_signature(self.final_manifest))
         self.assets = [{"name": name, "id": i, "expired": False, "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
                        for i, (name, data) in enumerate(files.items(), 1)]
         self.signed_assets = {}
@@ -327,7 +355,10 @@ class ReleaseTests(unittest.TestCase):
                 if path.endswith("/zip"):
                     return self.signed_files[artifact_id]
                 return json.dumps(self.signed_assets[artifact_id]).encode()
-            return self.files[self.assets[artifact_id - 1]["name"]]
+            match = [item for item in self.assets if item["id"] == artifact_id]
+            if len(match) != 1:
+                raise ValueError(f"No such artifact: {artifact_id}")
+            return self.files[match[0]["name"]]
         if path.startswith("contents/"):
             ref = path.split("?ref=")[1]
             version = {BEFORE: self.previous, SHA: self.version, self.head: self.current}[ref]
@@ -352,15 +383,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("Windows x64 + Android", title)
         self.assertNotIn("Web", title)
         assets = {p.name: p.read_bytes() for p in command if isinstance(p, Path)}
-        self.assertEqual(len(assets), 5)
+        self.assertEqual(len(assets), 6)
         self.assertNotIn(self.unsigned, assets)
         self.assertEqual(assets["VEGA-2.1.10-Android.apk"], self.apk.read_bytes())
+        self.assertEqual(assets.pop("SHA256SUMS.sig"), self.manifest_signature(self.final_manifest))
         sums = assets.pop("SHA256SUMS").decode().splitlines()
         self.assertEqual(sums, [f"{hashlib.sha256(data).hexdigest()}  {name}" for name, data in assets.items()])
         self.created.append(command)
 
     def finalize(self, command="publish"):
-        publish.release(command, 42, apk=self.apk)
+        publish.release(command, 42, apk=self.apk, sig=self.sig)
 
     def test_numeric_increase_across_whole_push(self):
         for old in ("2.1.9", "2.0.99", "1.9.99"):
@@ -416,18 +448,30 @@ class ReleaseTests(unittest.TestCase):
     def test_actions_signing_verifies_same_run_without_publishing(self):
         self.signing_environment()
         work, result = self.root / "stage", self.root / "out"
-        _, artifact, approval = actions_sign.prepare("42", self.root / "inspect")
+        _, artifact, approval, key, desktop, _ = actions_sign.prepare("42", self.root / "inspect")
+        self.assertEqual(key, {"algorithm": "Ed25519", "public_key": self.public_key,
+                               "sha256": hashlib.sha256(bytes(range(32))).hexdigest()})
+        self.assertEqual((self.root / "inspect" / publish.KEY_ARTIFACT).read_bytes(), self.key_doc)
+        self.assertEqual((self.root / "inspect" / "SHA256SUMS.desktop").read_bytes(), self.files["SHA256SUMS"])
         work.mkdir()
         (work / "unsigned.apk").write_bytes(self.files[artifact["name"]])
+        (work / publish.KEY_ARTIFACT).write_bytes(self.key_doc)
+        (work / "SHA256SUMS.desktop").write_bytes(desktop)
         self.assertEqual((work / "unsigned.apk").read_bytes(), self.files[self.unsigned])
         (work / "signed.apk").write_bytes(self.apk.read_bytes())
-        actions_sign.finish(work, result, "42", approval)
+        # Signing steps use only the runner tools, before project checkout.
+        (work / "SHA256SUMS").write_bytes(self.final_manifest)
+        (work / "SHA256SUMS.sig").write_bytes(self.manifest_signature(self.final_manifest))
+        sums_digest, sig_digest = actions_sign.finish(work, result, "42", approval)
         self.verify.assert_called_once()
         signed = "VEGA-2.1.10-Android.apk"
-        self.assertEqual({p.name for p in result.iterdir()}, {signed, "SHA256SUMS"})
+        self.assertEqual({p.name for p in result.iterdir()}, {signed, "SHA256SUMS", "SHA256SUMS.sig"})
         self.assertEqual((result / signed).read_bytes(), self.apk.read_bytes())
-        row = f"{hashlib.sha256(self.apk.read_bytes()).hexdigest()}  {signed}\n".encode()
-        self.assertEqual((result / "SHA256SUMS").read_bytes(), self.files["SHA256SUMS"] + row)
+        self.assertEqual((result / "SHA256SUMS").read_bytes(), self.final_manifest)
+        self.assertEqual((result / "SHA256SUMS.sig").read_bytes(), self.manifest_signature(self.final_manifest))
+        self.assertEqual(hashlib.sha256(self.final_manifest).hexdigest(), sums_digest)
+        self.assertEqual(hashlib.sha256(self.manifest_signature(self.final_manifest)).hexdigest(), sig_digest)
+        self.assertTrue(self.signature_calls)
         self.assertFalse(self.created)
 
     def test_signing_refuses_untrusted_dispatch_or_source(self):
@@ -443,45 +487,91 @@ class ReleaseTests(unittest.TestCase):
                          dict(path=".github/workflows/other.yml"), dict(head_repository={"full_name": "fork/repo"})):
             with patch.dict(self.run, override), self.assertRaises(ValueError):
                 actions_sign.source("42", self.version)
+        # The repository variable and the pinned key artifact must agree.
+        for value in ("", "not-base64!", base64.b64encode(b"\x01" * 32).decode("ascii")):
+            with patch.dict(os.environ, UPDATE_PUBLIC_KEY=value), self.assertRaises(ValueError):
+                actions_sign.source("42", self.version)
+        key_item = next(item for item in self.assets if item["name"] == publish.KEY_ARTIFACT)
+        swapped = {publish.KEY_ARTIFACT: b'{"algorithm":"Ed25519","public_key":"' + base64.b64encode(b"\x02" * 32)
+                   + b'","sha256":"' + hashlib.sha256(b"\x02" * 32).hexdigest().encode() + b'"}\n'}
+        with (patch.dict(self.files, swapped), patch.dict(key_item, digest="sha256:" + hashlib.sha256(
+                swapped[publish.KEY_ARTIFACT]).hexdigest()), self.assertRaisesRegex(ValueError, "repository variable")):
+            actions_sign.source("42", self.version)
+        with patch.dict(self.files, {publish.KEY_ARTIFACT: self.key_doc.replace(b"Ed25519", b"RSA  ")}) as _:
+            key_item["digest"] = "sha256:" + hashlib.sha256(self.files[publish.KEY_ARTIFACT]).hexdigest()
+            with self.assertRaises(ValueError):
+                actions_sign.source("42", self.version)
         self.assets.pop()
         with self.assertRaises(ValueError):
             actions_sign.source("42", self.version)
 
+    def staging(self, approval, signed_bytes=None, name="stage"):
+        work = self.root / name
+        work.mkdir()
+        (work / "unsigned.apk").write_bytes(self.files[self.unsigned])
+        (work / publish.KEY_ARTIFACT).write_bytes(self.key_doc)
+        (work / "SHA256SUMS.desktop").write_bytes(self.files["SHA256SUMS"])
+        (work / "signed.apk").write_bytes(self.apk.read_bytes() if signed_bytes is None else signed_bytes)
+        manifest, _ = actions_sign.assemble(work, "42", approval)
+        (work / "SHA256SUMS").write_bytes(manifest)
+        return work
+
     def test_signing_rechecks_approved_artifacts_before_export(self):
         self.signing_environment()
-        work, result = self.root / "stage", self.root / "out"
-        _, _, approval = actions_sign.prepare("42", self.root / "inspect")
-        for change in (dict(id=77), dict(digest="sha256:" + "1" * 64), dict(expired=True)):
-            with patch.dict(self.assets[4], change), self.assertRaises(ValueError):
-                actions_sign.finish(work, result, "42", approval)
+        _, _, approval, _, _, _ = actions_sign.prepare("42", self.root / "inspect")
+        for index in (4, 6):  # unsigned APK and pinned update key artifacts
+            with patch.dict(self.assets[index], id=77):
+                self.assertNotEqual(actions_sign.source("42", self.version)[2], approval)
+            with patch.dict(self.assets[index], digest="sha256:" + "1" * 64), self.assertRaises(ValueError):
+                actions_sign.assemble(self.staging(approval, name=f"stage-tamper-{index}"), "42", approval)
+            with patch.dict(self.assets[index], expired=True), self.assertRaises(ValueError):
+                actions_sign.source("42", self.version)
         with patch.dict(self.files, {self.unsigned: b"changed"}), self.assertRaisesRegex(ValueError, "digest"):
             actions_sign.prepare("42", self.root / "bad")
+        work = self.root / "stage"
         work.mkdir()
         (work / "unsigned.apk").write_bytes(b"swapped")
+        (work / publish.KEY_ARTIFACT).write_bytes(self.key_doc)
+        (work / "SHA256SUMS.desktop").write_bytes(self.files["SHA256SUMS"])
+        (work / "signed.apk").write_bytes(self.apk.read_bytes())
         with self.assertRaisesRegex(ValueError, "changed after approval"):
-            actions_sign.finish(work, result, "42", approval)
+            actions_sign.assemble(work, "42", approval)
         (work / "unsigned.apk").write_bytes(self.files[self.unsigned])
-        with patch.dict(self.assets[0], digest="sha256:" + "1" * 64):
-            _, _, invalid = actions_sign.source("42", self.version)
-            with self.assertRaisesRegex(ValueError, "manifest"):
-                actions_sign.finish(work, result, "42", invalid)
+        other_key = json.dumps(
+            {"algorithm": "Ed25519", "public_key": base64.b64encode(b"\x02" * 32).decode("ascii"),
+             "sha256": hashlib.sha256(b"\x02" * 32).hexdigest()}, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+        (work / publish.KEY_ARTIFACT).write_bytes(other_key)
+        with self.assertRaisesRegex(ValueError, "Pinned update public key changed"):
+            actions_sign.assemble(work, "42", approval)
+        (work / publish.KEY_ARTIFACT).write_bytes(self.key_doc)
+        (work / "SHA256SUMS.desktop").write_bytes(self.files["SHA256SUMS"].replace(b"Setup.exe", b"Setup.EXE"))
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            actions_sign.assemble(work, "42", approval)
+        result = self.root / "out"
         self.assertFalse(result.exists())
         self.verify.assert_not_called()
         self.assertFalse(self.created)
 
     def test_signing_never_exports_bad_signature_or_changed_payload(self):
         self.signing_environment()
-        work, result = self.root / "stage", self.root / "out"
-        _, artifact, approval = actions_sign.prepare("42", self.root / "inspect")
-        work.mkdir()
-        (work / "unsigned.apk").write_bytes(self.files[artifact["name"]])
-        with zipfile.ZipFile(work / "signed.apk", "w") as apk:
+        _, _, approval, _, _, _ = actions_sign.prepare("42", self.root / "inspect")
+        result = self.root / "out"
+        bad_signed = self.root / "different.apk"
+        with zipfile.ZipFile(bad_signed, "w") as apk:
             apk.writestr("classes.dex", b"different")
+        with self.assertRaisesRegex(ValueError, "payload"):
+            self.staging(approval, signed_bytes=bad_signed.read_bytes(), name="stage-payload")
         self.verify.side_effect = ValueError("wrong certificate")
         with self.assertRaisesRegex(ValueError, "certificate"):
-            actions_sign.finish(work, result, "42", approval)
+            self.staging(approval, name="stage-cert")
         self.verify.side_effect = None
-        with self.assertRaisesRegex(ValueError, "payload"):
+        work = self.staging(approval)
+        (work / "SHA256SUMS.sig").write_bytes(b"x" * 64)
+        with self.assertRaisesRegex(ValueError, "signature"):
+            actions_sign.finish(work, result, "42", approval)
+        (work / "SHA256SUMS.sig").write_bytes(self.manifest_signature(self.final_manifest))
+        (work / "SHA256SUMS").write_bytes(self.final_manifest + b"tampered\n")
+        with self.assertRaisesRegex(ValueError, "four-item"):
             actions_sign.finish(work, result, "42", approval)
         self.assertFalse(result.exists())
         self.assertFalse(self.created)
@@ -489,14 +579,13 @@ class ReleaseTests(unittest.TestCase):
     def approved_release(self):
         self.signing_environment()
         self.enterContext(patch.dict(os.environ, PUBLISH_RELEASE="true", GITHUB_RUN_ID="99", GITHUB_JOB="publish",
-                                     SIGNED_APK_ID="71", SIGNED_SUMS_ID="72"))
-        work, output = self.root / "sign", self.root / "verified"
-        _, _, approval = actions_sign.prepare("42", self.root / "inspect")
-        work.mkdir()
-        (work / "unsigned.apk").write_bytes(self.files[self.unsigned])
-        (work / "signed.apk").write_bytes(self.apk.read_bytes())
-        manifest_digest = actions_sign.finish(work, output, "42", approval)
-        for artifact_id, name in [(71, "VEGA-2.1.10-Android.apk"), (72, "SHA256SUMS")]:
+                                     SIGNED_APK_ID="71", SIGNED_SUMS_ID="72", SIGNED_SIG_ID="73"))
+        _, _, approval, _, _, _ = actions_sign.prepare("42", self.root / "inspect")
+        output = self.root / "verified"
+        work = self.staging(approval)
+        (work / "SHA256SUMS.sig").write_bytes(self.manifest_signature(self.final_manifest))
+        manifest_digest, sig_digest = actions_sign.finish(work, output, "42", approval)
+        for artifact_id, name in [(71, "VEGA-2.1.10-Android.apk"), (72, "SHA256SUMS"), (73, "SHA256SUMS.sig")]:
             data = (output / name).read_bytes()
             self.signed_files[artifact_id] = data
             self.signed_assets[artifact_id] = dict(
@@ -504,6 +593,7 @@ class ReleaseTests(unittest.TestCase):
                 digest="sha256:" + hashlib.sha256(data).hexdigest(),
             )
         os.environ["VERIFIED_SUMS_SHA256"] = manifest_digest
+        os.environ["VERIFIED_SIG_SHA256"] = sig_digest
         return approval
 
     def test_approved_actions_release_uses_original_build_and_verified_files(self):
@@ -516,7 +606,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_publish_requires_opt_in_before_approval_and_successful_main_push(self):
         self.signing_environment()
-        _, _, signing_only = actions_sign.source("42", self.version)
+        signing_only = actions_sign.source("42", self.version)[2]
         with patch.dict(os.environ, GITHUB_JOB="publish"), self.assertRaisesRegex(ValueError, "opt-in"):
             actions_sign.publish_approved("42", signing_only)
         with patch.dict(os.environ, PUBLISH_RELEASE="true"), self.assertRaisesRegex(ValueError, "opt-in"):
@@ -530,17 +620,26 @@ class ReleaseTests(unittest.TestCase):
 
     def test_actions_release_refuses_swapped_expired_or_cross_run_files(self):
         approval = self.approved_release()
-        for change in (dict(workflow_run=dict(id=98, head_sha=SHA)), dict(expired=True),
-                       dict(name=self.unsigned), dict(workflow_run=dict(id=99, head_sha=BEFORE))):
-            with patch.dict(self.signed_assets[71], change), self.assertRaises(ValueError):
-                actions_sign.publish_approved("42", approval)
+        for artifact_id in (71, 72, 73):
+            for change in (dict(workflow_run=dict(id=98, head_sha=SHA)), dict(expired=True),
+                           dict(name=self.unsigned), dict(workflow_run=dict(id=99, head_sha=BEFORE))):
+                with patch.dict(self.signed_assets[artifact_id], change), self.assertRaises(ValueError):
+                    actions_sign.publish_approved("42", approval)
         with patch.dict(os.environ, VERIFIED_SUMS_SHA256="0" * 64), self.assertRaises(ValueError):
             actions_sign.publish_approved("42", approval)
-        for artifact_id in (71, 72):
+        with patch.dict(os.environ, VERIFIED_SIG_SHA256="0" * 64), self.assertRaises(ValueError):
+            actions_sign.publish_approved("42", approval)
+        for artifact_id in (71, 72, 73):
             with (patch.dict(self.signed_files, {artifact_id: b"tampered"}),
                   patch.dict(self.signed_assets[artifact_id], digest="sha256:" + hashlib.sha256(b"tampered").hexdigest()),
                   self.assertRaises(ValueError)):
                 actions_sign.publish_approved("42", approval)
+        bad_sig = b"z" * 64
+        with (patch.dict(self.signed_files, {73: bad_sig}),
+              patch.dict(self.signed_assets[73], digest="sha256:" + hashlib.sha256(bad_sig).hexdigest()),
+              patch.dict(os.environ, VERIFIED_SIG_SHA256=hashlib.sha256(bad_sig).hexdigest()),
+              self.assertRaisesRegex(ValueError, "signature")):
+            actions_sign.publish_approved("42", approval)
         with patch.dict(self.files, {"VEGA-2.1.10-Windows-x64-Setup.exe": b"bad"}), self.assertRaises(ValueError):
             actions_sign.publish_approved("42", approval)
         self.tags = [{"ref": "refs/tags/v2.1.10"}]
@@ -553,10 +652,43 @@ class ReleaseTests(unittest.TestCase):
         publish.release("prepare", 42, out=out)
         (downloaded,) = out.glob(f"*/{self.unsigned}")
         self.assertEqual(downloaded.read_bytes(), self.files[self.unsigned])
+        # The pinned key and build manifest are also staged for the offline signer.
+        self.assertTrue(list(out.glob(f"*/{publish.KEY_ARTIFACT}")))
+        self.assertTrue(list(out.glob("*/SHA256SUMS")))
         with self.assertRaises(FileExistsError):
             publish.release("prepare", 42, out=out)
         self.finalize("verify")
         self.verify.assert_called_once()
+        self.assertFalse(self.created)
+
+    def test_local_publisher_requires_independent_matching_update_key(self):
+        for value in ('', base64.b64encode(b'a' * 32).decode('ascii')):
+            with patch.dict(os.environ, VEGA_UPDATE_PUBLIC_KEY=value):
+                for command in ('prepare', 'verify', 'publish'):
+                    with self.subTest(command=command), self.assertRaisesRegex(ValueError, 'VEGA_UPDATE_PUBLIC_KEY'):
+                        if command == 'prepare':
+                            publish.release(command, 42, out=self.root / ('prep' + value[:1]))
+                        else:
+                            self.finalize(command)
+        self.assertFalse(self.created)
+
+    def test_legacy_build_without_pinned_key_can_only_verify(self):
+        self.files.pop(publish.KEY_ARTIFACT)
+        self.assets = [item for item in self.assets if item["name"] != publish.KEY_ARTIFACT]
+        with patch.dict(os.environ, UPDATE_PUBLIC_KEY=""):
+            publish.release("verify", 42, apk=self.apk)
+            with self.assertRaisesRegex(ValueError, "--sig"):
+                publish.release("publish", 42, apk=self.apk)
+            with self.assertRaisesRegex(ValueError, "pinned update public key"):
+                publish.release("publish", 42, apk=self.apk, sig=self.sig)
+        self.assertFalse(self.created)
+
+    def test_pinned_key_build_verify_requires_a_matching_signature(self):
+        with self.assertRaisesRegex(ValueError, "--sig"):
+            publish.release("verify", 42, apk=self.apk)
+        with patch.object(release, "verify_manifest_signature", side_effect=ValueError("signature mismatch")):
+            with self.assertRaisesRegex(ValueError, "signature mismatch"):
+                publish.release("verify", 42, apk=self.apk, sig=self.sig)
         self.assertFalse(self.created)
 
     def test_exact_assets_and_original_commit_even_after_docs_push(self):

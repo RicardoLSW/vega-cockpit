@@ -2,6 +2,10 @@ package local.vega.cockpit
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import io.flutter.plugin.common.EventChannel
 import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.File
@@ -18,6 +22,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "vega/update-network")
+            .setStreamHandler(updateNetwork)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vega/update")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -39,6 +45,46 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    // Active only during a startup check. Never send network identifiers to Dart.
+    private val updateNetwork = object : EventChannel.StreamHandler {
+        private var callback: ConnectivityManager.NetworkCallback? = null
+        private val manager get() = getSystemService(ConnectivityManager::class.java)
+
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+            onCancel(null)
+            val cm = manager ?: return events.success(false)
+            val observer = object : ConnectivityManager.NetworkCallback() {
+                fun update() = runOnUiThread {
+                    if (callback !== this) return@runOnUiThread
+                    val allowed = runCatching {
+                        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                        caps != null && !cm.isActiveNetworkMetered &&
+                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    }.getOrDefault(false)
+                    events.success(allowed)
+                }
+                override fun onAvailable(network: Network) = update()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = update()
+                override fun onLost(network: Network) = update()
+            }
+            callback = observer
+            try {
+                cm.registerDefaultNetworkCallback(observer)
+                observer.update()
+            } catch (_: RuntimeException) {
+                onCancel(null)
+                events.success(false)
+            }
+        }
+
+        override fun onCancel(arguments: Any?) {
+            val previous = callback ?: return
+            callback = null
+            runCatching { manager?.unregisterNetworkCallback(previous) }
+        }
     }
 
     private val updateDir get() = File(cacheDir, "vega-apk")
@@ -146,6 +192,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        updateNetwork.onCancel(null)
         releaseVoice()
         super.onDestroy()
     }

@@ -91,21 +91,18 @@ void main() {
     expect(drags, 1);
   });
 
-  testWidgets('flight header uses only the current shard display name', (
+  testWidgets('flight header and performance agree on the current shard', (
     tester,
   ) async {
     final screen = ScreenModel()..setMotion(false);
     addTearDown(screen.dispose);
     final longName = 'DEMO-' * 22;
-    void receive(String? name, {String status = 'connected'}) {
-      screen.receive(
-        sample({
-          'debug': {'shard_id': 'not-a-name', 'shard_name': name},
-        })..['status'] = status,
-      );
+    const id = 'demo-shard-0123456789abcdef';
+    void receive(Json debug, {String status = 'connected'}) {
+      screen.receive(sample({'debug': debug})..['status'] = status);
     }
 
-    receive('  $longName  ');
+    receive({'shard_name': '  $longName  ', 'shard_id': id});
     await tester.pumpWidget(
       MaterialApp(
         home: Panel(model: screen, remote: true, onSettings: () {}),
@@ -119,24 +116,41 @@ void main() {
       tester.widget<Text>(find.text(longName)).overflow,
       TextOverflow.ellipsis,
     );
-    for (final value in [null, '', '   ']) {
-      receive(value);
+    expect(find.text(id), findsNothing);
+    for (final (debug, expected) in <(Json, String)>[
+      ({'shard_id': id}, id),
+      ({'shard_name': null, 'shard_id': ' $id '}, id),
+      ({'shard_name': '', 'shard_id': id}, id),
+      ({'shard_name': '   ', 'shard_id': id}, id),
+      ({'shard_name': '  DEMO-07  ', 'shard_id': id}, 'DEMO-07'),
+    ]) {
+      receive(debug);
+      screen.select('perf');
       await tester.pumpAndSettle();
-      final hint = find.byTooltip('未收到分片名称，请检查游戏 Debug Info');
+      expect(find.text(expected), findsOneWidget);
+      screen.select('flight');
+      await tester.pumpAndSettle();
+      expect(find.text(expected), findsOneWidget);
+      expect(find.byTooltip(expected), findsOneWidget);
+      expect(find.byTooltip(longName), findsNothing);
+    }
+    for (final value in [null, '', '   ']) {
+      receive({'shard_name': value, 'shard_id': value});
+      await tester.pumpAndSettle();
+      final hint = find.byTooltip('未收到分片信息，请检查游戏 Debug Info');
       expect(
         find.descendant(of: hint, matching: find.text('—')),
         findsOneWidget,
       );
-      expect(find.text('not-a-name'), findsNothing);
-      expect(find.byTooltip(longName), findsNothing);
+      expect(find.text('DEMO-07'), findsNothing);
     }
-    receive('  DEMO-07  ');
+    receive({'shard_id': id});
     await tester.pumpAndSettle();
-    expect(find.text('DEMO-07'), findsOneWidget);
-    receive('DEMO-07', status: 'reconnecting');
+    expect(find.text(id), findsOneWidget);
+    receive({'shard_id': id}, status: 'reconnecting');
     await tester.pumpAndSettle();
-    expect(find.text('DEMO-07'), findsNothing);
-    expect(find.byTooltip('DEMO-07'), findsNothing);
+    expect(find.text(id), findsNothing);
+    expect(find.byTooltip(id), findsNothing);
   });
 
   testWidgets('shard, cockpit circuits and pinned controls survive resize', (

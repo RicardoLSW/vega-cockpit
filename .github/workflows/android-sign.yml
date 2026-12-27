@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       build_run_id:
-        description: '成功的 main 构建 Run ID（含 Android-UNSIGNED.apk）'
+        description: '成功的 main 构建 Run ID（含 Android-UNSIGNED.apk 与 UPDATE-PUBLIC-KEY.json）'
         required: true
         type: string
       publish_release:
@@ -31,6 +31,13 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       apk_sha256: ${{ steps.source.outputs.apk_sha256 }}
       apk_id: ${{ steps.source.outputs.apk_id }}
+      update_key: ${{ steps.source.outputs.update_key }}
+      update_key_fingerprint: ${{ steps.source.outputs.update_key_fingerprint }}
+      update_key_id: ${{ steps.source.outputs.update_key_id }}
+      update_key_sha256: ${{ steps.source.outputs.update_key_sha256 }}
+      sums_id: ${{ steps.source.outputs.sums_id }}
+      sums_sha256: ${{ steps.source.outputs.sums_sha256 }}
+      version_code: ${{ steps.source.outputs.version_code }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -40,6 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          UPDATE_PUBLIC_KEY: ${{ vars.VEGA_UPDATE_PUBLIC_KEY }}
         run: python3 -I scripts/actions_sign.py inspect
 
   sign:
@@ -49,11 +57,12 @@ jobs:
       apk_id: ${{ steps.upload_apk.outputs.artifact-id }}
       sums_id: ${{ steps.upload_sums.outputs.artifact-id }}
       sums_sha256: ${{ steps.verify.outputs.sums_sha256 }}
+      sig_id: ${{ steps.upload_sig.outputs.artifact-id }}
+      sig_sha256: ${{ steps.verify.outputs.sig_sha256 }}
     environment: android-release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      # Fresh runner: no checkout, project code, Gradle or caches before key cleanup.
       - name: Download the exact approved APK by immutable artifact ID
         shell: bash
         env:
@@ -67,6 +76,24 @@ jobs:
           apk="$RUNNER_TEMP/vega-sign/unsigned.apk"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APK_ID/zip" > "$apk"
           printf '%s  %s\n' "$APK_SHA256" "$apk" | sha256sum -c -
+      - name: Download the approved update public key and build checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_ID: ${{ needs.inspect.outputs.update_key_id }}
+          KEY_SHA256: ${{ needs.inspect.outputs.update_key_sha256 }}
+          SUMS_ID: ${{ needs.inspect.outputs.sums_id }}
+          SUMS_SHA256: ${{ needs.inspect.outputs.sums_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$KEY_ID" =~ ^[0-9]+$ && "$KEY_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$SUMS_ID" =~ ^[0-9]+$ && "$SUMS_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          key="$RUNNER_TEMP/vega-sign/UPDATE-PUBLIC-KEY.json"
+          sums="$RUNNER_TEMP/vega-sign/SHA256SUMS.desktop"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$KEY_ID/zip" > "$key"
+          printf '%s  %s\n' "$KEY_SHA256" "$key" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SUMS_ID/zip" > "$sums"
+          printf '%s  %s\n' "$SUMS_SHA256" "$sums" | sha256sum -c -
       # Only this step receives signing secrets. Never run project scripts here.
       - name: Sign the verified APK
         shell: bash
@@ -87,15 +114,87 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$store" --ks-type PKCS12 \
             --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --v4-signing-enabled false \
             --out "$RUNNER_TEMP/vega-sign/signed.apk" "$RUNNER_TEMP/vega-sign/unsigned.apk"
+      # Fresh runner, no repository checkout before BOTH signing keys are gone.
+      # inspect already matched the first three rows against immutable build digests.
+      - name: Verify the approved build and generate the final SHA256SUMS
+        shell: bash
+        env:
+          VERSION: ${{ needs.inspect.outputs.version }}
+          SUMS_SHA256: ${{ needs.inspect.outputs.sums_sha256 }}
+          CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/vega-sign"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$SUMS_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          printf '%s  %s\n' "$SUMS_SHA256" "$work/SHA256SUMS.desktop" | sha256sum -c -
+          cert=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$work/signed.apk" \
+            | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
+          expected=$(printf '%s' "$CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')
+          if [[ ! "$cert" =~ ^[0-9a-fA-F]{64}$ || "$(printf '%s' "$cert" | tr 'A-F' 'a-f')" != "$expected" ]]; then
+            echo '::error::Missing or mismatched Android release certificate'
+            exit 1
+          fi
+          cp "$work/SHA256SUMS.desktop" "$work/SHA256SUMS"
+          digest=$(sha256sum "$work/signed.apk")
+          printf '%s  VEGA-%s-Android.apk\n' "${digest%% *}" "$VERSION" >> "$work/SHA256SUMS"
+          [[ $(wc -l < "$work/SHA256SUMS") -eq 4 ]]
+      # Sign only these bytes. The export step independently rebuilds the manifest.
+      - name: Sign the verified SHA256SUMS with the update key
+        shell: bash
+        env:
+          PATH: /usr/bin:/bin
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          OPENSSL_CONF: ""
+          UPDATE_KEY_BASE64: ${{ secrets.VEGA_UPDATE_PRIVATE_KEY_BASE64 }}
+          APPROVED_UPDATE_KEY: ${{ needs.inspect.outputs.update_key }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$UPDATE_KEY_BASE64" || -z "$APPROVED_UPDATE_KEY" ]]; then
+            echo '::error::Missing android-release update signing secret or approved public key'
+            exit 1
+          fi
+          dir=$(mktemp -d "$RUNNER_TEMP/vega-update-key.XXXXXXXX")
+          home=$(mktemp -d "$RUNNER_TEMP/vega-openssl-home.XXXXXXXX")
+          trap 'rm -rf -- "$dir" "$home"' EXIT
+          fail() { echo "::error::$1" >&2; exit 1; }
+          key="$dir/update-key.der"
+          op() { env -i PATH=/usr/bin:/bin HOME="$home" LC_ALL=C /usr/bin/openssl "$@"; }
+          printf '%s' "$UPDATE_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
+          unset UPDATE_KEY_BASE64
+          if [[ "$(wc -c < "$key")" -ne 48 ]]; then fail 'Update key is not a 48-byte PKCS#8 DER Ed25519 private key'; fi
+          if ! op pkey -inform DER -in "$key" -passin pass: -pubout -outform DER -out "$dir/update-public.der"; then
+            fail 'Update key could not be parsed as an Ed25519 private key'
+          fi
+          if [[ "$(wc -c < "$dir/update-public.der")" -ne 44 ||
+                "$(head -c 12 "$dir/update-public.der" | od -An -v -tx1 | tr -d ' \n')" != "302a300506032b6570032100" ]]; then
+            fail 'Update key is not an Ed25519 key'
+          fi
+          if [[ "$(tail -c 32 "$dir/update-public.der" | base64 | tr -d '\r\n')" != "$APPROVED_UPDATE_KEY" ]]; then
+            fail 'Update private key does not match the approved public key'
+          fi
+          if ! op pkeyutl -sign -inkey "$key" -keyform DER -rawin \
+            -in "$RUNNER_TEMP/vega-sign/SHA256SUMS" -out "$RUNNER_TEMP/vega-sign/SHA256SUMS.sig"; then
+            fail 'Signing SHA256SUMS failed'
+          fi
+          if [[ "$(wc -c < "$RUNNER_TEMP/vega-sign/SHA256SUMS.sig")" -ne 64 ]]; then fail 'Unexpected Ed25519 signature length'; fi
+          if ! op pkeyutl -verify -pubin -inkey "$dir/update-public.der" -keyform DER -rawin \
+            -in "$RUNNER_TEMP/vega-sign/SHA256SUMS" -sigfile "$RUNNER_TEMP/vega-sign/SHA256SUMS.sig"; then
+            fail 'SHA256SUMS signature did not verify'
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Verify approved build, release certificate, manifest and unchanged APK payload
+      - name: Verify the update signature and export approved files
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
           APPROVED_INPUT: ${{ needs.inspect.outputs.approval }}
+          UPDATE_PUBLIC_KEY: ${{ vars.VEGA_UPDATE_PUBLIC_KEY }}
           ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: python3 -I scripts/actions_sign.py verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -109,6 +208,13 @@ jobs:
         id: upload_sums
         with:
           path: ${{ runner.temp }}/vega-verified/SHA256SUMS
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload_sig
+        with:
+          path: ${{ runner.temp }}/vega-verified/SHA256SUMS.sig
           archive: false
           if-no-files-found: error
           retention-days: 14
@@ -136,7 +242,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
           APPROVED_INPUT: ${{ needs.inspect.outputs.approval }}
+          UPDATE_PUBLIC_KEY: ${{ vars.VEGA_UPDATE_PUBLIC_KEY }}
           SIGNED_APK_ID: ${{ needs.sign.outputs.apk_id }}
           SIGNED_SUMS_ID: ${{ needs.sign.outputs.sums_id }}
           VERIFIED_SUMS_SHA256: ${{ needs.sign.outputs.sums_sha256 }}
+          SIGNED_SIG_ID: ${{ needs.sign.outputs.sig_id }}
+          VERIFIED_SIG_SHA256: ${{ needs.sign.outputs.sig_sha256 }}
         run: python3 -I scripts/actions_sign.py publish

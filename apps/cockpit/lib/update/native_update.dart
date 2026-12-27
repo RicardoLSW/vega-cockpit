@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../model.dart';
@@ -42,10 +43,12 @@ class _LatestCache {
   }
 }
 
-class UpdateJob {
+class UpdateJob extends ChangeNotifier {
   UpdateJob(this.session, this.current)
     : platform = target,
       _pin = releaseKey,
+      _windowsRoot = runtime,
+      _unmetered = null,
       _cache = _shared;
   @visibleForTesting
   UpdateJob.forTest(
@@ -54,7 +57,12 @@ class UpdateJob {
     this.platform,
     this._pin, {
     DateTime Function() now = DateTime.now,
-  }) : _cache = _LatestCache(now);
+    Directory? windowsRoot,
+    this._unmetered,
+  }) : _cache = _LatestCache(now),
+       _windowsRoot = windowsRoot ?? runtime;
+  final Directory _windowsRoot;
+  final Stream<bool>? _unmetered;
   static final _shared = _LatestCache(DateTime.now);
   final _LatestCache _cache;
   final Target platform;
@@ -66,8 +74,125 @@ class UpdateJob {
   static bool _busy = false;
   void cancel() => _active?.close();
 
-  Future<Release> run(bool update, Progress progress) async {
+  static const _preference = 'startupUpdates';
+  static const _network = EventChannel('vega/update-network');
+  bool get hasReleaseKey => _pin.isNotEmpty;
+  bool startupEnabled = true, startupBusy = false, savingPreference = false;
+  bool _stopped = false, _disposed = false, _started = false;
+  String? startupNote;
+  Release? _ready;
+  Release? get ready => _ready;
+  String? _readyDigest;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void stopStartup() {
+    if (!startupBusy) return;
+    _stopped = true;
+    startupNote ??= '本次自动下载已取消，可手动检查更新。';
+    cancel();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    stopStartup();
+    super.dispose();
+  }
+
+  Future<void> loadPreference() async {
+    if (!platform.automatic || !hasReleaseKey) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      startupEnabled = prefs.getBool(_preference) ?? true;
+    } on Object {
+      startupEnabled = false;
+      startupNote = '未能读取自动下载设置，已跳过本次检查。';
+    }
+  }
+
+  Future<void> setStartupEnabled(bool enabled) async {
+    if (savingPreference) return;
+    savingPreference = true;
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setBool(_preference, enabled)) throw noAccess;
+      startupEnabled = enabled;
+      if (!enabled) stopStartup();
+      startupNote = null;
+    } on Object {
+      startupNote = '未能保存自动下载设置，请重试。';
+    } finally {
+      savingPreference = false;
+      _notify();
+    }
+  }
+
+  /// Run once on a normal launch. No update ticket or installer in this path.
+  Future<void> onStartup() async {
+    if (_started || _disposed || !platform.automatic || !hasReleaseKey) return;
+    _started = true;
+    startupBusy = true;
+    _notify();
+    StreamSubscription<bool>? network;
+    try {
+      await loadPreference();
+      if (!startupEnabled || _stopped) return;
+      if (platform == Target.android) {
+        final initial = Completer<bool>();
+        void changed(bool allowed) {
+          if (!initial.isCompleted) initial.complete(allowed);
+          if (!allowed) {
+            startupNote = '自动下载需要非计费网络，可稍后手动检查。';
+            stopStartup();
+          }
+        }
+
+        final events =
+            _unmetered ?? _network.receiveBroadcastStream().cast<bool>();
+        network = events.listen(changed, onError: (Object _) => changed(false));
+        final allowed = await initial.future.timeout(
+          const Duration(seconds: 3),
+          onTimeout: () => false,
+        );
+        if (!allowed || _stopped) {
+          startupNote ??= '未确认非计费网络，本次自动下载已跳过。';
+          return;
+        }
+      }
+      await _run(
+        true,
+        (phase, {version, received = 0, total}) {},
+        prefetch: true,
+      );
+    } on Object catch (error) {
+      if (!_stopped) {
+        startupNote =
+            '自动下载未完成 · ${error is UpdateFailure ? error.title : offline.title}';
+      }
+    } finally {
+      startupBusy = false;
+      _notify();
+      await network?.cancel();
+    }
+  }
+
+  Future<Release> run(bool update, Progress progress) =>
+      _run(update, progress, prefetch: false);
+
+  Future<Release> _run(
+    bool update,
+    Progress progress, {
+    required bool prefetch,
+  }) async {
     if (_busy) throw const UpdateFailure('已有更新任务', '请等待当前操作结束。');
+    if (!prefetch) startupNote = null;
+    final prepared = _readyDigest;
+    _ready = null;
+    _readyDigest = null;
     _busy = true;
     final source = _active = GitHub(http.Client());
     Directory? stage;
@@ -76,7 +201,7 @@ class UpdateJob {
     final host = session.host;
     String? ticket;
     try {
-      if (update && platform.windows) {
+      if (update && !prefetch && platform.windows) {
         if (host == null) {
           throw const UpdateFailure('已暂停安装', '本机主机未就绪，请重启 VEGA 后重试。');
         }
@@ -111,47 +236,59 @@ class UpdateJob {
       final name = platform.windows ? release.zip : release.apk;
       final manifest = await source.manifest(release, name, _pin);
       source.check();
+      if (prepared != null && manifest.digest != prepared) throw untrusted;
+      final Directory root;
       if (platform.windows) {
-        lock = await File(p.join(runtime.path, '.vega-update.lock'))
+        root = _windowsRoot;
+        lock = await File(p.join(root.path, '.vega-update.lock'))
             .open(mode: FileMode.append);
         await lock.lock(FileLock.exclusive);
-        stage = newStage();
       } else {
         final path = await _android.invokeMethod<String>('directory');
         if (path == null) throw noAccess;
-        stage = await Directory(path).createTemp('apk-');
+        root = Directory(path);
       }
       source.check();
-      downloading = true;
-      progress(Phase.downloading, version: release.version);
+      // One inert cache entry, never a source of trust. A later confirmation
+      // rechecks Latest, the detached signature and the exact bytes on disk.
+      final cache = File(p.join(root.path, '.vega-update.cache'));
+      final type = await FileSystemEntity.type(cache.path, followLinks: false);
+      if (type != FileSystemEntityType.notFound &&
+          type != FileSystemEntityType.file) {
+        throw noAccess;
+      }
+      if (prefetch &&
+          type == FileSystemEntityType.file &&
+          await _matches(cache, manifest.digest)) {
+        source.check();
+        _readyDigest = manifest.digest;
+        return _ready = release;
+      }
+      stage = platform.windows && !prefetch
+          ? newStage()
+          : await root.createTemp(
+              platform.windows ? '.vega-prefetch-' : 'apk-',
+            );
       final file = File(
         p.join(stage.path, platform.windows ? 'payload' : 'update.apk'),
       );
-      final sink = file.openWrite();
-      try {
-        final watch = Stopwatch()..start();
-        await sink.addStream(
-          source.read(
-            source.asset(release, name),
-            sizeLimit,
-            progress: (received, total) {
-              if (watch.elapsedMilliseconds >= 100 || received == total) {
-                progress(
-                  Phase.downloading,
-                  version: release.version,
-                  received: received,
-                  total: total,
-                );
-                watch.reset();
-              }
-            },
-          ),
-        );
-      } finally {
-        await sink.close();
+      if (prepared != null) {
+        if (type != FileSystemEntityType.file) throw interrupted;
+        await cache.rename(file.path);
+      } else {
+        downloading = true;
+        await _download(source, release, name, file, progress);
       }
       source.check();
       progress(Phase.verifying, version: release.version);
+      if (prefetch) {
+        if (!await _matches(file, manifest.digest)) throw untrusted;
+        source.check();
+        await file.rename(cache.path);
+        source.check();
+        _readyDigest = manifest.digest;
+        return _ready = release;
+      }
       if (platform.windows) {
         await File(p.join(stage.path, 'SHA256SUMS'))
             .writeAsBytes(manifest.sums);
@@ -168,8 +305,7 @@ class UpdateJob {
           progress,
         );
       } else {
-        if ((await sha256.bind(file.openRead()).first).toString() !=
-            manifest.digest) {
+        if (!await _matches(file, manifest.digest)) {
           throw untrusted;
         }
         source.check();
@@ -218,6 +354,47 @@ class UpdateJob {
         await lock?.close();
       }
     }
+  }
+}
+
+Future<bool> _matches(File file, String digest) async {
+  final size = await file.length();
+  return size > 0 &&
+      size <= sizeLimit &&
+      (await sha256.bind(file.openRead()).first).toString() == digest;
+}
+
+Future<void> _download(
+  GitHub source,
+  Release release,
+  String name,
+  File file,
+  Progress progress,
+) async {
+  source.check();
+  progress(Phase.downloading, version: release.version);
+  final watch = Stopwatch()..start();
+  final sink = file.openWrite();
+  try {
+    await sink.addStream(
+      source.read(
+        source.asset(release, name),
+        sizeLimit,
+        progress: (received, total) {
+          if (watch.elapsedMilliseconds >= 100 || received == total) {
+            progress(
+              Phase.downloading,
+              version: release.version,
+              received: received,
+              total: total,
+            );
+            watch.reset();
+          }
+        },
+      ),
+    );
+  } finally {
+    await sink.close();
   }
 }
 

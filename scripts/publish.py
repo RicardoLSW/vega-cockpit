@@ -19,6 +19,7 @@ import release as packager
 
 REPO = "RicardoLSW/vega-cockpit"
 GH = os.environ.get("MULTICA_GH_PATH") or "gh"
+KEY_ARTIFACT = packager.PUBLIC_KEY_ARTIFACT
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 
 
@@ -153,7 +154,31 @@ def desktop_names(version):
             ("Windows-x64-Setup.exe", "Windows-x64.zip", "StreamDeck-MK2.zip")]
 
 
-def release(command, run_id, *, apk=None, out=None):
+def pinned_key(artifacts, folder):
+    """Read the update public key pinned by the approved build; never fetch a key from a Release."""
+    if KEY_ARTIFACT not in artifacts:
+        raise ValueError(f"Missing pinned update public key artifact: {KEY_ARTIFACT}. Rebuild from main first")
+    doc = packager.read_update_key(download(artifacts, KEY_ARTIFACT, folder))
+    variable = "UPDATE_PUBLIC_KEY" if os.environ.get("GITHUB_ACTIONS") else "VEGA_UPDATE_PUBLIC_KEY"
+    if doc["public_key"] != os.environ.get(variable, "").strip():
+        raise ValueError("Missing or mismatched VEGA_UPDATE_PUBLIC_KEY for this build")
+    return doc
+
+
+def manifest_files(artifacts, folder, signed, version):
+    """Verify the build manifest and return the exact four-item SHA256SUMS bytes."""
+    files = [download(artifacts, name, folder) for name in desktop_names(version)]
+    sums = download(artifacts, "SHA256SUMS", folder)
+    expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
+    if sums.read_bytes() != expected.encode("ascii"):
+        raise ValueError("Release assets differ from the verified build")
+    if signed.name != f"VEGA-{version}-Android.apk":
+        raise ValueError("Signed APK name does not match this version")
+    manifest = expected.encode("ascii") + f"{hashlib.sha256(signed.read_bytes()).hexdigest()}  {signed.name}\n".encode("ascii")
+    return manifest, files
+
+
+def release(command, run_id, *, apk=None, out=None, sig=None):
     if os.environ.get("GITHUB_ACTIONS"):
         raise RuntimeError("Offline handoff commands must run locally")
     version = packager.version()
@@ -162,9 +187,18 @@ def release(command, run_id, *, apk=None, out=None):
     if command == "prepare":
         out.mkdir(parents=True)  # Require a new directory, never overwrite a signed APK.
         print(download(artifacts, unsigned, out))
+        if KEY_ARTIFACT in artifacts:
+            # The offline signer needs the build manifest and the pinned key fingerprint for SHA256SUMS.sig.
+            key = pinned_key(artifacts, out)
+            print(download(artifacts, "SHA256SUMS", out))
+            print(f"update key SHA-256: {key['sha256']}")
         return
     if command not in (mode, "verify"):
         raise ValueError("A manual build cannot publish a public release")
+    if command in ("publish", "draft") and sig is None:
+        raise ValueError("Creating a release requires --sig SHA256SUMS.sig from the pinned update key")
+    if command == "verify" and sig is None and KEY_ARTIFACT in artifacts:
+        raise ValueError("This build pins an update public key; --sig SHA256SUMS.sig is required")
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         original = download(artifacts, unsigned, folder)
@@ -172,35 +206,47 @@ def release(command, run_id, *, apk=None, out=None):
         shutil.copyfile(apk, signed)
         verify_signed(original, signed, version)
         if command == "verify":
-            print(f"Verified v{version} Android signature and payload from {sha}")
+            if sig is not None:
+                manifest, _ = manifest_files(artifacts, folder, signed, version)
+                key = pinned_key(artifacts, folder)
+                packager.verify_manifest_signature(key["public_key"], manifest, Path(sig).read_bytes())
+                print(f"Verified v{version} Android signature, payload and SHA256SUMS signature from {sha}")
+            else:
+                print(f"Verified v{version} Android signature and payload from {sha}")
             return
-        create_release(version, sha, mode, artifacts, folder, signed)
+        signature = Path(sig).read_bytes()
+        create_release(version, sha, mode, artifacts, folder, signed, signature=signature)
 
 
-def create_release(version, sha, mode, artifacts, folder, signed, *, verified_sums=None):
-    """Only attach the four checked packages and their exact manifest, never the signing input."""
-    if os.environ.get("GITHUB_ACTIONS") and verified_sums is None:
-        raise ValueError("Actions publication requires the approved signing manifest")
+def create_release(version, sha, mode, artifacts, folder, signed, *, verified_sums=None, signature=None):
+    """Only attach the four checked packages, their exact manifest and update signature."""
+    if os.environ.get("GITHUB_ACTIONS") and (verified_sums is None or signature is None):
+        raise ValueError("Actions publication requires the approved signing manifest and update signature")
     notes = download(artifacts, "RELEASE.md", folder).read_text(encoding="utf8")
     prefix = f"## 本次更新（v{version}）\n\n{packager.release_changes(version)}\n\n## 下载与安装\n\n"
     if not notes.startswith(prefix) or not notes[len(prefix):].strip():
         raise ValueError(f"Missing or mismatched release notes for v{version}")
-    files = [download(artifacts, name, folder) for name in desktop_names(version)]
-    sums = download(artifacts, "SHA256SUMS", folder)
-    expected = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
-    if sums.read_bytes() != expected.encode("ascii"):
-        raise ValueError("Release assets differ from the verified build")
-    with sums.open("ab") as manifest:
-        manifest.write(f"{hashlib.sha256(signed.read_bytes()).hexdigest()}  {signed.name}\n".encode("ascii"))
-    if verified_sums is not None and sums.read_bytes() != verified_sums:
+    manifest, files = manifest_files(artifacts, folder, signed, version)
+    key = pinned_key(artifacts, folder)
+    if verified_sums is not None and manifest != verified_sums:
         raise ValueError("Release assets differ from the approved signing manifest")
+    if signature is None:
+        raise ValueError("Creating a release requires the SHA256SUMS.sig update signature")
+    signature = bytes(signature)
+    packager.verify_manifest_signature(key["public_key"], manifest, signature)
+    sums = folder / "SHA256SUMS"
+    with sums.open("xb") as manifest_file:
+        manifest_file.write(manifest)
+    sig = folder / "SHA256SUMS.sig"
+    with sig.open("xb") as signature_file:
+        signature_file.write(signature)
     if not available(version, sha, mode):
         raise RuntimeError(f"Not publishing v{version}: stale commit or existing release")
     tag = f"v{version}"
     flag = "--latest" if mode == "publish" else "--draft"
     title = f"VEGA {tag} · Windows x64 + Android"
     subprocess.run([GH, "release", "create", tag, "--repo", REPO, flag, "--target", sha,
-                    "--title", title, "--notes", notes, *files, signed, sums], check=True)
+                    "--title", title, "--notes", notes, *files, signed, sums, sig], check=True)
 
 
 if __name__ == "__main__":
@@ -211,9 +257,13 @@ if __name__ == "__main__":
         sub = commands.add_parser(name)
         sub.add_argument("--run", required=True, type=int, help="Successful main Actions run ID")
         sub.add_argument("--out" if name == "prepare" else "--apk", required=True, type=Path)
+        if name != "prepare":
+            sub.add_argument("--sig", required=name != "verify", type=Path,
+                             help="SHA256SUMS.sig signed by the build's pinned update key")
     args = parser.parse_args()
     if args.command == "plan":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
         print(f"mode={plan(event)}")
     else:
-        release(args.command, args.run, apk=getattr(args, "apk", None), out=getattr(args, "out", None))
+        release(args.command, args.run, apk=getattr(args, "apk", None), out=getattr(args, "out", None),
+                sig=getattr(args, "sig", None))
