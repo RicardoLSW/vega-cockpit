@@ -91,6 +91,7 @@ class UpdateJob extends ChangeNotifier {
   void stopStartup() {
     if (!startupBusy) return;
     _stopped = true;
+    startupNote ??= '本次自动下载已取消，可手动检查更新。';
     cancel();
   }
 
@@ -101,15 +102,26 @@ class UpdateJob extends ChangeNotifier {
     super.dispose();
   }
 
+  Future<void> loadPreference() async {
+    if (!platform.automatic || !hasReleaseKey) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      startupEnabled = prefs.getBool(_preference) ?? true;
+    } on Object {
+      startupEnabled = false;
+      startupNote = '未能读取自动下载设置，已跳过本次检查。';
+    }
+  }
+
   Future<void> setStartupEnabled(bool enabled) async {
     if (savingPreference) return;
     savingPreference = true;
-    if (!enabled) stopStartup();
     _notify();
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setBool(_preference, enabled)) throw noAccess;
       startupEnabled = enabled;
+      if (!enabled) stopStartup();
       startupNote = null;
     } on Object {
       startupNote = '未能保存自动下载设置，请重试。';
@@ -127,8 +139,7 @@ class UpdateJob extends ChangeNotifier {
     _notify();
     StreamSubscription<bool>? network;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      startupEnabled = prefs.getBool(_preference) ?? true;
+      await loadPreference();
       if (!startupEnabled || _stopped) return;
       if (platform == Target.android) {
         final initial = Completer<bool>();
@@ -147,7 +158,10 @@ class UpdateJob extends ChangeNotifier {
           const Duration(seconds: 3),
           onTimeout: () => false,
         );
-        if (!allowed || _stopped) return;
+        if (!allowed || _stopped) {
+          startupNote ??= '未确认非计费网络，本次自动下载已跳过。';
+          return;
+        }
       }
       await _run(
         true,
@@ -175,6 +189,7 @@ class UpdateJob extends ChangeNotifier {
     required bool prefetch,
   }) async {
     if (_busy) throw const UpdateFailure('已有更新任务', '请等待当前操作结束。');
+    if (!prefetch) startupNote = null;
     final prepared = _readyDigest;
     _ready = null;
     _readyDigest = null;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:cockpit/main.dart';
 import 'package:cockpit/model.dart';
@@ -16,8 +17,11 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Session extends Session {
+  Completer<void>? gate;
   @override
-  Future<void> startup([LocalHost? pipe]) async {}
+  Future<void> startup([LocalHost? pipe]) async {
+    await gate?.future;
+  }
 }
 
 class _ReadyJob extends UpdateJob {
@@ -132,6 +136,70 @@ void main() {
       );
   void progress(Phase phase, {String? version, int received = 0, int? total}) {}
 
+  testWidgets(
+    'opening updates during boot neither loses opt-out nor skips startup',
+    (tester) async {
+      final updater = _ReadyJob(session, Target.android);
+      session.gate = Completer<void>();
+      SharedPreferences.setMockInitialValues({'startupUpdates': false});
+      await tester.pumpWidget(MainApp(session: session, updateJob: updater));
+      await tester.tap(find.text('版本与更新'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('启动时自动下载更新'), findsOneWidget);
+      session.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(updater.startupEnabled, isFalse);
+      expect(updater.starts, 0);
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      expect(updater.starts, 1);
+      expect(updater.installs, 0);
+    },
+  );
+  testWidgets('a launch hidden during initialization checks once on show', (
+    tester,
+  ) async {
+    final updater = _ReadyJob(session, Target.android);
+    session.gate = Completer<void>();
+    await tester.pumpWidget(MainApp(session: session, updateJob: updater));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    session.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(updater.starts, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(updater.starts, 1);
+    expect(updater.installs, 0);
+  });
+  test(
+    'confirmation rejects a changed cached APK and never installs it',
+    () async {
+      await http.runWithClient(() async {
+        final updater = job(Target.android);
+        await updater.onStartup();
+        expect(updater.ready, isNotNull);
+        await root.listSync().whereType<File>().single.writeAsBytes([7]);
+        await expectLater(
+          updater.run(true, progress),
+          throwsA(same(untrusted)),
+        );
+        expect(native, isNot(contains('install')));
+        expect(root.listSync(), isEmpty);
+      }, feed.client);
+    },
+  );
+  test('successful manual check clears a skipped startup notice', () async {
+    await http.runWithClient(() async {
+      final updater = job(Target.android, network: Stream.value(false));
+      await updater.onStartup();
+      expect(updater.startupNote, isNotNull);
+      await updater.run(false, progress);
+      expect(updater.startupNote, isNull);
+    }, feed.client);
+  });
   for (final target in [Target.android, Target.installed, Target.portable]) {
     testWidgets(
       '$target later keeps the download and only explicit install starts handoff',

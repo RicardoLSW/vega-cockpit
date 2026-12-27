@@ -36,16 +36,33 @@ class _AppState extends State<MainApp> {
   final navigator = GlobalKey<NavigatorState>();
   final messenger = GlobalKey<ScaffoldMessengerState>();
   updates.UpdateJob? job;
-  bool showingUpdates = false;
+  late final Future<void> initialized = _loadUpdater();
+  bool showingUpdates = false, pendingStartup = false;
+
+  Future<void> _loadUpdater() async {
+    if (widget.updateJob == null && !updates.target.automatic) return;
+    final updater =
+        widget.updateJob ??
+        updates.UpdateJob(
+          session,
+          await rootBundle.loadString('assets/version.txt'),
+        );
+    if (!mounted) return;
+    job = updater;
+    await updater.loadPreference();
+  }
 
   Future<void> openUpdates() async {
-    final overlay = navigator.currentState?.overlay?.context;
-    if (overlay == null || showingUpdates) return;
+    if (showingUpdates) return;
     showingUpdates = true;
     try {
+      await initialized;
+      final overlay = navigator.currentState?.overlay?.context;
+      if (overlay == null || !overlay.mounted) return;
       await showUpdates(overlay, session, controller: job);
     } finally {
       showingUpdates = false;
+      unawaited(_tryStartup());
     }
   }
 
@@ -90,7 +107,10 @@ class _AppState extends State<MainApp> {
               if (!session.desktop) job?.stopStartup();
               session.visibility(false);
             },
-            onShow: () => session.visibility(true),
+            onShow: () {
+              session.visibility(true);
+              unawaited(_tryStartup());
+            },
           );
     session.afterUpdate = updates.isTrial(widget.args);
     unawaited(_start());
@@ -108,16 +128,21 @@ class _AppState extends State<MainApp> {
       }
       return;
     }
-    if (widget.updateJob == null && !updates.target.automatic) return;
-    final updater =
-        widget.updateJob ??
-        updates.UpdateJob(
-          session,
-          await rootBundle.loadString('assets/version.txt'),
-        );
-    if (!mounted) return;
-    job = updater;
-    if (!session.visible || showingUpdates) return;
+    await initialized;
+    pendingStartup = true;
+    await _tryStartup();
+  }
+
+  Future<void> _tryStartup() async {
+    final updater = job;
+    if (!mounted ||
+        !pendingStartup ||
+        updater == null ||
+        !session.visible ||
+        showingUpdates) {
+      return;
+    }
+    pendingStartup = false;
     await updater.onStartup();
     final ready = updater.ready;
     if (!mounted || showingUpdates || ready == null) return;
