@@ -33,6 +33,83 @@ DIGESTS = {
     FONT: "b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a",
 }
 SCOPES = {"rust": (PROTOC,), "mk2": (STAR_ZIP, FONT), "both": tuple(DIGESTS)}
+# Handoff metadata binding the update public key compiled into Windows and Android.
+PUBLIC_KEY_ARTIFACT = "UPDATE-PUBLIC-KEY.json"
+ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+
+
+def normalize_public_key(value):
+    """Return the canonical standard Base64 of a 32-byte raw Ed25519 public key."""
+    if not isinstance(value, str):
+        raise ValueError("Expected a 32-byte raw Ed25519 public key in standard Base64")
+    text = value.strip()
+    if not text or len(text) != 44 or any(ch.isspace() for ch in text) or text.startswith("-----"):
+        raise ValueError("Expected a 32-byte raw Ed25519 public key in standard Base64")
+    try:
+        raw = base64.b64decode(text, validate=True)
+    except Exception as error:
+        raise ValueError("Expected a 32-byte raw Ed25519 public key in standard Base64") from error
+    if len(raw) != 32 or base64.b64encode(raw).decode("ascii") != text:
+        raise ValueError("Expected a 32-byte raw Ed25519 public key in standard Base64")
+    return text
+
+
+def public_key_fingerprint(value):
+    """SHA-256 of the raw 32-byte key, used to compare keys without trusting the document."""
+    raw = base64.b64decode(normalize_public_key(value), validate=True)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def update_key_document(value):
+    key = normalize_public_key(value)
+    return {"algorithm": "Ed25519", "public_key": key, "sha256": public_key_fingerprint(key)}
+
+
+def write_update_key(path, value):
+    doc = update_key_document(value)
+    path.write_text(json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii", newline="\n")
+    return doc
+
+
+def read_update_key(path):
+    try:
+        doc = json.loads(path.read_text(encoding="ascii"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("Invalid pinned update public key document") from error
+    if not isinstance(doc, dict) or set(doc) != {"algorithm", "public_key", "sha256"} or doc["algorithm"] != "Ed25519":
+        raise ValueError("Expected an Ed25519 pinned update public key document")
+    key = normalize_public_key(doc["public_key"])  # canonical form, so non-canonical encodings are rejected
+    if doc["public_key"] != key or doc["sha256"] != public_key_fingerprint(key):
+        raise ValueError("Pinned update public key fingerprint mismatch")
+    return doc
+
+
+def verify_manifest_signature(public_key, manifest, signature):
+    """Check a detached 64-byte Ed25519 signature over the exact SHA256SUMS bytes with OpenSSL 3+."""
+    key = normalize_public_key(public_key)
+    if not isinstance(signature, (bytes, bytearray)) or len(signature) != 64:
+        raise ValueError("Expected a 64-byte Ed25519 signature for SHA256SUMS")
+    if not isinstance(manifest, (bytes, bytearray)) or not manifest:
+        raise ValueError("Missing SHA256SUMS bytes")
+    with tempfile.TemporaryDirectory(prefix="vega-verify-") as temp:
+        folder = Path(temp)
+        public = folder / "update-public.der"
+        public.write_bytes(ED25519_SPKI_PREFIX + base64.b64decode(key))
+        message = folder / "SHA256SUMS"
+        message.write_bytes(bytes(manifest))
+        sig = folder / "SHA256SUMS.sig"
+        sig.write_bytes(bytes(signature))
+        openssl = shutil.which("openssl")
+        if not openssl:
+            raise ValueError("Install OpenSSL 3+ on PATH to verify SHA256SUMS.sig")
+        result = subprocess.run(
+            [openssl, "pkeyutl", "-verify", "-pubin", "-inkey", str(public), "-keyform", "DER",
+             "-rawin", "-in", str(message), "-sigfile", str(sig)],
+            capture_output=True,
+        )
+    if result.returncode != 0:
+        raise ValueError("SHA256SUMS signature does not match the pinned update public key (OpenSSL 3+ required)")
+    return True
 
 
 def checked_inputs(folder, scope="both"):
@@ -163,13 +240,15 @@ def check(inputs, scope="both"):
             check_windows(protoc, work)
 
 
-def build_windows(protoc, work):
+def build_windows(protoc, work, update_key=None):
     env = check_windows(protoc, work)
     flutter = shutil.which("flutter")
     if not flutter:
         raise RuntimeError("Flutter is required for the 3.x cockpit")
-    subprocess.run([flutter, "build", "windows", "--release", "--no-pub", "--target", "lib/main.dart"],
-                   cwd=COCKPIT, env=env, check=True)
+    command = [flutter, "build", "windows", "--release", "--no-pub", "--target", "lib/main.dart"]
+    if update_key is not None:
+        command.append(f"--dart-define=VEGA_UPDATE_PUBLIC_KEY={normalize_public_key(update_key)}")
+    subprocess.run(command, cwd=COCKPIT, env=env, check=True)
     source = COCKPIT / "build/windows/x64/runner/Release"
     bundle = work / "runtime"
     bundle.mkdir()
@@ -254,16 +333,21 @@ def add_apk(apk, out):
         sums.write(f"{hashlib.sha256(dest.read_bytes()).hexdigest()}  {dest.name}\n")
 
 
-def build(inputs, out):
+def build(inputs, out, update_key=None):
     if out.exists():
         raise FileExistsError(f"Choose a new output folder: {out}")
     ver = version()
     changes = release_changes(ver)
+    if update_key is not None:
+        update_key = normalize_public_key(update_key)
+    elif (os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+          and os.environ.get("GITHUB_REF") == "refs/heads/main"):
+        raise ValueError("VEGA_UPDATE_PUBLIC_KEY is required for main Actions builds")
     archive, protoc, font = checked_inputs(inputs)
     with tempfile.TemporaryDirectory(prefix="vega-build-") as temp:
         work = Path(temp)
         profile, notice = build_mk2(archive, font, work)
-        bundle = build_windows(protoc, work)
+        bundle = build_windows(protoc, work, update_key)
         installer = f"VEGA-{ver}-Windows-x64-Setup.exe"
         desktop = f"VEGA-{ver}-Windows-x64.zip"
         mk2 = f"VEGA-{ver}-StreamDeck-MK2.zip"
@@ -283,6 +367,8 @@ VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato�
 [支持与隐私问题](https://github.com/RicardoLSW/vega-cockpit/issues/new)：请只描述问题，不要公开口令、个人信息、真实遥测或记录库。
 """
         out.mkdir(parents=True)
+        if update_key is not None:
+            write_update_key(out / PUBLIC_KEY_ARTIFACT, update_key)
         shutil.copyfile(SDK_LICENSE, bundle / "SDK-LICENSE.txt")
         (bundle / "首次使用.txt").write_bytes(notes.encode("utf-8-sig"))
         # Both editions ship the same runtime. Never infer a portable install
@@ -316,13 +402,22 @@ VEGA {ver} · 非官方、仅供个人使用，不隶属于 RSI / CIG / Elgato�
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["fetch", "check", "build", "add-apk"])
+    parser.add_argument("command", choices=["fetch", "check", "build", "add-apk", "update-key"])
     parser.add_argument("--scope", choices=SCOPES, default="both", help="Only for fetch/check; build requires all inputs")
     parser.add_argument(
-        "--inputs", type=Path, required=True, help="Pinned input folder, or a signed APK for add-apk"
+        "--inputs", type=Path, help="Pinned input folder, or a signed APK for add-apk"
     )
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="New package directory")
     args = parser.parse_args()
+    if args.command == "update-key":
+        # Validate the repository variable for both Flutter builds and print canonical outputs.
+        key = normalize_public_key(os.environ.get("VEGA_UPDATE_PUBLIC_KEY", ""))
+        doc = update_key_document(key)
+        print(f"key={key}")
+        print(f"fingerprint={doc['sha256']}")
+        raise SystemExit(0)
+    if args.inputs is None:
+        parser.error(f"--inputs is required for {args.command}")
     if args.command == "add-apk":
         add_apk(args.inputs.resolve(), args.out.resolve())
     elif args.command == "fetch":
@@ -332,4 +427,5 @@ if __name__ == "__main__":
     elif args.scope != "both":
         parser.error("build requires both Rust and MK2 inputs")
     else:
-        build(args.inputs.resolve(), args.out.resolve())
+        raw_key = os.environ.get("VEGA_UPDATE_PUBLIC_KEY", "").strip()
+        build(args.inputs.resolve(), args.out.resolve(), update_key=normalize_public_key(raw_key) if raw_key else None)
