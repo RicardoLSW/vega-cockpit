@@ -9,7 +9,13 @@ import 'skyline.dart';
 import 'update/sheet.dart';
 
 class Settings extends StatefulWidget {
-  const Settings({super.key, required this.session, required this.close});
+  const Settings({
+    super.key,
+    required this.session,
+    required this.close,
+    this.onUpdates,
+  });
+  final VoidCallback? onUpdates;
   final Session session;
   final VoidCallback close;
   @override
@@ -179,7 +185,7 @@ class _SettingsState extends State<Settings> {
                 child: _Sheet(
                   title,
                   link.connected ? widget.close : null,
-                  link,
+                  widget.onUpdates ?? () => showUpdates(context, link),
                   [
                     if (!link.active)
                       ListenableBuilder(
@@ -305,8 +311,8 @@ Widget _button(
 }
 
 class _Sheet extends StatelessWidget {
-  const _Sheet(this.title, this.close, this.session, this.contents);
-  final Session session;
+  const _Sheet(this.title, this.close, this.onUpdates, this.contents);
+  final VoidCallback onUpdates;
   final String title;
   final VoidCallback? close;
   final List<Widget> contents;
@@ -334,7 +340,7 @@ class _Sheet extends StatelessWidget {
                       children: [
                         Text(title, style: type(21)),
                         TextButton(
-                          onPressed: () => showUpdates(context, session),
+                          onPressed: onUpdates,
                           child: Text('版本与更新', style: type(14, ice)),
                         ),
                       ],

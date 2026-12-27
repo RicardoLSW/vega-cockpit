@@ -25,7 +25,7 @@ class _ReadyJob extends UpdateJob {
     : super.forTest(session, '3.1.0', platform, 'test');
   int starts = 0, installs = 0;
   @override
-  final ready = Release.parse({
+  final Release ready = Release.parse({
     'tag_name': 'v3.2.0',
     'draft': false,
     'prerelease': false,

@@ -13,19 +13,27 @@ Future<void> showUpdates(
   BuildContext context,
   Session session, {
   Phase? initial,
+  platform.UpdateJob? controller,
 }) async {
-  final version = await rootBundle.loadString('assets/version.txt');
+  final version =
+      controller?.current ?? await rootBundle.loadString('assets/version.txt');
   if (!context.mounted) return;
-  final job = platform.UpdateJob(session, version);
+  final job = controller ?? platform.UpdateJob(session, version);
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (ctx) => UpdateSheet(
-      current: version,
-      target: platform.target,
-      initial: initial,
-      run: job.run,
-      cancel: job.cancel,
+    builder: (ctx) => ListenableBuilder(
+      listenable: job,
+      builder: (_, _) => UpdateSheet(
+        key: ValueKey(job.startupBusy),
+        current: version,
+        target: job.platform,
+        hasReleaseKey: job.hasReleaseKey,
+        startup: initial == null ? controller : null,
+        initial: initial,
+        run: job.run,
+        cancel: job.cancel,
+      ),
     ),
   );
 }
@@ -41,7 +49,9 @@ class UpdateSheet extends StatefulWidget {
     this.close,
     this.openPage,
     this.hasReleaseKey = releaseKey != '',
+    this.startup,
   });
+  final platform.UpdateJob? startup;
   final Target target;
   final bool hasReleaseKey;
   final String current;
@@ -56,7 +66,9 @@ class UpdateSheet extends StatefulWidget {
 
 class _UpdateSheetState extends State<UpdateSheet> {
   late Phase? phase = widget.initial;
-  Release? release;
+  late Release? release = widget.startup?.ready;
+  bool get prepared => found && release == widget.startup?.ready;
+  bool get prefetching => widget.startup?.startupBusy ?? false;
   UpdateFailure? failure;
   Timer? timer;
   int remaining = 0, generation = 0, received = 0;
@@ -173,6 +185,8 @@ class _UpdateSheetState extends State<UpdateSheet> {
         Phase.success => target.windows ? '已更新并重启' : '已安装新版本',
         Phase.restored => '已恢复上一版本',
         Phase.repair => '无法自动恢复',
+        null when prefetching => '正在后台检查并下载更新',
+        null when prepared => '更新已下载并校验',
         null => switch (comparison) {
           1 => '发现新版本',
           0 => '已是最新正式版',
@@ -196,6 +210,11 @@ class _UpdateSheetState extends State<UpdateSheet> {
               : '已核对本机版本。已记住遥测口令时将自动连接游戏。',
         Phase.restored => '新版未能正常启动。已恢复并核实旧版。',
         Phase.repair => '自动恢复未完成，请通过项目发布页修复安装。请勿删除本地数据或备份。',
+        null when prepared =>
+          target.windows
+              ? '确认安装将断开本机遥测并重启 VEGA。选择「稍后」可继续使用当前版本。'
+              : '点击「安装 APK」后还需在 Android 系统界面确认。选择「稍后」可继续使用当前版本。',
+        null when prefetching => '仅下载并校验，不会自动安装。关闭此窗口不影响下载。',
         null => switch (target) {
           Target.unknown => '未识别受支持的 Windows x64 安装目录，只能检查版本。',
           Target.ios => 'iOS 自建端请使用对应版本的源码自行构建，不提供 IPA。',
@@ -367,7 +386,22 @@ class _UpdateSheetState extends State<UpdateSheet> {
             : '$project/tree/v${release!.version}',
         style: type(14, ice),
       ),
+    if (widget.startup case final job? when canInstall && phase == null) ...[
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('启动时自动下载更新', style: type(15)),
+        subtitle: Text(
+          target.windows ? '仅此设备 · 安装前询问' : '仅限非计费网络 · 安装前询问',
+          style: type(13, dim),
+        ),
+        value: job.startupEnabled,
+        onChanged: job.savingPreference ? null : job.setStartupEnabled,
+      ),
+      if (job.startupNote case final note?) Text(note, style: type(14, warn)),
+    ],
     if (canInstall &&
+        !prepared &&
+        !prefetching &&
         phase == null &&
         failure == null &&
         (release == null || found)) ...[
@@ -387,6 +421,24 @@ class _UpdateSheetState extends State<UpdateSheet> {
 
   List<Widget> _actions() {
     if (locked) return [];
+    if (prefetching) {
+      return [
+        TextButton(
+          onPressed: widget.startup!.stopStartup,
+          child: const Text('取消下载'),
+        ),
+        FilledButton(onPressed: close, child: const Text('返回')),
+      ];
+    }
+    if (prepared) {
+      return [
+        TextButton(onPressed: close, child: const Text('稍后')),
+        FilledButton(
+          onPressed: () => start(true),
+          child: Text(target.windows ? '安装并重启 VEGA' : '安装 APK'),
+        ),
+      ];
+    }
     if (cancellable) {
       return [
         TextButton(
