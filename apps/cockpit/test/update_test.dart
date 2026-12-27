@@ -265,6 +265,49 @@ void main() {
       }),
     );
   });
+  testWidgets('builds without an update key offer only manual upgrades', (
+    tester,
+  ) async {
+    for (final target in [Target.android, Target.installed, Target.portable]) {
+      final actions = <bool>[];
+      final opened = <Uri>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UpdateSheet(
+              key: UniqueKey(),
+              current: '3.0.3',
+              target: target,
+              cancel: () {},
+              run: (update, _) async {
+                actions.add(update);
+                return Release.parse({...metadata, 'assets': []});
+              },
+              openPage: (url) async {
+                opened.add(url);
+                return false;
+              },
+            ),
+          ),
+        ),
+      );
+      expect(find.text('检查并更新'), findsNothing);
+      expect(find.textContaining('手动安装'), findsOneWidget);
+      expect(actions, isEmpty);
+      await tester.tap(find.text('检查更新'));
+      await tester.pumpAndSettle();
+      expect(find.text('发现新版本'), findsOneWidget);
+      expect(find.text('下载并安装'), findsNothing);
+      expect(find.text('更新并重启 VEGA'), findsNothing);
+      expect(opened, isEmpty);
+      await tester.tap(find.text('前往官方发布页'));
+      await tester.pumpAndSettle();
+      const page = '$releasesPage/tag/v$version';
+      expect(opened, [Uri.parse(page)]);
+      expect(find.text(page), findsOneWidget);
+      expect(actions, [false]);
+    }
+  });
   testWidgets(
     'failed refresh clears old success and offers the official release page',
     (tester) async {
