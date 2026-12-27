@@ -86,6 +86,20 @@ class Frame {
   final Json state;
   final List<String> alarms;
   bool get seated => state['seated'] == true;
+
+  // The SDK can supply a shard ID without a display name.
+  String? get shardLabel {
+    final debug = state['debug'];
+    if (debug is! Json) return null;
+    for (final key in const ['shard_name', 'shard_id']) {
+      final value = debug[key];
+      if (value is! String) continue;
+      final text = value.trim();
+      if (text.isNotEmpty) return text;
+    }
+    return null;
+  }
+
   // Missing an individual instrument isn't a scene transition. Use explicit
   // scene evidence from the host before replacing the pinned flight station.
   ({String reason, String station})? get unavailable {

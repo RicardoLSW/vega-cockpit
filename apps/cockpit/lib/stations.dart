@@ -654,7 +654,7 @@ class _LiveStationState extends State<LiveStation> {
       line('最短帧', ms(server?['min_frame_time_ms'])),
       line('最长帧', ms(server?['max_frame_time_ms'])),
       line('卡顿次数', reading(server?['hitch_count'])),
-      line('分片', _name(d?['shard_name'] ?? d?['shard_id'])),
+      line('分片', model.frame.shardLabel ?? '—'),
       line('场景', switch (s['game']) {
         1 => '主菜单',
         2 => '载入中',
