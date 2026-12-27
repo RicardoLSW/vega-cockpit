@@ -1,5 +1,6 @@
 import 'package:cockpit/model.dart';
 import 'package:cockpit/panel.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +33,64 @@ void main() {
     }
   });
 
+  testWidgets('station navigation works without duplicate header titles', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(sample());
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(model: model, remote: true, onSettings: () {}),
+      ),
+    );
+    for (final size in [const Size(1440, 900), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      for (final station in stations.entries) {
+        await tester.tap(find.text(station.value).last);
+        await tester.pumpAndSettle();
+        expect(model.pinned, station.key);
+        expect(
+          find.textContaining(RegExp('综合驾驶舱|战斗防御|舰船工程|性能监控')),
+          findsNothing,
+        );
+        expect(find.text('已固定').hitTestable(), findsOneWidget);
+        expect(find.text('已连接').hitTestable(), findsOneWidget);
+      }
+    }
+  });
+
+  testWidgets('empty compact header still lets players drag the window', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(480, 640);
+    addTearDown(tester.view.reset);
+    final model = ScreenModel()
+      ..setMotion(false)
+      ..receive(sample())
+      ..select('combat');
+    addTearDown(model.dispose);
+    var drags = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Panel(
+          model: model,
+          remote: false,
+          onSettings: () {},
+          window: (drag: () => drags++, minimize: () {}, close: () {}),
+        ),
+      ),
+    );
+    await tester.dragFrom(const Offset(40, 24), const Offset(60, 0));
+    expect(drags, 1);
+  });
+
   testWidgets('flight header uses only the current shard display name', (
     tester,
   ) async {
@@ -52,7 +111,8 @@ void main() {
         home: Panel(model: screen, remote: true, onSettings: () {}),
       ),
     );
-    expect(find.textContaining('片区'), findsOneWidget);
+    expect(find.textContaining('分片'), findsOneWidget);
+    expect(find.textContaining('片区'), findsNothing);
     expect(find.textContaining('服务器'), findsNothing);
     expect(find.byTooltip(longName), findsOneWidget);
     expect(
@@ -62,7 +122,7 @@ void main() {
     for (final value in [null, '', '   ']) {
       receive(value);
       await tester.pumpAndSettle();
-      final hint = find.byTooltip('未收到片区名称，请检查游戏 Debug Info');
+      final hint = find.byTooltip('未收到分片名称，请检查游戏 Debug Info');
       expect(
         find.descendant(of: hint, matching: find.text('—')),
         findsOneWidget,
@@ -121,6 +181,17 @@ void main() {
     for (final size in [const Size(800, 1280), const Size(390, 844)]) {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
+      final name = find.text('sample-shard-01');
+      expect(
+        tester.getCenter(name).dy,
+        closeTo(tester.getCenter(find.text('已连接')).dy, 1),
+      );
+      if (size.width == 800) {
+        expect(
+          tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
+          isFalse,
+        );
+      }
       expect(
         find.byKey(const Key('deck-card-v_lights')).hitTestable(),
         findsOneWidget,

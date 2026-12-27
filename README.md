@@ -4,11 +4,11 @@
 
 **[下载与校验](https://github.com/RicardoLSW/vega-cockpit/releases) · [3.0.3 更新说明](releases/v3.0.3.md)** · [连接游戏](#连接游戏) · [工作站](#工作站) · [源码构建与验收](apps/cockpit/README.md) · [可选 Stream Deck MK2](integrations/stream-deck/README.md)
 
-![Windows 综合驾驶舱：页头显示片区，中央是飞行仪表和四面护盾，两侧是推进、供电、任务与个人状态，底部是船型按键](docs/images/windows.webp)
+![Windows 综合驾驶舱：页头显示分片名称，中央是飞行仪表和四面护盾，两侧是推进、供电、任务与个人状态，底部是船型按键](docs/images/windows.webp)
 
 *Windows · 综合驾驶舱。本文 8 张配图均由 VEGA 3.0.3 的 Flutter 界面渲染，使用合成数据，不是真实游戏遥测。*
 
-**3.0.3 的变化**：宽屏放大了两侧读数，界面统一使用等宽字体；量子剩余距离固定显示一位小数。驾驶舱页头的「服务器」改为「片区」，显示游戏提供的分片名称，悬停或长按可查看全名。长时间等不到首帧和检查更新失败时，界面会提示下一步。
+**3.0.3 的变化**：宽屏放大了两侧读数，界面统一使用等宽字体；量子剩余距离固定显示一位小数。驾驶舱页头显示游戏提供的分片名称，悬停或长按可查看全名。长时间等不到首帧和检查更新失败时，界面会提示下一步。
 
 ## 安装与升级
 
@@ -27,7 +27,7 @@ Windows 程序未做代码签名，需 [Visual C++ x64 运行库](https://aka.ms
 
 ## 连接游戏
 
-1. 在游戏 **Options → Comms, FOIP, VR & Head Tracking** 开启 **Game Telemetry**。片区和性能数据需要 **Game Telemetry Debug Info**。只看仪表时请保持 **Game Telemetry Actions** 关闭，需要手动按键时再开启。
+1. 在游戏 **Options → Comms, FOIP, VR & Head Tracking** 开启 **Game Telemetry**。分片名称和性能数据需要 **Game Telemetry Debug Info**。只看仪表时请保持 **Game Telemetry Actions** 关闭，需要手动按键时再开启。
 2. **Windows**：同机直连 `127.0.0.1`，座舱与 `vega-host.exe` 仅通过本机管道通信。只在游戏电脑使用时，保持 **Local Services Access → Local Only**。关闭窗口会收至托盘，不会断开连接。
 3. **Android / iOS / iPadOS**：在本人可信私网内，把游戏的 **Local Services Access** 设为 **External**。在每台设备填游戏电脑的私网 IPv4 和游戏端口（默认 `2942`），iOS 允许本地网络访问。无需共享端口、二维码或证书。
 4. 在设备上输入 **Game Telemetry Passphrase**（不是 RSI 密码），点「连接游戏」。可选「记住遥测口令，下次自动连接」，收到有效帧后才保存。下次自动连接后，游戏允许的手动操作无需再次授权。断开不等于忘记；更换地址或口令前，先点「忘记遥测口令」。口令被拒绝后会停止重试并清除失效记录。

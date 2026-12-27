@@ -186,7 +186,6 @@ class _Header extends StatelessWidget {
             : s['movement'] == null
             ? '—'
             : '离座');
-    final n = stations.keys.toList().indexOf(model.station);
     final fixed = model.pinned != null;
     final gap = phone
         ? 4.0
@@ -197,11 +196,11 @@ class _Header extends StatelessWidget {
     final shardName = rawName is String ? rawName.trim() : '';
     final showShard = model.station == 'flight' && active;
     final shard = Tooltip(
-      message: shardName.isEmpty ? '未收到片区名称，请检查游戏 Debug Info' : shardName,
+      message: shardName.isEmpty ? '未收到分片名称，请检查游戏 Debug Info' : shardName,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('片区  ', style: type(phone ? 11 : 13, dim)),
+          Text('分片  ', style: type(phone ? 11 : 13, dim)),
           Flexible(
             child: Text(
               shardName.isEmpty ? '—' : shardName,
@@ -213,28 +212,23 @@ class _Header extends StatelessWidget {
         ],
       ),
     );
-    final caption = Row(
+    final status = Row(
       mainAxisSize: MainAxisSize.min,
       spacing: gap,
       children: [
-        if (!phone)
-          Row(
-            spacing: w >= 1200 ? 11 : 5,
-            children: [
-              logo(),
-              Text(
-                'VEGA',
-                style: type(
-                  19,
-                  ink,
-                  FontWeight.bold,
-                ).copyWith(fontStyle: FontStyle.italic, letterSpacing: 3.2),
-              ),
-            ],
-          ),
-        Text(
-          '0${n + 1} ${phone ? '' : '/ '}${_titles[n]}',
-          style: type(phone ? 15 : 17).copyWith(letterSpacing: .7),
+        Row(
+          spacing: w >= 1200 ? 11 : 5,
+          children: [
+            logo(),
+            Text(
+              'VEGA',
+              style: type(
+                19,
+                ink,
+                FontWeight.bold,
+              ).copyWith(fontStyle: FontStyle.italic, letterSpacing: 3.2),
+            ),
+          ],
         ),
         if (w >= 816 && active) ...[
           Tooltip(
@@ -245,8 +239,23 @@ class _Header extends StatelessWidget {
             ),
           ),
           Text(seat, style: type(14, dim)),
+        ],
+      ],
+    );
+    final details = LayoutBuilder(
+      builder: (_, box) => Row(
+        spacing: gap,
+        children: [
+          if (!phone)
+            // Cap the status group without reserving unused space on tablets.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: showShard ? box.maxWidth * .6 : box.maxWidth,
+              ),
+              child: FittedBox(fit: BoxFit.scaleDown, child: status),
+            ),
           if (w >= 1200 && frame.seated && frame.unavailable == null)
-            Flexible(
+            Expanded(
               child: Text(
                 [s['ship'], s['mode']].whereType<String>().join('　'),
                 maxLines: 1,
@@ -254,8 +263,9 @@ class _Header extends StatelessWidget {
                 style: type(13, dim),
               ),
             ),
+          if (showShard) Expanded(child: shard),
         ],
-      ],
+      ),
     );
     final button = TextButton.styleFrom(
       padding: EdgeInsets.symmetric(horizontal: phone ? 7 : 16),
@@ -276,43 +286,8 @@ class _Header extends StatelessWidget {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanStart: window == null ? null : (_) => window!.drag(),
-              // A resize can constrain this row before MediaQuery updates.
-              child: LayoutBuilder(
-                builder: (_, box) {
-                  final titleWidth = MediaQuery.textScalerOf(context)
-                      .scale(w >= 816 ? 470 : 300);
-                  final stacked = phone || box.maxWidth * .66 < titleWidth;
-                  final title = Align(
-                    alignment: Alignment.centerLeft,
-                    child: !phone && box.maxWidth >= titleWidth
-                        ? caption
-                        : FittedBox(fit: BoxFit.scaleDown, child: caption),
-                  );
-                  if (!showShard) return title;
-                  if (stacked) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(flex: 3, child: title),
-                        Expanded(
-                          flex: 2,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: SizedBox(width: box.maxWidth, child: shard),
-                          ),
-                        ),
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      Expanded(child: title),
-                      SizedBox(width: box.maxWidth * .34, child: shard),
-                    ],
-                  );
-                },
-              ),
+              // Keep the drag area even when a narrow header has no readings.
+              child: SizedBox.expand(child: details),
             ),
           ),
           TextButton(
