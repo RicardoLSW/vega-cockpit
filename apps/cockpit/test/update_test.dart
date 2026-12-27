@@ -278,6 +278,7 @@ void main() {
               key: UniqueKey(),
               current: '3.0.3',
               target: target,
+              hasReleaseKey: false,
               cancel: () {},
               run: (update, _) async {
                 actions.add(update);
@@ -297,6 +298,10 @@ void main() {
       await tester.tap(find.text('检查更新'));
       await tester.pumpAndSettle();
       expect(find.text('发现新版本'), findsOneWidget);
+      expect(find.textContaining('SHA256SUMS'), findsOneWidget);
+      if (target == Target.android) {
+        expect(find.textContaining('Android APK'), findsOneWidget);
+      }
       expect(find.text('下载并安装'), findsNothing);
       expect(find.text('更新并重启 VEGA'), findsNothing);
       expect(opened, isEmpty);
@@ -319,6 +324,7 @@ void main() {
             body: UpdateSheet(
               current: version,
               target: Target.android,
+              hasReleaseKey: true,
               cancel: () {},
               openPage: (url) async {
                 opened.add(url);
@@ -728,6 +734,7 @@ void main() {
               body: UpdateSheet(
                 current: '3.0.0',
                 target: Target.portable,
+                hasReleaseKey: true,
                 run: (update, progress) async {
                   actions.add(update);
                   return Release.parse(metadata);
@@ -803,6 +810,7 @@ void main() {
                       key: UniqueKey(),
                       current: phase == Phase.success ? version : '3.0.0',
                       target: Target.installed,
+                      hasReleaseKey: true,
                       initial: phase == Phase.downloading ? null : phase,
                       cancel: () {},
                       run: (update, progress) async {
@@ -898,6 +906,7 @@ void main() {
               key: UniqueKey(),
               current: '3.0.0',
               target: Target.installed,
+              hasReleaseKey: true,
               run: run,
               cancel: () {},
             ),
@@ -1014,6 +1023,7 @@ void main() {
           body: UpdateSheet(
             current: '3.0.0',
             target: Target.installed,
+            hasReleaseKey: true,
             run: (update, progress) {
               count++;
               return result.future;

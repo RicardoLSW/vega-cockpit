@@ -40,8 +40,10 @@ class UpdateSheet extends StatefulWidget {
     this.initial,
     this.close,
     this.openPage,
+    this.hasReleaseKey = releaseKey != '',
   });
   final Target target;
+  final bool hasReleaseKey;
   final String current;
   final Future<Release> Function(bool, Progress) run;
   final VoidCallback cancel;
@@ -64,6 +66,11 @@ class _UpdateSheetState extends State<UpdateSheet> {
   Target get target => widget.target;
   int? get comparison => release?.compare(widget.current);
   bool get found => comparison == 1 && phase == null && failure == null;
+  bool get canInstall => target.automatic && widget.hasReleaseKey;
+  bool get manualOnly => target.automatic && !canInstall;
+  String get officialPage => manualOnly && found
+      ? '$releasesPage/tag/v${release!.version}'
+      : releasesPage;
   bool get cancellable =>
       widget.initial == null &&
       [Phase.checking, Phase.downloading, Phase.verifying].contains(phase);
@@ -94,7 +101,7 @@ class _UpdateSheetState extends State<UpdateSheet> {
   bool showAddress = false;
   Future<void> openReleases() async {
     final id = generation;
-    final url = Uri.parse(releasesPage);
+    final url = Uri.parse(officialPage);
     try {
       final opened =
           await (widget.openPage?.call(url) ??
@@ -192,6 +199,10 @@ class _UpdateSheetState extends State<UpdateSheet> {
         null => switch (target) {
           Target.unknown => '未识别受支持的 Windows x64 安装目录，只能检查版本。',
           Target.ios => 'iOS 自建端请使用对应版本的源码自行构建，不提供 IPA。',
+          _ when manualOnly && found =>
+            '请在官方发布页选择 ${target.windows ? target.label : 'Android APK'}，对照 SHA256SUMS 校验后手动升级。',
+          _ when manualOnly && comparison == null =>
+            '此版本只能检查更新，新版需手动安装。查询 GitHub 时不发送遥测、地址或口令。',
           _ =>
             comparison == null
                 ? '点击后查询 GitHub 正式版，不发送遥测、地址或口令。'
@@ -352,11 +363,11 @@ class _UpdateSheetState extends State<UpdateSheet> {
     if (showAddress || phase == Phase.repair || target == Target.ios && found)
       SelectableText(
         showAddress || phase == Phase.repair
-            ? releasesPage
+            ? officialPage
             : '$project/tree/v${release!.version}',
         style: type(14, ice),
       ),
-    if (target.automatic &&
+    if (canInstall &&
         phase == null &&
         failure == null &&
         (release == null || found)) ...[
@@ -407,13 +418,20 @@ class _UpdateSheetState extends State<UpdateSheet> {
         ),
       ];
     }
-    if (!target.automatic || release != null && !found) {
+    if (!canInstall || release != null && !found) {
       return [
         TextButton(onPressed: close, child: const Text('返回')),
-        FilledButton(
-          onPressed: () => start(false),
-          child: Text(release == null ? '检查更新' : '重新检查'),
-        ),
+        if (manualOnly && found)
+          FilledButton.icon(
+            onPressed: openReleases,
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('前往官方发布页'),
+          )
+        else
+          FilledButton(
+            onPressed: () => start(false),
+            child: Text(release == null ? '检查更新' : '重新检查'),
+          ),
       ];
     }
     return [
