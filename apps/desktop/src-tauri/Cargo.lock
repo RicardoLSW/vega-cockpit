@@ -4055,7 +4055,7 @@ dependencies = [
 
 [[package]]
 name = "vega-deck"
-version = "3.0.4"
+version = "3.0.5"
 dependencies = [
  "dirs",
  "prost",
