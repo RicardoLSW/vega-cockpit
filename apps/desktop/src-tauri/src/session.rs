@@ -1052,6 +1052,27 @@ mod tests {
     }
 
     #[test]
+    fn death_recovery_in_a_seat_requires_new_entry_and_sustained_vitals() {
+        let mut session = Session::default();
+        session.accept(&walking(1, &[2]));
+        // Neither a lingering seated snapshot nor the entry event alone is enough.
+        for n in 2..=23 {
+            let mut frame = sample(n);
+            if n == 14 {
+                frame.events = Some(EventsFrame {
+                    events: vec![GameEvent { r#type: 3 }],
+                });
+            }
+            session.accept(&frame);
+            assert_eq!(session.snapshot.state.aid, Some("dead"));
+        }
+        session.accept(&sample(24));
+        assert!(!session.snapshot.state.down);
+        assert_eq!(session.snapshot.alarms, ["后盾过低"]);
+        assert_eq!(session.snapshot.view, "combat");
+    }
+
+    #[test]
     fn death_and_spawn_follow_event_order_even_before_vitals_update() {
         let mut session = Session::default();
         session.accept(&walking(1, &[5, 2]));
