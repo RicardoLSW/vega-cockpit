@@ -310,6 +310,7 @@ pub struct Snapshot {
 
 struct Injury {
     dead: bool,
+    new_seat: bool,
     minimum: Option<f64>,
     stable: Option<i64>,
 }
@@ -548,7 +549,8 @@ fn actor_events(
     if snap.state.game == Some(1) {
         t.injury = None;
     }
-    let (mut changed, mut entered, mut injured) = (false, false, false);
+    let (mut changed, mut injured) = (false, false);
+    let mut seat_event = None;
     for e in raw.events.iter().flat_map(|e| &e.events) {
         let text = match e.r#type {
             1 => "角色出现",
@@ -571,18 +573,25 @@ fn actor_events(
                 // Restart the evidence window, but DOWNED cannot downgrade DEAD.
                 t.injury = Some(Injury {
                     dead: e.r#type == 2 || t.injury.as_ref().is_some_and(|i| i.dead),
+                    new_seat: false,
                     minimum: snap.state.health,
                     stable: None,
                 });
             }
-            3 | 4 => entered = e.r#type == 3,
+            3 | 4 => seat_event = Some(e.r#type == 3),
             _ => (),
         }
     }
     // A recovery inferred from vitals only changes the display, never Feed::tap's life lock.
     let s = &snap.state;
     if let Some(i) = t.injury.as_mut().filter(|_| !injured) {
-        if !i.dead && entered && s.seated && s.game == Some(3) {
+        // A pre-death seat can linger. Only a subsequent entry matching the
+        // current actor starts a seated recovery window; leaving cancels it.
+        if seat_event.is_some() {
+            i.stable = None;
+        }
+        i.new_seat = s.game == Some(3) && s.seated && seat_event.unwrap_or(i.new_seat);
+        if !i.dead && i.new_seat {
             t.injury = None;
         } else {
             if let Some(h) = s.health {
@@ -598,14 +607,14 @@ fn actor_events(
             let near_full = s.health >= pct(0.9) && s.oxygen >= pct(0.9);
             let stable = s.game == Some(3)
                 && s.menu == Some(false)
-                && matches!(s.movement, Some(1 | 2))
+                && (matches!(s.movement, Some(1 | 2)) || i.new_seat)
                 && matches!(s.intoxication, Some(0..=2))
                 && s.heart > Some(0.)
                 && (near_full || !i.dead && healed && s.oxygen >= Some(50.));
             i.stable = stable.then(|| i.stable.zip(elapsed).map_or(0, |(n, dt)| n + dt.min(500)));
             if i.stable >= Some(confirm_ms) {
                 t.injury = None;
-                t.recovered_at = s.time;
+                t.recovered_at = s.time.filter(|_| !s.seated);
                 snap.record("角色", "恢复行动能力（推断）");
             }
         }
