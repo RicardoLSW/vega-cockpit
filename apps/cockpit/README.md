@@ -85,7 +85,9 @@ SDK 没有独立读取 Actions 开关的 RPC。每次提交都要重新 `ListTri
 对照 sc-5.0.4 的 [Viewer 量子面板](https://github.com/cig-oss/starcitizen-sdk/blob/sc-5.0.4/tools/telemetry-viewer/src/dashboard/modules/vehicle-quantum.ts) 和 `types.proto:462–474`。`IDLE` 包括未选目标的启动；在 SCM、隐身下只是待机。座位明确进入量子导航（`operator_mode=8`）也可显示启动，不等校准、目的地或航行。明确关闭、冷却则退出。`quantumActive` 是本机按当前帧做的界面选择，不是新增 SDK 阶段，不复用低盾告警的短时暂停。固定 01 与跟随 01 都保留两翼，其他固定站不被抢走。
 
 
-字段按 `sc-5.0.4` [types.proto](../desktop/src-tauri/sdk-5.0.4/sc/game/telemetry/v1/types.proto) 187–257、321–413、463–604、633–701 行，核对 [Viewer 模块](https://github.com/cig-oss/starcitizen-sdk/tree/sc-5.0.4/tools/telemetry-viewer/src/dashboard/modules) 和同标签官方 Mock。任务仅按 `tracked_contract.revision` 沿用同版详情；变更等待新详情，取消追踪即清除。未给截止时间时显示「无时限」。生命量按有效 Gauge，辐射率无自造单位。倒地/死亡来自角色事件，步行或舱外恢复只按旧版体征规则提示「推断」5 秒，不解锁操控。调试帧约 1 Hz，需开启 Game Telemetry Debug Info；缺帧、无服务器或渲染器无报告时用 `—`，零值保留。
+字段按 `sc-5.0.4` [types.proto](../desktop/src-tauri/sdk-5.0.4/sc/game/telemetry/v1/types.proto) 187–257、321–413、463–604、633–701 行，核对 [Viewer 模块](https://github.com/cig-oss/starcitizen-sdk/tree/sc-5.0.4/tools/telemetry-viewer/src/dashboard/modules) 和同标签官方 Mock。任务仅按 `tracked_contract.revision` 沿用同版详情；变更等待新详情，取消追踪即清除。未给截止时间时显示「无时限」。生命量按有效 Gauge，辐射率无自造单位。调试帧约 1 Hz，需开启 Game Telemetry Debug Info；缺帧、无服务器或渲染器无报告时用 `—`，零值保留。
+
+**重生后的告警**：收到 `ACTOR_SPAWN` 或 `ACTOR_RESPAWN` 时立即解除此前的倒地或死亡提示，同帧事件按顺序处理。若死亡后未收到这两个事件，VEGA 仅在游戏内、菜单关闭、步行或舱外活动时，连续 5 秒观察到生命值和血氧均不低于 90%、心率为正且未过量用药，才清除死亡告警。缺帧、体征不满足条件或再次倒地、死亡会重新计时。原地救起仍按较宽松的 1 秒体征规则判断。体征推断仅在界面提示「恢复行动能力（推断）」5 秒，不补写重生事件，也不解锁操控。
 
 - Rust 核心不依赖窗口采样。低盾连续两帧低于 20% 才触发，25% 解除；NAV、座位量子导航、对准或航行暂停低盾告警，连续场景短暂缺阶段最多保留暂停 1 秒，不压制导弹、受击、接近。相同告警 8 秒内不重复产生播报事件。没有游戏动作订阅这些事件。
 - `notices` 包含当前告警与防御事件。高频样本可合并，事件队列有界，丢失时标记缺口。每屏仅在内存保留本场景最近 24 条事件、至多 60 个心率样本。

@@ -568,13 +568,12 @@ fn actor_events(
             1 | 5 => t.injury = None,
             2 | 6 => {
                 injured = true;
-                if !t.injury.as_ref().is_some_and(|i| i.dead) {
-                    t.injury = Some(Injury {
-                        dead: e.r#type == 2,
-                        minimum: snap.state.health,
-                        stable: None,
-                    });
-                }
+                // Restart the evidence window, but DOWNED cannot downgrade DEAD.
+                t.injury = Some(Injury {
+                    dead: e.r#type == 2 || t.injury.as_ref().is_some_and(|i| i.dead),
+                    minimum: snap.state.health,
+                    stable: None,
+                });
             }
             3 | 4 => entered = e.r#type == 3,
             _ => (),
@@ -582,8 +581,8 @@ fn actor_events(
     }
     // A recovery inferred from vitals only changes the display, never Feed::tap's life lock.
     let s = &snap.state;
-    if let Some(i) = t.injury.as_mut().filter(|i| !i.dead && !injured) {
-        if entered && s.seated && s.game == Some(3) {
+    if let Some(i) = t.injury.as_mut().filter(|_| !injured) {
+        if !i.dead && entered && s.seated && s.game == Some(3) {
             t.injury = None;
         } else {
             if let Some(h) = s.health {
@@ -593,15 +592,18 @@ fn actor_events(
                 .health
                 .zip(i.minimum)
                 .is_some_and(|(h, m)| h >= 25. && h - m >= 10.);
+            // SPAWN/RESPAWN are discrete events. If missed after DEAD, require
+            // sustained near-full vitals, not just a field-treatment increase.
+            let confirm_ms = if i.dead { 5000 } else { 1000 };
+            let near_full = s.health >= pct(0.9) && s.oxygen >= pct(0.9);
             let stable = s.game == Some(3)
                 && s.menu == Some(false)
                 && matches!(s.movement, Some(1 | 2))
-                && s.intoxication != Some(3)
+                && matches!(s.intoxication, Some(0..=2))
                 && s.heart > Some(0.)
-                && s.oxygen >= Some(50.)
-                && (healed || s.health >= Some(90.) && s.oxygen >= Some(90.));
+                && (near_full || !i.dead && healed && s.oxygen >= Some(50.));
             i.stable = stable.then(|| i.stable.zip(elapsed).map_or(0, |(n, dt)| n + dt.min(500)));
-            if i.stable >= Some(1000) {
+            if i.stable >= Some(confirm_ms) {
                 t.injury = None;
                 t.recovered_at = s.time;
                 snap.record("角色", "恢复行动能力（推断）");
