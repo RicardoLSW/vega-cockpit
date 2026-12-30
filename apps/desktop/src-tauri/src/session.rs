@@ -310,6 +310,7 @@ pub struct Snapshot {
 
 struct Injury {
     dead: bool,
+    new_seat: bool,
     minimum: Option<f64>,
     stable: Option<i64>,
 }
@@ -548,7 +549,8 @@ fn actor_events(
     if snap.state.game == Some(1) {
         t.injury = None;
     }
-    let (mut changed, mut entered, mut injured) = (false, false, false);
+    let (mut changed, mut injured) = (false, false);
+    let mut seat_event = None;
     for e in raw.events.iter().flat_map(|e| &e.events) {
         let text = match e.r#type {
             1 => "角色出现",
@@ -568,22 +570,28 @@ fn actor_events(
             1 | 5 => t.injury = None,
             2 | 6 => {
                 injured = true;
-                if !t.injury.as_ref().is_some_and(|i| i.dead) {
-                    t.injury = Some(Injury {
-                        dead: e.r#type == 2,
-                        minimum: snap.state.health,
-                        stable: None,
-                    });
-                }
+                // Restart the evidence window, but DOWNED cannot downgrade DEAD.
+                t.injury = Some(Injury {
+                    dead: e.r#type == 2 || t.injury.as_ref().is_some_and(|i| i.dead),
+                    new_seat: false,
+                    minimum: snap.state.health,
+                    stable: None,
+                });
             }
-            3 | 4 => entered = e.r#type == 3,
+            3 | 4 => seat_event = Some(e.r#type == 3),
             _ => (),
         }
     }
     // A recovery inferred from vitals only changes the display, never Feed::tap's life lock.
     let s = &snap.state;
-    if let Some(i) = t.injury.as_mut().filter(|i| !i.dead && !injured) {
-        if entered && s.seated && s.game == Some(3) {
+    if let Some(i) = t.injury.as_mut().filter(|_| !injured) {
+        // A pre-death seat can linger. Only a subsequent entry matching the
+        // current actor starts a seated recovery window; leaving cancels it.
+        if seat_event.is_some() {
+            i.stable = None;
+        }
+        i.new_seat = s.game == Some(3) && s.seated && seat_event.unwrap_or(i.new_seat);
+        if !i.dead && i.new_seat {
             t.injury = None;
         } else {
             if let Some(h) = s.health {
@@ -593,17 +601,20 @@ fn actor_events(
                 .health
                 .zip(i.minimum)
                 .is_some_and(|(h, m)| h >= 25. && h - m >= 10.);
+            // SPAWN/RESPAWN are discrete events. If missed after DEAD, require
+            // sustained near-full vitals, not just a field-treatment increase.
+            let confirm_ms = if i.dead { 5000 } else { 1000 };
+            let near_full = s.health >= pct(0.9) && s.oxygen >= pct(0.9);
             let stable = s.game == Some(3)
                 && s.menu == Some(false)
-                && matches!(s.movement, Some(1 | 2))
-                && s.intoxication != Some(3)
+                && (matches!(s.movement, Some(1 | 2)) || i.new_seat)
+                && matches!(s.intoxication, Some(0..=2))
                 && s.heart > Some(0.)
-                && s.oxygen >= Some(50.)
-                && (healed || s.health >= Some(90.) && s.oxygen >= Some(90.));
+                && (near_full || !i.dead && healed && s.oxygen >= Some(50.));
             i.stable = stable.then(|| i.stable.zip(elapsed).map_or(0, |(n, dt)| n + dt.min(500)));
-            if i.stable >= Some(1000) {
+            if i.stable >= Some(confirm_ms) {
                 t.injury = None;
-                t.recovered_at = s.time;
+                t.recovered_at = s.time.filter(|_| !s.seated);
                 snap.record("角色", "恢复行动能力（推断）");
             }
         }
@@ -965,6 +976,124 @@ mod tests {
         assert!(session.snapshot.state.key.is_none());
         assert_eq!(session.snapshot.view, "perf");
     }
+    fn walking(n: u64, events: &[i32]) -> TelemetryStreamResponse {
+        let mut frame = sample(n);
+        let actor = frame.actor.as_mut().unwrap();
+        actor.state = Some(ActorState {
+            locomotion: 1,
+            ..Default::default()
+        });
+        actor.environment.as_mut().unwrap().breathable_atmosphere = true;
+        if events.contains(&2) {
+            let vitals = actor.vitals.as_mut().unwrap();
+            vitals.health.as_mut().unwrap().current = 0.;
+        }
+        frame.vehicle = None;
+        frame.events = Some(EventsFrame {
+            events: events.iter().map(|&r#type| GameEvent { r#type }).collect(),
+        });
+        frame
+    }
+
+    #[test]
+    fn death_alert_recovers_without_a_spawn_event() {
+        let mut session = Session::default();
+        session.accept(&walking(1, &[6, 2]));
+        assert_eq!(session.snapshot.state.aid, Some("dead"));
+        // No missing actor, SPAWN or RESPAWN. Count from the first healthy sample.
+        for n in 2..=11 {
+            session.accept(&walking(n, &[]));
+            assert_eq!(session.snapshot.alarms, ["角色失去行动能力"]);
+        }
+        session.accept(&walking(12, &[]));
+        let packet = session.snapshot.public_input();
+        assert_eq!(packet["state"]["down"], false);
+        assert_eq!(packet["state"]["aid"], "recovered");
+        assert_eq!(packet["alarms"], json!([]));
+        assert_eq!(packet["view"], "life");
+        for n in 13..=22 {
+            session.accept(&walking(n, &[]));
+        }
+        assert_eq!(session.snapshot.state.aid, None);
+        assert_eq!(session.snapshot.log[0]["text"], "恢复行动能力（推断）");
+        assert!(!session.snapshot.log.iter().any(|e| e["text"] == "角色重生"));
+        session.accept(&walking(23, &[6]));
+        assert_eq!(session.snapshot.state.aid, Some("downed"));
+        assert_eq!(session.snapshot.alarms, ["角色失去行动能力"]);
+    }
+
+    #[test]
+    fn death_recovery_restarts_after_interrupted_evidence() {
+        let mut no_actor = walking(11, &[]);
+        no_actor.actor = None;
+        let mut menu = walking(11, &[]);
+        menu.game.as_mut().unwrap().menu_open = true;
+        let with_vitals = |edit: fn(&mut ActorVitals)| {
+            let mut f = walking(11, &[]);
+            edit(f.actor.as_mut().unwrap().vitals.as_mut().unwrap());
+            f
+        };
+        for interruption in [
+            no_actor,
+            menu,
+            with_vitals(|v| v.health.as_mut().unwrap().current = 55.),
+            with_vitals(|v| v.oxygen = None),
+            with_vitals(|v| v.heart_rate = 0.),
+            with_vitals(|v| v.intoxication_level = 3),
+            sample(11), // seated
+            walking(11, &[2]),
+            walking(11, &[6]),
+            walking(10, &[5]), // duplicate, then a sequence gap
+        ] {
+            let mut session = Session::default();
+            session.accept(&walking(1, &[2]));
+            for n in 2..=10 {
+                session.accept(&walking(n, &[]));
+            }
+            session.accept(&interruption);
+            for n in 12..=21 {
+                session.accept(&walking(n, &[]));
+                assert_eq!(session.snapshot.state.aid, Some("dead"));
+            }
+            session.accept(&walking(22, &[]));
+            assert_eq!(session.snapshot.state.aid, Some("recovered"));
+        }
+    }
+
+    #[test]
+    fn death_recovery_in_a_seat_requires_new_entry_and_sustained_vitals() {
+        let mut session = Session::default();
+        session.accept(&walking(1, &[2]));
+        // Neither a lingering seated snapshot nor the entry event alone is enough.
+        for n in 2..=23 {
+            let mut frame = sample(n);
+            if n == 14 {
+                frame.events = Some(EventsFrame {
+                    events: vec![GameEvent { r#type: 3 }],
+                });
+            }
+            session.accept(&frame);
+            assert_eq!(session.snapshot.state.aid, Some("dead"));
+        }
+        session.accept(&sample(24));
+        assert!(!session.snapshot.state.down);
+        assert_eq!(session.snapshot.alarms, ["后盾过低"]);
+        assert_eq!(session.snapshot.view, "combat");
+    }
+
+    #[test]
+    fn death_and_spawn_follow_event_order_even_before_vitals_update() {
+        let mut session = Session::default();
+        session.accept(&walking(1, &[5, 2]));
+        assert_eq!(session.snapshot.state.aid, Some("dead"));
+        session.accept(&walking(2, &[2, 1]));
+        assert!(!session.snapshot.state.down);
+        assert_eq!(session.snapshot.state.aid, None);
+        assert_eq!(session.snapshot.alarms, ["生命值过低"]);
+        session.accept(&walking(3, &[2, 5]));
+        assert!(!session.snapshot.state.down);
+    }
+
     #[test]
     fn native_quantum_and_rescue_reset_on_fresh_evidence_only() {
         let mut session = Session::default();
